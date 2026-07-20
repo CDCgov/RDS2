@@ -9,6 +9,10 @@ flow_loglik_gradient_cpp <- function(flow, free_cells, depletion_by_group, recru
     .Call(`_RDS2_flow_loglik_gradient_cpp`, flow, free_cells, depletion_by_group, recruiter_group, recruit_group, mean_degree, population_size, penalty_level, depletion_scale)
 }
 
+hcg_boot_draw_cpp <- function(theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, small_fraction, seed_depletion) {
+    .Call(`_RDS2_hcg_boot_draw_cpp`, theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, small_fraction, seed_depletion)
+}
+
 reversible_theta_mle_cpp <- function(counts, tol, max_iterations) {
     .Call(`_RDS2_reversible_theta_mle_cpp`, counts, tol, max_iterations)
 }

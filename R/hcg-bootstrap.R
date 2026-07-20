@@ -8,11 +8,17 @@
 # from per-group population degree tables that deplete as the tree is
 # walked.
 #
-# OUTPUT-IDENTITY CONTRACT: given the same fit and the same RNG seed, this
-# implementation produces bit-identical bootstrap samples to
-# RDS::HCG.bootstrap (verified in test_dual.R). That pins three things,
-# each marked QUIRK below and removable later at the cost of bit-identity
-# only (never correctness):
+# OUTPUT-IDENTITY CONTRACT: under the RDS-compatibility settings
+#   engine = "r", seed_groups = "yhat", seed_depletion = FALSE
+# and given the same fit and RNG seed, this implementation produces
+# bit-identical bootstrap samples to RDS::HCG.bootstrap (verified in
+# test_dual.R). The DEFAULTS deviate deliberately -- observed seed groups
+# and seed depletion, adopted after the seed studies
+# (studies/bootstrap/README.md) showed RDS's seed model misstates variance
+# under concentrated seeding with homophily and shifts the bootstrap
+# distribution at high sampling fractions. The identity contract pins
+# three things, each marked QUIRK below and removable later at the cost of
+# bit-identity only (never correctness):
 #   * the per-group degree tables replicate wtd.table(normwt = TRUE)
 #     arithmetic float-for-float, because the counts become sampling
 #     probabilities;
@@ -50,6 +56,27 @@
 #'   depletion adjustment) and the degree tables do not deplete.
 #' @param max_retries Attempts per replicate before erroring; failed
 #'   attempts consume random numbers, exactly as in RDS::HCG.bootstrap.
+#' @param engine "cpp" (default): the compiled generator
+#'   (src/hcg_boot_draw.cpp) -- the same sampling distribution, driven by
+#'   R's RNG (seed-reproducible), but not draw-for-draw stream-compatible
+#'   with RDS. "r": the reference R generator, bit-identical to
+#'   RDS::HCG.bootstrap given the same fit and seed (under the default
+#'   seed_groups = "yhat").
+#' @param seed_groups "observed" (default): seeds keep their observed
+#'   groups in every replicate (degrees are still resampled size-biased
+#'   within the group) -- the conditional choice, correct whether seeds
+#'   were placed deliberately (e.g., all in one group) or arose
+#'   haphazardly; calibrated in both cases in the seed studies. "yhat":
+#'   redraw seed groups from the fitted prevalences each replicate, as
+#'   RDS::HCG.bootstrap does; misstates variance under concentrated
+#'   seeding with homophily.
+#' @param seed_depletion If TRUE (default), seeds consume their group's
+#'   edge-ends and degree-table mass like any other sampled member
+#'   (finite population only). FALSE reproduces RDS's generator, which
+#'   never depletes seeds -- harmless when seeds are spread, but with
+#'   concentrated seeds at a large sampling fraction it leaves the seeded
+#'   group artificially undepleted, shifting the whole bootstrap
+#'   distribution toward it (breaks percentile CIs).
 #' @return List of length n_samples with fun's value for each replicate.
 hcg_bootstrap <- function(subject_id,
                           recruiter_id,
@@ -60,7 +87,12 @@ hcg_bootstrap <- function(subject_id,
                           fit,
                           fun = identity,
                           small_fraction = FALSE,
-                          max_retries = 10L) {
+                          max_retries = 10L,
+                          engine = c("cpp", "r"),
+                          seed_groups = c("observed", "yhat"),
+                          seed_depletion = TRUE) {
+  engine <- match.arg(engine)
+  seed_groups <- match.arg(seed_groups)
   n <- length(subject_id)
   stopifnot(
     length(recruiter_id) == n,
@@ -131,11 +163,28 @@ hcg_bootstrap <- function(subject_id,
     boot_group <- integer(n)
     boot_degree <- numeric(n)
 
-    boot_group[seed_rows] <- sample.int(n_groups, length(seed_rows),
-                                        replace = TRUE, prob = y_hat)
+    # TODO(remove-rds-compat): the "yhat" branch exists only for
+    # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
+    # when that contract is retired.
+    boot_group[seed_rows] <- if (seed_groups == "observed") {
+      group_index[seed_rows]
+    } else {
+      sample.int(n_groups, length(seed_rows), replace = TRUE, prob = y_hat)
+    }
     for (s in seed_rows) {
       pool <- observed_pool[[boot_group[s]]]
       boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
+      # TODO(remove-rds-compat): make seed depletion unconditional (drop
+      # the flag) when the RDS-compatibility contract is retired;
+      # seed_depletion = FALSE exists only to reproduce RDS's generator.
+      if (seed_depletion && !small_fraction) {
+        g <- boot_group[s]
+        index <- match(boot_degree[s], degree_tables[[g]]$value)
+        if (!is.na(index)) {
+          running_count[[g]][index] <- max(0, running_count[[g]][index] - 1)
+          sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
+        }
+      }
     }
 
     for (i in recruit_rows) {
@@ -186,13 +235,56 @@ hcg_bootstrap <- function(subject_id,
     )
   }
 
+  # Compiled engine: flatten the per-group tables and pools once, and
+  # assemble each replicate's data.frame without the data.frame()/factor()
+  # scanners (the components are valid by construction).
+  draw <- if (engine == "cpp") {
+    table_offset <- c(0L, cumsum(lengths(lapply(degree_tables, `[[`,
+                                                "value"))))
+    table_value <- as.numeric(unlist(lapply(degree_tables, `[[`, "value")))
+    table_count <- as.numeric(unlist(lapply(degree_tables, `[[`, "count")))
+    pool_offset <- c(0L, cumsum(lengths(observed_pool)))
+    pool_value <- as.numeric(unlist(observed_pool))
+    pool_cumweight <- as.numeric(unlist(lapply(observed_pool, cumsum)))
+    recruiter_ref <- recruiter_index
+    recruiter_ref[seed_rows] <- 0L
+    seed_fixed_group <- integer(n)
+    if (seed_groups == "observed") {
+      seed_fixed_group[seed_rows] <- group_index[seed_rows]
+    }
+    replicate_row_names <- c(NA_integer_, -n)
+    function() {
+      drawn <- hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value,
+                                 table_count, table_offset, pool_value,
+                                 pool_cumweight, pool_offset, recruiter_ref,
+                                 seed_fixed_group, small_fraction,
+                                 seed_depletion)
+      if (is.null(drawn)) {
+        return(NULL)
+      }
+      structure(
+        list(
+          id = subject_id,
+          recruiter_id = recruiter_id,
+          degree = drawn$degree,
+          outcome = structure(drawn$group, levels = group_levels,
+                              class = "factor")
+        ),
+        class = "data.frame",
+        row.names = replicate_row_names
+      )
+    }
+  } else {
+    draw_replicate
+  }
+
   results <- vector("list", n_samples)
   retries <- 0L
   for (j in seq_len(n_samples)) {
     outcome_box <- NULL
     last_error <- NULL
     for (attempt in seq_len(max_retries)) {
-      drawn <- draw_replicate()
+      drawn <- draw()
       if (is.null(drawn)) {
         retries <- retries + 1L
         next
