@@ -1,0 +1,10 @@
+Package: RDS2
+Type: Package
+Title: Demo -- Ported C (Gile) Alongside New Rcpp Code
+Version: 0.0.1
+Authors@R: person("Ian", "Fellows", role = c("aut","cre"), email = "ifellows@gmail.com")
+Description: Proof of concept that unmodified C ports and new Rcpp code coexist.
+License: GPL-3
+Imports: Rcpp
+LinkingTo: Rcpp, BH
+Encoding: UTF-8

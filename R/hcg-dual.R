@@ -1,0 +1,676 @@
+# Dual-likelihood HCG estimation.
+#
+# The full HCG likelihood factors, per non-seed subject, into
+#   (selection: which individual, PPSWOR within the recruit's group) x
+#   (transition: which group, the paper's Eq. (4) factor).
+# The published estimator keeps only the transition factor and estimates the
+# group mean degrees from a Monte Carlo successive-sampling draw. Here both
+# factors are maximized:
+#   block A -- transitions: the reversible (balance-constrained) MLE of theta,
+#     giving prevalence y_hat[k] proportional to row_flow[k] / mean_degree[k];
+#   block B -- degrees: the ss_degree_mle() maximizer, per group, with the
+#     group sizes N_g fixed at block A's values.
+# The two blocks are alternated. See HCG_REVERSIBLE_THETA.md sections 4 and
+# 6.7, and SS_OPTIMIZATION.md Part III.
+
+#' Reversible (balance-constrained) MLE of the HCG transition matrix
+#'
+#' Fixed point (R2): flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]
+#' + row_total[l] / row_flow[l]), where pooled = counts + t(counts). The
+#' fitted chain satisfies the HCG flow-balance identity exactly; structural
+#' zeros (pooled[k, l] == 0) stay exactly zero.
+#'
+#' @param transition_counts Square matrix of recruiter-group by
+#'   recruit-group counts (rows = recruiter's group).
+#' @param tol Convergence tolerance on the flow matrix.
+#' @param max_iterations Cap on fixed-point iterations.
+#' @return List with `theta` (row-stochastic), the symmetric `flow` matrix,
+#'   and its row sums `row_flow` (proportional to group edge-end totals).
+reversible_theta_mle <- function(transition_counts,
+                                 tol = 1e-12,
+                                 max_iterations = 10000L) {
+  counts <- unclass(as.matrix(transition_counts))
+  stopifnot(nrow(counts) == ncol(counts))
+  row_total <- rowSums(counts)
+  pooled <- counts + t(counts)
+
+  flow <- pooled / 2 + 1e-12 * (pooled > 0)
+  delta <- Inf
+  iterations <- 0L
+  for (iteration in seq_len(max_iterations)) {
+    iterations <- iteration
+    row_flow <- rowSums(flow)
+    rate <- ifelse(row_flow > 0, row_total / row_flow, 0)
+    denominator <- outer(rate, rate, "+")
+    flow_new <- ifelse(pooled > 0 & denominator > 0,
+      pooled / denominator, 0
+    )
+    delta <- max(abs(flow_new - flow))
+    flow <- flow_new
+    if (delta < tol) {
+      break
+    }
+  }
+
+  row_flow <- rowSums(flow)
+  theta <- sweep(flow, 1, pmax(row_flow, .Machine$double.xmin), "/")
+  dimnames(theta) <- dimnames(counts)
+  list(
+    theta = theta,
+    flow = flow,
+    row_flow = row_flow,
+    iterations = iterations,
+    converged = delta < tol
+  )
+}
+
+# Internal: package a fitted flow matrix into the transition-fit return shape.
+finalize_transition_fit <- function(flow, log_likelihood, method) {
+  row_flow <- rowSums(flow)
+  list(
+    flow = flow,
+    row_flow = row_flow,
+    theta = sweep(flow, 1, pmax(row_flow, .Machine$double.xmin), "/"),
+    log_likelihood = log_likelihood,
+    method = method
+  )
+}
+
+# Internal: the finite-population transition likelihood (the paper's Eq. (4))
+# in flow coordinates. theta = flow / rowSums(flow) with flow symmetric, so
+# the search lives on the balance manifold; structural zeros (no pooled count
+# in either direction) are pinned at exactly zero; the overall scale of flow
+# is unidentified and the first free cell is pinned at 1. Group edge-end
+# totals are e_k = N * f_k / sum_j(f_j / mean_degree_j) (the flow-coordinate
+# version of N_k dbar_k), and u^i_k = e_k minus the degrees of previously
+# sampled members of group k -- seeds deplete, as everywhere else.
+#
+# The population-consistency lower bound e_k >= maxdep_k (no group can have
+# fewer population edge-ends than were sampled from it) is a lower bound on
+# each group's prevalence, lb_k = maxdep_k / (N * dbar_k). A feasible flow
+# exists iff these floors fit on the simplex, sum_k lb_k < 1 -- a closed-form
+# test evaluated up front. If it fails (near census), the function errors; if
+# it holds, penalized L-BFGS-B over log-flow finds the interior.
+# Project a symmetric flow into the feasible region of the finite-population
+# transition likelihood (Eq. (4)): each active group's implied edge-end total
+# e_k = N * f_k / sum_j(f_j / dbar_j) must exceed its sampled depletion
+# maxdep_k. The region is nonempty by the caller's closed-form test
+# (sum of the prevalence floors < 1), but a flow built without reference to
+# depletion -- the reversible fit, or a previous pass's fit at different mean
+# degrees -- routinely sits outside it at high sampling fraction. Starting
+# the optimizer outside is not self-correcting: the infeasibility penalty
+# measures total violation mass, which has a spurious minimum at "starve the
+# smallest group to feed the large ones" -- reached at the log-cell box
+# corner, where the objective is numerically flat and L-BFGS-B converges
+# stranded outside the region. Started inside, every accepted iterate stays
+# inside (the penalty level exceeds any feasible value).
+#
+# The projection: water-fill the flow's implied prevalences onto the floors
+# lb_k = maxdep_k / (N * dbar_k), with margin so the result is strictly
+# interior, then rescale the flow to the repaired row sums by symmetric
+# Sinkhorn scaling flow * outer(s, s), which preserves symmetry and the
+# support pattern. Returns the flow unchanged when it is already feasible.
+feasible_flow <- function(flow, mean_degree, population_size, maxdep) {
+  row_totals <- rowSums(flow)
+  active <- row_totals > 0
+  inverse_sum <- sum(row_totals[active] / mean_degree[active])
+  edge_ends <- ifelse(active, population_size * row_totals / inverse_sum, 0)
+  if (all(edge_ends[active] > maxdep[active])) {
+    return(flow)
+  }
+
+  lower_bounds <- ifelse(active & mean_degree > 0,
+    maxdep / (population_size * mean_degree), 0
+  )
+  total_floor <- sum(lower_bounds)
+  margin <- min(0.25, 0.5 * (1 - total_floor) / total_floor)
+  floors <- lower_bounds * (1 + margin)
+
+  prevalence <- ifelse(active & mean_degree > 0,
+    row_totals / mean_degree, 0
+  )
+  prevalence <- prevalence / sum(prevalence)
+  repeat {
+    below <- prevalence < floors - 1e-15
+    if (!any(below) || all(below)) {
+      break
+    }
+    prevalence[below] <- floors[below]
+    free <- !below
+    prevalence[free] <- (1 - sum(floors[below])) *
+      prevalence[free] / sum(prevalence[free])
+  }
+
+  target_row_flow <- prevalence * mean_degree
+  target_row_flow <- target_row_flow / sum(target_row_flow)
+  scaling <- rep(1, length(row_totals))
+  for (sinkhorn_pass in seq_len(200L)) {
+    scaled_rows <- rowSums(flow * outer(scaling, scaling))
+    adjustment <- ifelse(active & scaled_rows > 0,
+      sqrt(target_row_flow / scaled_rows), 1
+    )
+    scaling <- scaling * adjustment
+    if (max(abs(adjustment - 1)) < 1e-12) {
+      break
+    }
+  }
+  flow * outer(scaling, scaling)
+}
+
+# Reference R implementation of the Eq. (4) negative log-likelihood at a
+# flow matrix -- the original of the C++ port in src/flow_loglik.cpp, kept
+# for reference and comparison (same signature as flow_negative_loglik_cpp;
+# agreement is checked in test_dual.R). hcg_transition_ml calls the compiled
+# version, which is ~13x faster and is what the L-BFGS-B loop hits ~1000
+# times per fit.
+flow_negative_loglik_r <- function(flow,
+                                   depletion_by_group,
+                                   recruiter_group,
+                                   recruit_group,
+                                   mean_degree,
+                                   population_size,
+                                   penalty_level,
+                                   depletion_scale) {
+  row_flow <- rowSums(flow)
+  positive <- row_flow > 0
+  inverse_sum <- sum(row_flow[positive] / mean_degree[positive])
+  edge_ends <- ifelse(positive,
+    population_size * row_flow / inverse_sum, 0
+  )
+  theta <- sweep(flow, 1, pmax(row_flow, .Machine$double.xmin), "/")
+
+  available <- sweep(-depletion_by_group, 2, edge_ends, "+")
+  own_available <- available[cbind(seq_along(recruit_group),
+                                   recruit_group)]
+  if (any(own_available <= 0)) {
+    return(list(
+      value = penalty_level *
+        (1 + sum(pmax(-own_available, 0)) / depletion_scale),
+      feasible = FALSE
+    ))
+  }
+  availability <- sweep(pmax(available, 0), 2,
+    ifelse(positive, edge_ends, 1), "/"
+  ) * rep(positive, each = nrow(available))
+  recruit_cell <- cbind(recruiter_group, recruit_group)
+  own_availability <- availability[cbind(seq_along(recruit_group),
+                                         recruit_group)]
+  denominator <- rowSums(theta[recruiter_group, , drop = FALSE] *
+                           availability)
+  value <- -(sum(log(theta[recruit_cell])) + sum(log(own_availability)) -
+               sum(log(denominator)))
+  list(
+    value = if (is.finite(value)) value else penalty_level,
+    feasible = TRUE
+  )
+}
+
+hcg_transition_ml <- function(flow_start,
+                              recruiter_group,
+                              recruit_group,
+                              depletion_by_group,
+                              mean_degree,
+                              population_size) {
+  n_groups <- ncol(depletion_by_group)
+  free_cells <- which(upper.tri(flow_start, diag = TRUE) & flow_start > 0,
+                      arr.ind = TRUE)
+  n_cells <- nrow(free_cells)
+  if (n_cells <= 1L) {
+    # Flow is fixed up to scale; theta equals the reversible fit -- nothing
+    # to refit. (Not a fallback: the finite-population correction is a no-op
+    # for this support.)
+    return(NULL)
+  }
+
+  # Build a symmetric flow matrix from the raw free-cell values.
+  build_flow <- function(cell_values) {
+    flow <- matrix(0, n_groups, n_groups)
+    flow[free_cells] <- cell_values
+    flow[free_cells[, c(2, 1), drop = FALSE]] <- cell_values
+    flow
+  }
+
+  maxdep <- apply(depletion_by_group, 2, max)
+  depletion_scale <- max(depletion_by_group, 1)
+  penalty_level <- 1e6
+
+  # Feasibility is decidable in closed form, before any optimization. Every
+  # active group needs population prevalence at least
+  #   lb_k = maxdep_k / (N * dbar_k)     (population edge-ends >= sampled)
+  # and these floors must fit on the simplex, so a feasible flow exists iff
+  # sum_k lb_k < 1. When it does not, the sampling fraction is too high (near
+  # census) for the successive-sampling model -- error rather than return a
+  # meaningless fit.
+  active <- rowSums(flow_start) > 0
+  lower_bounds <- ifelse(active & mean_degree > 0,
+    maxdep / (population_size * mean_degree), 0
+  )
+  if (sum(lower_bounds) >= 1) {
+    #browser()
+    stop(sprintf(
+      paste0(
+        "hcg_transition_ml: no feasible transition matrix at ",
+        "population_size = %g. The observed depletion forces the group ",
+        "prevalences to sum to at least %.3f (> 1): the sampling fraction ",
+        "is too high (near census) for the successive-sampling model. ",
+        "Increase population_size, or analyze the sample as a census."
+      ),
+      population_size, sum(lower_bounds)
+    ), call. = FALSE)
+  }
+
+  # The optimizer must START inside the (nonempty) region: an infeasible
+  # start strands L-BFGS-B in the penalty's spurious basin (see
+  # feasible_flow). Project the supplied start if it violates any floor.
+  flow_start <- feasible_flow(flow_start, mean_degree, population_size,
+                              maxdep)
+
+  # Core Eq. (4) negative log-likelihood at a flow matrix. Only the RECRUIT'S
+  # OWN availability u^i_{c_i} must be strictly positive (the sampled member
+  # had to be available); other groups' availability may legitimately touch 0
+  # -- a fully-depleted group simply contributes nothing to the denominator.
+  # (An earlier version penalized any u^i_k <= 0 wholesale, which spuriously
+  # walled off every state with some group at its sampled-count floor --
+  # routine at high sampling fraction.) Infeasible own-availability gets a
+  # sloped penalty so the smooth L-BFGS-B path can climb back in.
+  # Implementation in C++ (src/flow_loglik.cpp): this closure is the inner
+  # objective of the L-BFGS-B loop below (line-search evaluations; gradient
+  # steps use the analytic flow_loglik_gradient_cpp). The compiled version
+  # is ~13x faster than the sweep()-based R original, kept above as
+  # flow_negative_loglik_r for reference and comparison.
+  flow_negative_loglik <- function(flow) {
+    flow_negative_loglik_cpp(
+      flow, depletion_by_group, recruiter_group, recruit_group,
+      mean_degree, population_size, penalty_level, depletion_scale
+    )
+  }
+
+  # Penalized L-BFGS-B over log-flow (cell 1 pinned to 1 for scale), started
+  # from the (feasibility-repaired) supplied flow. The analytic gradient
+  # (SS_OPTIMIZATION.md section III.7, (R11)-(R13); src/flow_loglik.cpp)
+  # replaces finite differences, cutting the objective-evaluation count
+  # ~6x; component 1 is dropped because cell 1 is pinned (by the Euler
+  # identity it is minus the sum of the others).
+  log_objective <- function(parameters) {
+    flow_negative_loglik(build_flow(exp(c(0, parameters))))$value
+  }
+  log_gradient <- function(parameters) {
+    flow_loglik_gradient_cpp(
+      build_flow(exp(c(0, parameters))), free_cells, depletion_by_group,
+      recruiter_group, recruit_group, mean_degree, population_size,
+      penalty_level, depletion_scale
+    )[-1]
+  }
+  start_cells <- flow_start[free_cells] / flow_start[free_cells][1]
+  start <- log(start_cells)[-1]
+  fit <- stats::optim(start, log_objective, gr = log_gradient,
+                      method = "L-BFGS-B",
+                      lower = rep(-30, length(start)),
+                      upper = rep(30, length(start)),
+                      control = list(maxit = 500, factr = 1e4))
+  fit_flow <- build_flow(exp(c(0, fit$par)))
+
+  # The region is nonempty, so this should always hold. If it does not, the
+  # optimizer stranded (support pathology or ill-conditioning) -- surface it
+  # rather than returning an infeasible fit.
+  if (!isTRUE(flow_negative_loglik(fit_flow)$feasible)) {
+    stop(paste0(
+      "hcg_transition_ml: L-BFGS-B failed to reach the (nonempty) feasible ",
+      "region. This is unexpected; please report the data that triggered it."
+    ), call. = FALSE)
+  }
+  finalize_transition_fit(fit_flow, -fit$value, "lbfgsb")
+}
+
+#' Small-sample-fraction HCG estimator
+#'
+#' The n/N -> 0 estimator, in which both factors take their
+#' sampling-fraction-free forms and no depletion correction (hence no block
+#' iteration) is needed:
+#'   * transitions -- the reversible (balance-constrained) fixed point (R2)
+#'     for theta;
+#'   * degrees -- the harmonic mean (Volz-Heckathorn) of the sampled degrees
+#'     per group.
+#' Prevalence is then y_hat[k] proportional to row_flow[k] / mean_degree[k].
+#' This is the n/N -> 0 limit of `hcg_dual_estimate`, and the estimator that
+#' function delegates to when `small_fraction` is TRUE.
+#'
+#' @param subject_id,recruiter_id Identifiers; recruiter_id of a seed is any
+#'   value not appearing in subject_id.
+#' @param degree Reported network sizes (positive).
+#' @param outcome Group membership (coerced to factor; empty levels are kept
+#'   and estimated at exactly zero prevalence).
+#' @param population_size Optional known N; used only to report `group_size`
+#'   (the prevalence estimate itself is scale-free).
+#' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
+#'   `transition_counts`, and -- if `population_size` is given -- `group_size`.
+hcg_small_fraction_estimate <- function(subject_id,
+                                        recruiter_id,
+                                        degree,
+                                        outcome,
+                                        population_size = NULL) {
+  stopifnot(
+    length(subject_id) == length(recruiter_id),
+    length(subject_id) == length(degree),
+    length(subject_id) == length(outcome),
+    all(is.finite(degree)),
+    all(degree > 0)
+  )
+  outcome <- as.factor(outcome)
+  groups <- levels(outcome)
+  is_seed <- !(recruiter_id %in% subject_id)
+  if (all(is_seed)) {
+    stop("no non-seed subjects: nothing to estimate")
+  }
+
+  # Transitions: reversible (balance-constrained) fixed point.
+  recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
+  transition_counts <- table(recruiter_outcome, outcome)
+  theta_fit <- reversible_theta_mle(transition_counts)
+  row_flow <- theta_fit$row_flow
+
+  # Degrees: harmonic mean (Volz-Heckathorn) of non-seed degrees per group.
+  harmonic_mean <- function(x) length(x) / sum(1 / x)
+  overall_mean_degree <- harmonic_mean(degree[!is_seed])
+  mean_degree <- vapply(
+    groups,
+    function(g) {
+      group_degrees <- degree[!is_seed & outcome == g]
+      if (length(group_degrees)) {
+        harmonic_mean(group_degrees)
+      } else {
+        overall_mean_degree
+      }
+    },
+    numeric(1)
+  )
+
+  # Prevalence: y_hat[k] proportional to row_flow[k] / mean_degree[k]; a group
+  # with no transitions (row_flow 0) gets exactly zero.
+  y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
+  y_hat <- y_unnormalized / sum(y_unnormalized)
+  names(y_hat) <- groups
+  names(mean_degree) <- groups
+
+  result <- list(
+    theta = theta_fit$theta,
+    y_hat = y_hat,
+    mean_degree = mean_degree,
+    estimation_mode = "small_fraction",
+    transition_method = "reversible",
+    transition_counts = transition_counts,
+    is_seed = is_seed,
+    iterations = 0L,
+    converged = TRUE
+  )
+  if (!is.null(population_size)) {
+    group_size <- population_size * y_hat
+    names(group_size) <- groups
+    result$group_size <- group_size
+  }
+  result
+}
+
+#' Dual-likelihood HCG estimator (finite-population)
+#'
+#' Estimates HCG prevalence by alternating the per-group successive-sampling
+#' degree MLE (block B) with the transition MLE (block A) until the group
+#' mean degrees stabilize; block B runs first so block A always sees a
+#' depletion-aware mean degree (feasibility assurance, HCG_REVERSIBLE_THETA.md
+#' §6.7). When the sampling fraction is small this reduces to the closed-form
+#' `hcg_small_fraction_estimate`, which the function delegates to. Inputs must
+#' be in recruitment order (order by recruitment time, then wave, before
+#' calling). Seeds are detected as subjects whose recruiter id is not among
+#' the subject ids; they deplete the pools but contribute no likelihood
+#' factor, and their degrees are excluded from the mean-degree estimates.
+#'
+#' @param subject_id,recruiter_id Identifiers; recruiter_id of a seed is any
+#'   value not appearing in subject_id.
+#' @param degree Reported network sizes (positive).
+#' @param outcome Group membership (coerced to factor; empty levels are kept
+#'   and estimated at exactly zero prevalence).
+#' @param population_size Known population size N (must exceed the sample size).
+#' @param small_fraction If TRUE, delegate to `hcg_small_fraction_estimate`
+#'   (reversible transitions + Volz-Heckathorn degrees); if FALSE, run the
+#'   finite-population alternation. Default (NULL): TRUE when n/N < 0.01.
+#' @param tol Convergence tolerance on the maximum absolute change in the
+#'   prevalence estimate `y_hat` between successive outer iterations.
+#' @param max_iterations Cap on block alternations.
+#' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
+#'   `group_size`, per-group `degree_fits`, and diagnostics.
+hcg_dual_estimate <- function(subject_id,
+                              recruiter_id,
+                              degree,
+                              outcome,
+                              population_size,
+                              small_fraction = NULL,
+                              tol = 1e-4,
+                              max_iterations = 100L,
+                              verbose = FALSE) {
+  stopifnot(
+    length(subject_id) == length(recruiter_id),
+    length(subject_id) == length(degree),
+    length(subject_id) == length(outcome),
+    all(is.finite(degree)),
+    all(degree > 0)
+  )
+  outcome <- as.factor(outcome)
+  groups <- levels(outcome)
+  n_groups <- length(groups)
+  is_seed <- !(recruiter_id %in% subject_id)
+  if (all(is_seed)) {
+    stop("no non-seed subjects: nothing to estimate")
+  }
+
+  if (is.null(small_fraction)) {
+    small_fraction <- length(subject_id) / population_size < 0.01
+  }
+  if (small_fraction) {
+    return(hcg_small_fraction_estimate(
+      subject_id, recruiter_id, degree, outcome, population_size
+    ))
+  }
+
+  # Block A warm start: the reversible fixed point, which the
+  # finite-population Eq. (4) refits each pass at the current mean degrees.
+  recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
+  transition_counts <- table(recruiter_outcome, outcome)
+  theta_fit <- reversible_theta_mle(transition_counts)
+  row_flow <- theta_fit$row_flow
+
+  # Per-group edge-end depletion just before each non-seed recruit (seeds
+  # deplete too), for the finite-population Eq. (4) factor.
+  group_index <- as.integer(outcome)
+  depletion_running <- matrix(0, length(subject_id) + 1L, n_groups)
+  for (i in seq_along(subject_id)) {
+    depletion_running[i + 1L, ] <- depletion_running[i, ]
+    depletion_running[i + 1L, group_index[i]] <-
+      depletion_running[i, group_index[i]] + degree[i]
+  }
+  nonseed_rows <- which(!is_seed)
+  depletion_by_group <- depletion_running[nonseed_rows, , drop = FALSE]
+  recruiter_group <- as.integer(recruiter_outcome[nonseed_rows])
+  recruit_group <- group_index[nonseed_rows]
+
+  # Initial mean degrees: harmonic mean of non-seed degrees per group (the
+  # paper's section 5.1 estimator, and the n/N -> 0 optimum of block B).
+  harmonic_mean <- function(x) length(x) / sum(1 / x)
+  overall_mean_degree <- harmonic_mean(degree[!is_seed])
+  mean_degree <- vapply(
+    groups,
+    function(g) {
+      group_degrees <- degree[!is_seed & outcome == g]
+      if (length(group_degrees)) {
+        harmonic_mean(group_degrees)
+      } else {
+        overall_mean_degree
+      }
+    },
+    numeric(1)
+  )
+
+  sampled_size <- as.numeric(table(outcome))
+  names(sampled_size) <- groups
+  updatable <- row_flow > 0 &
+    vapply(
+      groups,
+      function(g) any(!is_seed & outcome == g),
+      logical(1)
+    )
+
+  degree_fits <- setNames(vector("list", n_groups), groups)
+  y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
+  y_hat <- y_unnormalized / sum(y_unnormalized)
+
+  # Initialization gate: each group's implied population must cover its
+  # sample, y_hat_k * N >= n_k. The floors sum to n / N, so they fit on the
+  # simplex only when N > n; N <= n is a census (or an impossible
+  # sub-sample population) and cannot be estimated.
+  prevalence_floor <- sampled_size / population_size
+  if (sum(prevalence_floor) >= 1) {
+    stop(sprintf(
+      paste0(
+        "population_size = %g is not larger than the sample size %d: the ",
+        "group sample-share floors n_k/N cannot fit on the simplex. This is ",
+        "a census (or smaller); there is nothing to estimate."
+      ),
+      population_size, sum(sampled_size)
+    ), call. = FALSE)
+  }
+  
+  selection_data <- list()
+  for(i in 1:n_groups){
+    in_group <- outcome == groups[i]
+    selection_data[[i]] <- ss_selection_data(degree[in_group], is_seed[in_group])
+  }
+  
+  # Project the initial prevalences onto the floor (water-filling: violated
+  # groups are pinned to n_k/N and the remaining mass is rescaled among the
+  # rest, iterated until none violate). Leaves y_hat unchanged where the
+  # floor is already met.
+  repeat {
+    below <- y_hat < prevalence_floor - 1e-15
+    if (!any(below) || all(below)) {
+      break
+    }
+    y_hat[below] <- prevalence_floor[below]
+    free <- !below
+    y_hat[free] <- (1 - sum(prevalence_floor[below])) *
+      y_hat[free] / sum(y_hat[free])
+  }
+
+  flow <- theta_fit$flow
+  group_size <- population_size * y_hat
+  converged <- FALSE
+  iterations <- 0L
+  estimation_mode <- "finite_population"
+  transition_method <- NA_character_
+
+  for (iteration in seq_len(max_iterations)) {
+    iterations <- iteration
+    
+    # Block B: per-group degree MLE at the block-A group sizes.
+    new_mean_degree <- mean_degree
+    for (g in seq_len(n_groups)) {
+      if (!updatable[g]) {
+        next
+      }
+      in_group <- outcome == groups[g]
+      target_size <- max(group_size[g], sampled_size[g])
+      fit <- ss_degree_mle(
+        degrees = degree[in_group],
+        population_size = target_size,
+        is_seed = is_seed[in_group],
+        selection_data = selection_data[[g]]
+      )
+      degree_fits[[g]] <- fit
+      if (is.finite(fit$mean_degree)) {
+        new_mean_degree[g] <- fit$mean_degree
+      }
+    }
+    
+    change <- max(abs(new_mean_degree - mean_degree) /
+                    pmax(mean_degree, .Machine$double.eps))
+    mean_degree <- new_mean_degree
+
+    # Prevalence and group sizes at the current mean degrees. Convergence is
+    # judged on the ABSOLUTE change in y_hat between successive iterations:
+    # y_hat is the reported quantity (the d-bar change it derives from is
+    # amplified 30-50x through the transition refit on weakly identified
+    # data, making d-bar the wrong variable to watch), and an absolute
+    # metric avoids noise-chasing in the relative changes of very rare
+    # groups.
+    y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
+    change_y_hat <- max(abs(y_hat - y_unnormalized / sum(y_unnormalized)))
+    y_hat <- y_unnormalized / sum(y_unnormalized)
+    group_size <- population_size * y_hat
+    
+    
+
+    # Block A: transition MLE (Eq. (4)) at the current mean degrees, refit
+    # each pass because Eq. (4) depends on the mean degrees through the group
+    # edge-end totals; warm-started at the previous pass's fitted flow
+    # (projected into the feasible region if the new mean degrees moved the
+    # floors past it). It errors if no feasible flow exists (near census),
+    # and returns NULL only for degenerate support, where the reversible
+    # theta is already the answer.
+    transition_fit <- hcg_transition_ml(
+      flow_start = flow,#theta_fit$flow,
+      recruiter_group = recruiter_group,
+      recruit_group = recruit_group,
+      depletion_by_group = depletion_by_group,
+      mean_degree = mean_degree,
+      population_size = population_size
+    )
+    if (!is.null(transition_fit)) {
+      theta_fit$theta <- transition_fit$theta
+      flow <- transition_fit$flow
+      row_flow <- transition_fit$row_flow
+      transition_method <- transition_fit$method
+    }
+
+
+    if (verbose) {
+      cat(sprintf(
+        "  iteration %d: max relative mean-degree change %.3e\n",
+        iteration, change
+      ))
+      cat(sprintf(
+        "  iteration %d: max absolute y_hat change %.3e\n",
+        iteration, change_y_hat
+      ))
+      print(y_hat)
+    }
+    # Iteration 1 compares against the initialization, before block A has
+    # ever updated the flow -- its change says nothing about the fixed
+    # point, so convergence is never declared on it.
+    if (iteration > 1L && change_y_hat < tol) {
+      converged <- TRUE
+      break
+    }
+  }
+
+  # Final block-A pass at the converged mean degrees.
+  y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
+  y_hat <- y_unnormalized / sum(y_unnormalized)
+  group_size <- population_size * y_hat
+  names(y_hat) <- groups
+  names(mean_degree) <- groups
+  names(group_size) <- groups
+
+  list(
+    theta = theta_fit$theta,
+    y_hat = y_hat,
+    mean_degree = mean_degree,
+    group_size = group_size,
+    estimation_mode = estimation_mode,
+    transition_method = transition_method,
+    transition_counts = transition_counts,
+    degree_fits = degree_fits,
+    is_seed = is_seed,
+    iterations = iterations,
+    converged = converged,
+    final_dbar_change = change,
+    final_y_hat_change = change_y_hat
+  )
+}
