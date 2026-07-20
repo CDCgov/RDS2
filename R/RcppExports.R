@@ -9,6 +9,10 @@ flow_loglik_gradient_cpp <- function(flow, free_cells, depletion_by_group, recru
     .Call(`_RDS2_flow_loglik_gradient_cpp`, flow, free_cells, depletion_by_group, recruiter_group, recruit_group, mean_degree, population_size, penalty_level, depletion_scale)
 }
 
+reversible_theta_mle_cpp <- function(counts, tol, max_iterations) {
+    .Call(`_RDS2_reversible_theta_mle_cpp`, counts, tol, max_iterations)
+}
+
 #' Gile's SS inclusion probabilities (wrapper over the ported C routine)
 #'
 #' Calls the unmodified C implementation via .Call rather than .C, so the

@@ -1,0 +1,225 @@
+# HCG parametric bootstrap (low-level port of RDS::HCG.bootstrap).
+#
+# The bootstrap keeps the observed recruitment tree fixed (subject and
+# recruiter ids are unchanged) and resamples the (outcome, degree) pairs
+# along it: seed groups from y_hat with size-biased degrees from the
+# observed pool, then each recruit in order by a Markov step on theta --
+# depletion-adjusted at finite sampling fractions -- with degrees drawn
+# from per-group population degree tables that deplete as the tree is
+# walked.
+#
+# OUTPUT-IDENTITY CONTRACT: given the same fit and the same RNG seed, this
+# implementation produces bit-identical bootstrap samples to
+# RDS::HCG.bootstrap (verified in test_dual.R). That pins three things,
+# each marked QUIRK below and removable later at the cost of bit-identity
+# only (never correctness):
+#   * the per-group degree tables replicate wtd.table(normwt = TRUE)
+#     arithmetic float-for-float, because the counts become sampling
+#     probabilities;
+#   * every RNG draw happens through the same sample.int call in the same
+#     order, including draws inside replicates that subsequently fail;
+#   * failure points match the original exactly: an all-zero transition row
+#     aborts the replicate before consuming RNG, while an all-zero degree
+#     table first takes a fallback draw and only then aborts (the original
+#     crashes on its depletion bookkeeping after the fallback draw; the
+#     enclosing retry loop then redraws the whole replicate).
+#
+# Assumptions of this low-level version: rows sorted in recruitment order,
+# no missing data anywhere, categorical outcome. Continuous outcomes and
+# missing-data handling belong to a higher-level wrapper.
+
+#' HCG parametric bootstrap
+#'
+#' Resamples (outcome, degree) along the fixed observed recruitment tree
+#' under the fitted homophily configuration graph model, and applies `fun`
+#' to each replicate.
+#'
+#' @param subject_id,recruiter_id Identifiers in recruitment order; a
+#'   seed's recruiter_id is any value not among subject_id.
+#' @param degree Reported network sizes (positive, no missing).
+#' @param outcome Group membership (coerced to factor; no missing).
+#' @param population_size Known population size N.
+#' @param n_samples Number of bootstrap replicates.
+#' @param fit The HCG fit the samples are drawn from: a list with `theta`
+#'   (row-stochastic transition matrix, rows = recruiter's group), `y_hat`
+#'   (group prevalences), and `weights` (per-subject inclusion weights,
+#'   used to build the per-group population degree tables).
+#' @param fun Function applied to each replicate, which is a data.frame
+#'   with columns id, recruiter_id, degree, outcome. Default: identity.
+#' @param small_fraction If TRUE, transitions use theta directly (no
+#'   depletion adjustment) and the degree tables do not deplete.
+#' @param max_retries Attempts per replicate before erroring; failed
+#'   attempts consume random numbers, exactly as in RDS::HCG.bootstrap.
+#' @return List of length n_samples with fun's value for each replicate.
+hcg_bootstrap <- function(subject_id,
+                          recruiter_id,
+                          degree,
+                          outcome,
+                          population_size,
+                          n_samples,
+                          fit,
+                          fun = identity,
+                          small_fraction = FALSE,
+                          max_retries = 10L) {
+  n <- length(subject_id)
+  stopifnot(
+    length(recruiter_id) == n,
+    length(degree) == n,
+    length(outcome) == n,
+    !anyNA(degree),
+    !anyNA(outcome),
+    all(degree > 0),
+    is.list(fit),
+    all(c("theta", "y_hat", "weights") %in% names(fit)),
+    length(fit$weights) == n
+  )
+  outcome <- as.factor(outcome)
+  group_levels <- levels(outcome)
+  n_groups <- length(group_levels)
+  group_index <- as.integer(outcome)
+  theta <- as.matrix(fit$theta)
+  y_hat <- as.numeric(fit$y_hat)
+  stopifnot(nrow(theta) == n_groups, length(y_hat) == n_groups)
+
+  recruiter_index <- match(recruiter_id, subject_id)
+  seed_rows <- which(!(recruiter_id %in% subject_id))
+  stopifnot(length(seed_rows) > 0)
+  recruit_rows <- seq_len(n)[-seed_rows]
+
+  # Per-group population degree tables: the fit's weights, aggregated by
+  # degree value and scaled so each group's counts sum to y_hat[g] * N.
+  # QUIRK (bit-identity): this replicates wtd.table(normwt = TRUE) exactly
+  # -- same normalization, same stable sort, same tapply summation order --
+  # because these counts feed sample.int as probabilities, where a 1-ulp
+  # difference can flip a draw.
+  degree_tables <- lapply(seq_len(n_groups), function(g) {
+    in_group <- group_index == g
+    group_weights <- fit$weights[in_group]
+    group_degrees <- degree[in_group]
+    normalized <- group_weights * length(group_weights) / sum(group_weights)
+    ordering <- order(group_degrees)
+    sorted_degrees <- group_degrees[ordering]
+    normalized <- normalized[ordering]
+    if (anyDuplicated(sorted_degrees)) {
+      sums <- tapply(normalized, sorted_degrees, sum)
+      value <- as.numeric(names(sums))
+      count <- unname(sums)
+    } else {
+      value <- sorted_degrees
+      count <- normalized
+    }
+    count <- count * y_hat[g] * population_size / sum(count)
+    list(
+      value = value,
+      count = count,
+      edge_ends = round(sum(count * value))
+    )
+  })
+  edge_ends <- vapply(degree_tables, `[[`, numeric(1), "edge_ends")
+
+  # Observed degree pools for the fallback draws (seeds, and recruits whose
+  # group's table has no positive mass): size-biased draw from the group's
+  # observed degrees, or from all observed degrees if the group is empty.
+  observed_pool <- lapply(seq_len(n_groups), function(g) {
+    pool <- degree[group_index == g]
+    if (length(pool) == 0) degree else pool
+  })
+
+  draw_replicate <- function() {
+    running_count <- lapply(degree_tables, `[[`, "count")
+    sampled_edge_ends <- numeric(n_groups)
+    boot_group <- integer(n)
+    boot_degree <- numeric(n)
+
+    boot_group[seed_rows] <- sample.int(n_groups, length(seed_rows),
+                                        replace = TRUE, prob = y_hat)
+    for (s in seed_rows) {
+      pool <- observed_pool[[boot_group[s]]]
+      boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
+    }
+
+    for (i in recruit_rows) {
+      from <- boot_group[recruiter_index[i]]
+      transition_prob <- if (small_fraction) {
+        theta[from, ]
+      } else {
+        pmax(0, theta[from, ] * (edge_ends - sampled_edge_ends) / edge_ends)
+      }
+      transition_prob[!is.finite(transition_prob)] <- 0
+      if (!any(transition_prob > 0)) {
+        # QUIRK (bit-identity): the original calls sample.int here and lets
+        # it error ("too few positive probabilities"), which consumes no
+        # RNG; the enclosing retry redraws the replicate. Same effect,
+        # stated explicitly.
+        return(NULL)
+      }
+      to <- boot_group[i] <- sample.int(n_groups, 1, prob = transition_prob)
+
+      draw_weight <- running_count[[to]] * degree_tables[[to]]$value
+      if (any(draw_weight > 0)) {
+        index <- sample.int(length(draw_weight), 1, prob = draw_weight)
+        boot_degree[i] <- degree_tables[[to]]$value[index]
+        if (!small_fraction) {
+          running_count[[to]][index] <-
+            max(0, running_count[[to]][index] - 1)
+          sampled_edge_ends[to] <- sampled_edge_ends[to] + boot_degree[i]
+        }
+      } else {
+        pool <- observed_pool[[to]]
+        boot_degree[i] <- pool[sample.int(length(pool), 1, prob = pool)]
+        if (!small_fraction) {
+          # QUIRK (bit-identity): after this fallback draw the original
+          # crashes on its depletion bookkeeping (a data.frame index-by-
+          # try-error bug), so the replicate aborts -- but only AFTER the
+          # fallback consumed one draw. Reproduce: bank the draw, then
+          # abort.
+          return(NULL)
+        }
+      }
+    }
+
+    data.frame(
+      id = subject_id,
+      recruiter_id = recruiter_id,
+      degree = boot_degree,
+      outcome = factor(group_levels[boot_group], levels = group_levels)
+    )
+  }
+
+  results <- vector("list", n_samples)
+  retries <- 0L
+  for (j in seq_len(n_samples)) {
+    outcome_box <- NULL
+    last_error <- NULL
+    for (attempt in seq_len(max_retries)) {
+      drawn <- draw_replicate()
+      if (is.null(drawn)) {
+        retries <- retries + 1L
+        next
+      }
+      # The original applies fun inside the retried block, so a failing fun
+      # also triggers a redraw (with the failed attempt's RNG consumed).
+      # fun's value rides in a box so a legitimate NULL return is kept.
+      outcome_box <- tryCatch(list(value = fun(drawn)), error = function(e) {
+        last_error <<- e
+        NULL
+      })
+      if (!is.null(outcome_box)) {
+        break
+      }
+      retries <- retries + 1L
+    }
+    if (is.null(outcome_box)) {
+      if (!is.null(last_error)) {
+        stop(last_error)
+      }
+      stop(
+        "hcg_bootstrap: replicate failed after ", max_retries,
+        " attempts (a reachable group has no degree mass to draw from)"
+      )
+    }
+    results[j] <- list(outcome_box$value)
+  }
+  attr(results, "retries") <- retries
+  results
+}

@@ -31,6 +31,26 @@ reversible_theta_mle <- function(transition_counts,
                                  max_iterations = 10000L) {
   counts <- unclass(as.matrix(transition_counts))
   stopifnot(nrow(counts) == ncol(counts))
+  # Implementation in C++ (src/reversible_theta.cpp); the R original is
+  # kept below as reversible_theta_mle_r for reference and comparison
+  # (bit-for-bit agreement checked in test_dual.R). Dimnames follow the
+  # reference: theta and flow carry the count matrix's dimnames, row_flow
+  # its row names.
+  fit <- reversible_theta_mle_cpp(counts, tol, as.integer(max_iterations))
+  dimnames(fit$theta) <- dimnames(counts)
+  dimnames(fit$flow) <- dimnames(counts)
+  names(fit$row_flow) <- rownames(counts)
+  fit
+}
+
+# Reference R implementation of the reversible fixed point -- the original
+# of the C++ port above, kept unexported for reference, comparison, and
+# profiling.
+reversible_theta_mle_r <- function(transition_counts,
+                                   tol = 1e-12,
+                                   max_iterations = 10000L) {
+  counts <- unclass(as.matrix(transition_counts))
+  stopifnot(nrow(counts) == ncol(counts))
   row_total <- rowSums(counts)
   pooled <- counts + t(counts)
 
