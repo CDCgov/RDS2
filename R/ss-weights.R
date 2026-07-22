@@ -10,7 +10,11 @@
 #' @param sample_degree Degrees of the sampled units (one per unit).
 #' @param population_degree Distinct degree values of the population classes.
 #' @param population_count Population count in each class (e.g. the `K` from
-#'   `ss_degree_mle`; rounded to integers here).
+#'   `ss_degree_mle` or `ss_selfconsistent`). May be real-valued: passed
+#'   through unrounded for `method = "normal"` (whose Normal/Edgeworth
+#'   cumulants are smooth in the counts); rounded to integers only for
+#'   `"exact"` (binomial convolution needs integer trials) and `"mc"`
+#'   (simulation of actual units).
 #' @param n Sample size (default: number of sampled units).
 #' @param method "normal" (fast Normal/Edgeworth approximation, the default —
 #'   sub-millisecond, bootstrap-ready), "exact" (exact binomial convolution
@@ -34,8 +38,13 @@ ss_weights <- function(sample_degree,
     all(population_degree > 0),
     n >= 1
   )
-  counts <- as.integer(round(population_count))
-  counts[counts < 0L] <- 0L
+  counts <- as.numeric(population_count)
+  counts[counts < 0] <- 0
+  if (method != "normal") {
+    # The exact convolution and the Monte Carlo draw operate on integer
+    # populations; the Normal/Edgeworth path is smooth in real counts.
+    counts <- as.integer(round(counts))
+  }
   if (sum(counts) < n) {
     stop("population (sum of counts) is smaller than the sample size n")
   }
