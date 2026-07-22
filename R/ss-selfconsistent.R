@@ -49,6 +49,11 @@
 #' @param max_iterations Iteration cap.
 #' @param damping Initial damping factor in (0, 1]; adapted automatically
 #'   (reduced when the residual grows, grown when it contracts).
+#' @param start Optional warm start: per-class population counts aligned to
+#'   `sort(unique(degrees))` (e.g. `population_count` from a previous fit of
+#'   the same sample at a nearby population size — the block-B outer loop of
+#'   `hcg_dual_estimate` is the intended caller). Rescaled to sum to
+#'   `population_size`. Default: the VH (inverse-degree) shape.
 #' @return A list:
 #'   \item{degree_value, population_count}{the fitted degree classes and
 #'     (real-valued) population counts, summing to \code{population_size}.}
@@ -67,7 +72,8 @@ ss_selfconsistent <- function(degrees,
                               method = c("normal", "exact"),
                               tol = 1e-4,
                               max_iterations = 2000L,
-                              damping = 0.5) {
+                              damping = 0.5,
+                              start = NULL) {
   method <- match.arg(method)
   stopifnot(
     length(degrees) > 0,
@@ -105,8 +111,15 @@ ss_selfconsistent <- function(degrees,
     pmin(pmax(as.numeric(p), 1e-12), 1)
   }
 
-  # VH (Hajek) warm start: exact in the n/N -> 0 limit.
-  K <- N * (nd / cls) / sum(nd / cls)
+  if (!is.null(start)) {
+    stopifnot(length(start) == length(cls), all(is.finite(start)),
+              all(start > 0))
+    # Rescale: the caller's start may sum to a different (previous) N.
+    K <- N * as.numeric(start) / sum(start)
+  } else {
+    # VH (Hajek) warm start: exact in the n/N -> 0 limit.
+    K <- N * (nd / cls) / sum(nd / cls)
+  }
 
   gamma <- damping
   resid <- Inf

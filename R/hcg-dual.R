@@ -8,7 +8,9 @@
 # factors are maximized:
 #   block A -- transitions: the reversible (balance-constrained) MLE of theta,
 #     giving prevalence y_hat[k] proportional to row_flow[k] / mean_degree[k];
-#   block B -- degrees: the ss_degree_mle() maximizer, per group, with the
+#   block B -- degrees: ss_selfconsistent() (default; Gile's estimating
+#   equation solved deterministically -- see SS_MLE_SOLVER.md section 9) or
+#   the ss_degree_mle() NPMLE (degree_engine = "mle"), per group, with the
 #     group sizes N_g fixed at block A's values.
 # The two blocks are alternated. See HCG_REVERSIBLE_THETA.md sections 4 and
 # 6.7, and SS_OPTIMIZATION.md Part III.
@@ -512,6 +514,18 @@ hcg_small_fraction_estimate <- function(subject_id,
 #' @param tol Convergence tolerance on the maximum absolute change in the
 #'   prevalence estimate `y_hat` between successive outer iterations.
 #' @param max_iterations Cap on block alternations.
+#' @param degree_engine Block-B degree estimator. `"selfconsistent"`
+#'   (default) solves Gile's estimating equation per group
+#'   (`ss_selfconsistent`) -- design-based, never catastrophic in the
+#'   contra_gile study (FINDINGS2.md), robust to heavy-tailed group degree
+#'   distributions where the NPMLE is biased at small sampling fractions.
+#'   `"mle"` uses the per-group successive-sampling NPMLE
+#'   (`ss_degree_mle`, logslack solver), the previous engine. Differences
+#'   between the two: the NPMLE models seed degrees as depleting-but-
+#'   uninformative, while the self-consistent engine (like
+#'   `RDS::gile.ss.weights`) treats all group members as the sample; and
+#'   the NPMLE guarantees fitted edge-ends cover the sampled depletion,
+#'   which the self-consistent engine restores via an explicit floor.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, per-group `degree_fits`, and diagnostics.
 hcg_dual_estimate <- function(subject_id,
@@ -522,7 +536,9 @@ hcg_dual_estimate <- function(subject_id,
                               small_fraction = NULL,
                               tol = 1e-4,
                               max_iterations = 100L,
+                              degree_engine = c("selfconsistent", "mle"),
                               verbose = FALSE) {
+  degree_engine <- match.arg(degree_engine)
   stopifnot(
     length(subject_id) == length(recruiter_id),
     length(subject_id) == length(degree),
@@ -667,15 +683,46 @@ hcg_dual_estimate <- function(subject_id,
       }
       in_group <- outcome == groups[g]
       target_size <- max(group_size[g], sampled_size[g])
-      fit <- ss_degree_mle(
-        degrees = degree[in_group],
-        population_size = target_size,
-        is_seed = is_seed[in_group],
-        selection_data = selection_data[[g]]
-      )
+      fit <- if (degree_engine == "selfconsistent") {
+        # All group members are the sample (matching RDS::gile.ss.weights);
+        # the estimating equation has no seed-exclusion concept. Warm-start
+        # each pass from the previous outer iteration's fitted counts (the
+        # classes are identical across passes; only the target size moves,
+        # and ss_selfconsistent rescales the start to the new size) -- the
+        # fixed point moves little between passes, so later passes converge
+        # in a few iterations instead of restarting from VH.
+        previous_fit <- degree_fits[[g]]
+        ss_selfconsistent(
+          degrees = degree[in_group],
+          population_size = target_size,
+          start = if (!is.null(previous_fit)) {
+            previous_fit$population_count
+          } else {
+            NULL
+          }
+        )
+      } else {
+        ss_degree_mle(
+          degrees = degree[in_group],
+          population_size = target_size,
+          is_seed = is_seed[in_group],
+          selection_data = selection_data[[g]]
+        )
+      }
       degree_fits[[g]] <- fit
       if (is.finite(fit$mean_degree)) {
         new_mean_degree[g] <- fit$mean_degree
+        if (degree_engine == "selfconsistent") {
+          # Feasibility floor (B-before-A lemma, HCG_REVERSIBLE_THETA.md
+          # section 6.7): block A needs the group's fitted edge-ends
+          # N_g * dbar_g to cover its sampled depletion. ss_degree_mle
+          # guarantees this through K_d >= n_d; the Hajek fixed point can
+          # dip below on near-census groups, so restore it explicitly.
+          new_mean_degree[g] <- max(
+            new_mean_degree[g],
+            sampled_edge_mass[g] / target_size
+          )
+        }
       }
     }
     
