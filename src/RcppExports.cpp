@@ -146,13 +146,13 @@ BEGIN_RCPP
 END_RCPP
 }
 // ss_inclusion_normal
-NumericVector ss_inclusion_normal(NumericVector degree, IntegerVector count, int n, int nodes, double sd_width, bool edgeworth);
+NumericVector ss_inclusion_normal(NumericVector degree, NumericVector count, int n, int nodes, double sd_width, bool edgeworth);
 RcppExport SEXP _RDS2_ss_inclusion_normal(SEXP degreeSEXP, SEXP countSEXP, SEXP nSEXP, SEXP nodesSEXP, SEXP sd_widthSEXP, SEXP edgeworthSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericVector >::type degree(degreeSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type count(countSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type count(countSEXP);
     Rcpp::traits::input_parameter< int >::type n(nSEXP);
     Rcpp::traits::input_parameter< int >::type nodes(nodesSEXP);
     Rcpp::traits::input_parameter< double >::type sd_width(sd_widthSEXP);

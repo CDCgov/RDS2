@@ -58,7 +58,14 @@ ss_inclusion_mc <- function(degree, count, n, replicates) {
 #' independent Bernoullis, so the approximation is excellent for populations
 #' of more than a few hundred.
 #' @param degree Distinct degree values, one per class.
-#' @param count Population count of units in each class.
+#' @param count Population count of units in each class. May be REAL-VALUED
+#'   (e.g. iterates of the self-consistent estimator, or MLE counts before
+#'   rounding): every count enters the Normal/Edgeworth cumulants as a
+#'   multiplicative weight, so the computation is well-defined and smooth in
+#'   the counts. For integer counts >= 1 the result is identical to the
+#'   historical integer-only version. The leave-one-out for a class with
+#'   count < 1 removes the whole class mass (min(count, 1) of a unit's
+#'   Bernoulli contribution) rather than a full unit.
 #' @param n Sample size.
 #' @param nodes Simpson nodes across the transition region.
 #' @param sd_width Half-width of the bracket in standard deviations.

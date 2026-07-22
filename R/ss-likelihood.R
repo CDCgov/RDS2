@@ -68,7 +68,7 @@ ss_selection_data <- function(degrees, is_seed) {
 # estimator's profile; the R original is kept below as
 # ss_selection_loglik_r for reference and comparison (agreement checked in
 # test_dual.R).
-ss_selection_loglik <- function(population_count, selection) {
+ss_selection_loglik_cpp <- function(population_count, selection) {
   ss_selection_loglik_cpp(
     population_count, selection$degree_value, selection$sampled_count_num,
     selection$depletion_before, selection$offsets_flat,
@@ -78,27 +78,48 @@ ss_selection_loglik <- function(population_count, selection) {
 
 # Reference R implementation of the selection log-likelihood -- the original
 # of the C++ port above, kept for reference, comparison, and profiling.
-ss_selection_loglik_r <- function(population_count, selection) {
+# NOTE: experiments that change the objective (e.g. the commented-out barrier
+# below) must be mirrored in src/ss_loglik.cpp, or applied here AND the
+# active path switched to this function, or they will have no effect --
+# ss_degree_mle calls ss_selection_loglik, which is the C++ path.
+ss_selection_loglik_r <- ss_selection_loglik <- function(population_count, selection) {
+  numerator <- 0
   if (any(population_count < selection$sampled_count - 1e-9)) {
     return(-Inf)
   }
+  #numerator <- numerator + .0001 * sum(log(population_count-selection$sampled_count ))
   edge_ends_total <- sum(selection$degree_value * population_count)
   remaining <- edge_ends_total - selection$depletion_before
   if (length(remaining) && any(remaining <= 0)) {
     return(-Inf)
   }
-  numerator <- 0
+
   for (j in seq_along(selection$degree_value)) {
     draw_offsets <- selection$offsets[[j]]
     if (length(draw_offsets)) {
       factors <- population_count[j] - draw_offsets
       if (any(factors <= 0)) {
         return(-Inf)
-      }
-      numerator <- numerator + sum(log(factors))
+      }else
+        numerator <- numerator + sum(log(factors))
     }
   }
   numerator - sum(log(remaining))
+}
+
+# Internal: the (R7) concavity certificate on the constraint's tangent space.
+# Always evaluated in COUNT coordinates regardless of the search
+# parameterization -- (R7) is a property of the problem, not of the
+# coordinates the optimizer happens to walk in.
+ss_concavity_margin <- function(hessian_diagonal, free_degree, degree_value,
+                                population_count, selection) {
+  weight <- 1 / abs(hessian_diagonal)
+  edge_ends_total <- sum(degree_value * population_count)
+  sigma2 <- sum(1 / (edge_ends_total - selection$depletion_before)^2)
+  sigma2 * (
+    sum(free_degree^2 * weight) -
+      sum(free_degree * weight)^2 / sum(weight)
+  )
 }
 
 #' Maximum-likelihood population degree distribution under successive sampling
@@ -115,6 +136,14 @@ ss_selection_loglik_r <- function(population_count, selection) {
 #' @param tol Convergence tolerance on the Newton decrement.
 #' @param max_iterations Cap on Newton iterations.
 #' @param selection_data Optional cached result of ss_seed_selection_data to improve speed.
+#' @param parameterization Search coordinates. `"count"` (default) optimizes
+#'   K_d directly, as derived in HCG_REVERSIBLE_THETA.md section 6.4.
+#'   `"logslack"` optimizes u_d = log(K_d - sampled_count_d), which makes the
+#'   bound K_d >= n_d structurally unreachable rather than enforced by the
+#'   `-Inf` cliff in `ss_selection_loglik` -- see SS_MLE_SOLVER.md section 5b.
+#'   The chain rule preserves the diagonal-plus-rank-one Hessian (R6), so the
+#'   Sherman-Morrison solve and the (R8) KKT reduction carry over with the
+#'   rank-one vector d -> d*s and the constraint vector 1 -> s.
 #' @return A list with the fitted degree distribution and diagnostics; the
 #'   headline quantity is `mean_degree` = (total edge-ends) / N.
 ss_degree_mle <- function(degrees,
@@ -122,7 +151,9 @@ ss_degree_mle <- function(degrees,
                           is_seed = NULL,
                           tol = 1e-10,
                           max_iterations = 100L,
-                          selection_data = NULL) {
+                          selection_data = NULL,
+                          parameterization = c("count", "logslack")) {
+  parameterization <- match.arg(parameterization)
   if (is.null(is_seed)) {
     is_seed <- rep(FALSE, length(degrees))
   }
@@ -187,7 +218,7 @@ ss_degree_mle <- function(degrees,
     # The constraint fully determines the single free count.
     population_count[free] <- free_target
     converged <- TRUE
-  } else {
+  } else if (parameterization == "count") {
     for (iteration in seq_len(max_iterations)) {
       iterations <- iteration
       edge_ends_total <- sum(degree_value * population_count)
@@ -223,7 +254,30 @@ ss_degree_mle <- function(degrees,
       newton_r <- solve_h(rep(1, length(free)))
       multiplier <- -sum(newton_p) / sum(newton_r)
       newton_step <- -(newton_p + multiplier * newton_r)
-
+      # (R6) is Diag(a) + sigma2*d d', which is indefinite on the constraint's
+      # tangent space whenever the (R7) certificate fails -- routine under
+      # heavy-tailed degrees (studies/contra_gile: concavity margin up to 59).
+      # Sherman-Morrison inverts it without complaint and returns a DESCENT
+      # direction; the line search then rejects every step and the loop exits
+      # at the warm start with converged = FALSE. Flipping restores ascent
+      # (g'(-s) = -g's > 0) and preserves feasibility (1'(-s) = -1's = 0).
+      directional <- sum(gradient * newton_step)
+      if (!is.finite(directional) || directional <= 0) {
+        newton_step <- -newton_step
+        directional <- -directional
+      }
+      if (!is.finite(directional) || directional <= 0) {
+        # Degenerate (Hessian solve gave a direction orthogonal to g). Fall
+        # back to the tangent-space projected gradient, which is an ascent
+        # direction unless g is constant across free coordinates -- and
+        # g_d = nu for all free d is exactly the KKT condition.
+        newton_step <- gradient - mean(gradient)
+        directional <- sum(gradient * newton_step)
+        if (!is.finite(directional) || directional <= 0) {
+          converged <- TRUE
+          break
+        }
+      }
       newton_decrement <- -sum(gradient * newton_step)
       if (is.finite(newton_decrement) && abs(newton_decrement) < tol) {
         converged <- TRUE
@@ -249,14 +303,131 @@ ss_degree_mle <- function(degrees,
       }
     }
 
-    # Concavity certificate (R7) on the constraint's tangent space.
-    weight <- 1 / abs(hessian_diagonal)
-    edge_ends_total <- sum(degree_value * population_count)
-    sigma2 <- sum(1 / (edge_ends_total - selection$depletion_before)^2)
-    concavity_margin <- sigma2 * (
-      sum(free_degree^2 * weight) -
-        sum(free_degree * weight)^2 / sum(weight)
-    )
+    concavity_margin <- ss_concavity_margin(
+      hessian_diagonal, free_degree, degree_value, population_count, selection)
+
+  } else {
+    # --- log-slack reparameterization: u = log(K - sampled_count) -----------
+    # K_d = b_d + exp(u_d) > b_d holds structurally, so the K >= n_d cliff in
+    # ss_selection_loglik can never fire and the line search cannot stall on
+    # it (SS_MLE_SOLVER.md section 5b). Chain rule:
+    #   g^u = g * s,   H^u = Diag(a*s^2 + g*s) + sigma2 (d*s)(d*s)'
+    # -- still diagonal-plus-rank-one, so the Sherman-Morrison solve is
+    # unchanged with the rank-one vector d -> d*s. The equality
+    # sum(K) = free_target becomes sum(exp(u)) = slack_target (nonlinear), but
+    # the STEP constraint stays linear (s'du = 0), so (R8) applies with
+    # 1 -> s, and feasibility is restored exactly by a common additive shift
+    # in u (which rescales every s_d by a constant).
+    bound <- as.numeric(sampled_count[free])
+    slack_target <- free_target - sum(bound)
+
+    if (slack_target <= 0) {
+      # Census: no slack to distribute, every free count sits at its bound.
+      # log(0) is not representable, so short-circuit rather than reparameterize.
+      population_count[free] <- bound
+      converged <- TRUE
+      hessian_diagonal <- vapply(
+        seq_along(free),
+        function(j) {
+          -sum(1 / (population_count[free[j]] - selection$offsets[[free[j]]])^2)
+        },
+        numeric(1)
+      )
+    } else {
+      restore <- function(v) v + log(slack_target / sum(exp(v)))
+      u <- restore(log(pmax(population_count[free] - bound, 1e-12)))
+      population_count[free] <- bound + exp(u)
+
+      for (iteration in seq_len(max_iterations)) {
+        iterations <- iteration
+        s <- exp(u)
+        edge_ends_total <- sum(degree_value * population_count)
+        remaining <- edge_ends_total - selection$depletion_before
+        sigma1 <- sum(1 / remaining)
+        sigma2 <- sum(1 / remaining^2)
+
+        gradient <- vapply(
+          seq_along(free),
+          function(j) {
+            sum(1 / (population_count[free[j]] - selection$offsets[[free[j]]]))
+          },
+          numeric(1)
+        ) - free_degree * sigma1
+
+        hessian_diagonal <- vapply(
+          seq_along(free),
+          function(j) {
+            -sum(1 / (population_count[free[j]] - selection$offsets[[free[j]]])^2)
+          },
+          numeric(1)
+        )
+
+        # Chain rule into u. Unlike (R6a) in count coordinates, a*s^2 + g*s
+        # carries NO sign guarantee -- the second term is positive wherever
+        # g > 0 -- so clamp strictly negative before dividing.
+        gradient_u <- gradient * s
+        degree_u <- free_degree * s
+        hessian_u <- pmin(hessian_diagonal * s^2 + gradient * s, -1e-300)
+
+        scaled_degree <- degree_u / hessian_u
+        denominator <- 1 + sigma2 * sum(degree_u^2 / hessian_u)
+        solve_h <- function(x) {
+          x / hessian_u -
+            sigma2 * scaled_degree * sum(scaled_degree * x) / denominator
+        }
+        newton_p <- solve_h(gradient_u)
+        newton_r <- solve_h(s)                    # (R8) with 1 -> s
+        multiplier <- -sum(s * newton_p) / sum(s * newton_r)
+        newton_step <- -(newton_p + multiplier * newton_r)
+
+        # Same ascent guard as the count branch; still needed here because
+        # the rank-one term can flip the direction even after the clamp.
+        directional <- sum(gradient_u * newton_step)
+        if (!is.finite(directional) || directional <= 0) {
+          newton_step <- -newton_step
+          directional <- -directional
+        }
+        if (!is.finite(directional) || directional <= 0) {
+          newton_step <- gradient_u - mean(gradient_u)
+          directional <- sum(gradient_u * newton_step)
+          if (!is.finite(directional) || directional <= 0) {
+            converged <- TRUE
+            break
+          }
+        }
+        if (is.finite(directional) && directional < tol) {
+          converged <- TRUE
+          break
+        }
+
+        current_loglik <- ss_selection_loglik(population_count, selection)
+        step_size <- 1
+        improved <- FALSE
+        for (halving in 1:60) {
+          u_try <- u + step_size * newton_step
+          if (all(is.finite(u_try))) {
+            # -700 guards exp() underflow to exactly 0, which would freeze
+            # that coordinate for the rest of the run (g^u = g*s = 0).
+            u_try <- restore(pmax(u_try, -700))
+            candidate <- population_count
+            candidate[free] <- bound + exp(u_try)
+            if (ss_selection_loglik(candidate, selection) > current_loglik) {
+              population_count <- candidate
+              u <- u_try
+              improved <- TRUE
+              break
+            }
+          }
+          step_size <- step_size / 2
+        }
+        if (!improved) {
+          break
+        }
+      }
+    }
+
+    concavity_margin <- ss_concavity_margin(
+      hessian_diagonal, free_degree, degree_value, population_count, selection)
   }
 
   edge_ends_total <- sum(degree_value * population_count)

@@ -77,6 +77,17 @@
 #'   concentrated seeds at a large sampling fraction it leaves the seeded
 #'   group artificially undepleted, shifting the whole bootstrap
 #'   distribution toward it (breaks percentile CIs).
+#' @param allow_unidentified If FALSE (default), error rather than
+#'   bootstrap when some sampled group's prevalence is structurally
+#'   unidentified: (i) zero incoming off-diagonal transitions (prevalence
+#'   collapses toward the lower feasibility bound), or (ii) zero outgoing
+#'   off-diagonal transitions despite recruiting -- every recruitment
+#'   stayed within the group -- which drives the prevalence toward the
+#'   upper feasibility bound. In both cases bootstrap uncertainty for the
+#'   share vector would be fictitious: the plug-in replicates are
+#'   self-consistently generated from a fit the data cannot pin down, so
+#'   no bootstrap diagnostic can detect the failure. TRUE bypasses both
+#'   checks, for research use and RDS-compatibility testing.
 #' @return List of length n_samples with fun's value for each replicate.
 hcg_bootstrap <- function(subject_id,
                           recruiter_id,
@@ -90,7 +101,8 @@ hcg_bootstrap <- function(subject_id,
                           max_retries = 10L,
                           engine = c("cpp", "r"),
                           seed_groups = c("observed", "yhat"),
-                          seed_depletion = TRUE) {
+                          seed_depletion = TRUE,
+                          allow_unidentified = FALSE) {
   engine <- match.arg(engine)
   seed_groups <- match.arg(seed_groups)
   n <- length(subject_id)
@@ -117,6 +129,66 @@ hcg_bootstrap <- function(subject_id,
   seed_rows <- which(!(recruiter_id %in% subject_id))
   stopifnot(length(seed_rows) > 0)
   recruit_rows <- seq_len(n)[-seed_rows]
+
+  # Refuse to manufacture uncertainty that the data cannot support. The
+  # checks are recomputed here (not trusted from the fit's provenance)
+  # because `fit` may come from anywhere.
+  if (!allow_unidentified) {
+    sampled_count <- tabulate(group_index, n_groups)
+    if (n_groups >= 2L && length(recruit_rows)) {
+      transition_table <- table(
+        factor(group_index[recruiter_index[recruit_rows]], seq_len(n_groups)),
+        factor(group_index[recruit_rows], seq_len(n_groups))
+      )
+      incoming <- colSums(transition_table) - diag(transition_table)
+      outgoing <- rowSums(transition_table) - diag(transition_table)
+      row_total <- rowSums(transition_table)
+      unidentified <- incoming == 0 & sampled_count > 0
+      if (any(unidentified)) {
+        stop(
+          "hcg_bootstrap: group(s) ",
+          paste(group_levels[unidentified], collapse = ", "),
+          " were sampled but never recruited into from another group, so ",
+          "their prevalence is not identified by the recruitment ",
+          "structure; bootstrap uncertainty for the share vector would be ",
+          "fictitious. See studies/bootstrap/README.md (zero-in-column ",
+          "pathology). Set allow_unidentified = TRUE to override.",
+          call. = FALSE
+        )
+      }
+      ## The mirror condition: a group that recruits but only ever within
+      ## itself. Its diagonal alone regenerates its flow row-sum
+      ## (t_gg / rt_g = 1), so f_g -> Inf is an exact ray of the reversible
+      ## fixed point and the fitted prevalence is driven toward the upper
+      ## feasibility boundary -- not rescuable by estimation, and
+      ## replicates generated from such a fit are near-deterministic.
+      inward_only <- outgoing == 0 & row_total > 0 & sampled_count > 0
+      if (any(inward_only)) {
+        stop(
+          "hcg_bootstrap: group(s) ",
+          paste(group_levels[inward_only], collapse = ", "),
+          " recruited only within themselves (no outgoing cross-group ",
+          "recruitments), so their prevalence is not identified and is ",
+          "driven toward the upper feasibility boundary; bootstrap ",
+          "uncertainty would be fictitious. See ",
+          "studies/bootstrap/FRACTION_STUDY.md (diagonal-only-row ",
+          "pathology). Set allow_unidentified = TRUE to override.",
+          call. = FALSE
+        )
+      }
+    }
+    #impossible <- y_hat * population_size < sampled_count - 1e-6
+    #if (any(impossible)) {
+    #  stop(
+    #    "hcg_bootstrap: the fit implies fewer members of group(s) ",
+    #    paste(group_levels[impossible], collapse = ", "),
+    #    " than were sampled (y_hat * N < sampled count): the fit is ",
+    #    "impossible and cannot generate meaningful replicates. Set ",
+    #    "allow_unidentified = TRUE to override.",
+    #    call. = FALSE
+    #  )
+    #}
+  }
 
   # Per-group population degree tables: the fit's weights, aggregated by
   # degree value and scaled so each group's counts sum to y_hat[g] * N.

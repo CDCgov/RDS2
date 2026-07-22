@@ -8,3 +8,4 @@ License: GPL-3
 Imports: Rcpp
 LinkingTo: Rcpp, BH
 Encoding: UTF-8
+RoxygenNote: 7.3.2

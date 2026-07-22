@@ -20,6 +20,61 @@
 #' fitted chain satisfies the HCG flow-balance identity exactly; structural
 #' zeros (pooled[k, l] == 0) stay exactly zero.
 #'
+# Internal: detect the two structural degeneracies of the transition table,
+# exact mirror images of each other in the reversible fixed point:
+#
+#   never_in : a sampled group with ZERO INCOMING off-diagonal counts.
+#     f_g -> 0 is an exact ray; the prevalence collapses toward the
+#     smallest value consistent with the feasibility lower bound (at small
+#     fraction, toward zero). Routine when all seeds sit in one group and
+#     chains are short.
+#   never_out: a sampled group that recruits (rt_g > 0) but with ZERO
+#     OUTGOING off-diagonal counts -- every recruitment stayed inside the
+#     group, so t_gg / rt_g = 1 and the diagonal flow cell alone
+#     regenerates the row sum: f_g -> Inf is an exact ray and the
+#     prevalence is driven toward the LARGEST value consistent with the
+#     upper feasibility bound (toward one at small fraction). Exposed by
+#     small low-degree groups under high homophily.
+#
+# In both cases the group's prevalence is not identified by the
+# recruitment structure, and (unlike never_in at high fraction, where the
+# depletion information plus multistart recover an interior mode) never_out
+# is not rescuable: the likelihood is monotone along the ray up to the
+# boundary. A group with NO recruitments at all (rt_g = 0) is the benign
+# third case -- shape imputed, scale identified by incoming -- and is not
+# flagged.
+warn_structural_degeneracies <- function(transition_counts, sampled_counts) {
+  counts <- unclass(as.matrix(transition_counts))
+  if (nrow(counts) < 2) {
+    return(invisible(list(never_in = integer(0), never_out = integer(0))))
+  }
+  sampled <- as.numeric(sampled_counts) > 0
+  incoming <- colSums(counts) - diag(counts)
+  outgoing <- rowSums(counts) - diag(counts)
+  row_total <- rowSums(counts)
+  never_in <- which(incoming == 0 & sampled)
+  never_out <- which(outgoing == 0 & row_total > 0 & sampled)
+  if (length(never_in)) {
+    warning(
+      "group(s) ", paste(colnames(counts)[never_in], collapse = ", "),
+      " were sampled but never recruited into from another group: their ",
+      "prevalence is identified only through reversibility-imputed flow ",
+      "and may collapse toward zero (were all seeds placed there?)",
+      call. = FALSE
+    )
+  }
+  if (length(never_out)) {
+    warning(
+      "group(s) ", paste(rownames(counts)[never_out], collapse = ", "),
+      " recruited only within themselves (no outgoing cross-group ",
+      "recruitments): their prevalence is not identified and is driven ",
+      "toward the largest value the feasibility bounds allow",
+      call. = FALSE
+    )
+  }
+  invisible(list(never_in = never_in, never_out = never_out))
+}
+
 #' @param transition_counts Square matrix of recruiter-group by
 #'   recruit-group counts (rows = recruiter's group).
 #' @param tol Convergence tolerance on the flow matrix.
@@ -386,6 +441,7 @@ hcg_small_fraction_estimate <- function(subject_id,
   # Transitions: reversible (balance-constrained) fixed point.
   recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
   transition_counts <- table(recruiter_outcome, outcome)
+  warn_structural_degeneracies(transition_counts, table(outcome))
   theta_fit <- reversible_theta_mle(transition_counts)
   row_flow <- theta_fit$row_flow
 
@@ -495,8 +551,22 @@ hcg_dual_estimate <- function(subject_id,
   # finite-population Eq. (4) refits each pass at the current mean degrees.
   recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
   transition_counts <- table(recruiter_outcome, outcome)
+  degeneracies <-
+    warn_structural_degeneracies(transition_counts, table(outcome))
+  never_recruited_into <- degeneracies$never_in
   theta_fit <- reversible_theta_mle(transition_counts)
   row_flow <- theta_fit$row_flow
+
+  # The block-A multistart is needed exactly when the degenerate f_g -> 0
+  # ray exists, i.e. when some sampled group has zero incoming off-diagonal
+  # counts; otherwise the reversible warm start is sound and the extra
+  # optimization would be wasted (notably inside bootstrap refits).
+  run_multistart <- length(never_recruited_into) > 0
+  sampled_edge_mass <- vapply(
+    groups,
+    function(g) sum(degree[outcome == g]),
+    numeric(1)
+  )
 
   # Per-group edge-end depletion just before each non-seed recruit (seeds
   # deplete too), for the finite-population Eq. (4) factor.
@@ -642,6 +712,34 @@ hcg_dual_estimate <- function(subject_id,
       mean_degree = mean_degree,
       population_size = population_size
     )
+    if (run_multistart && !is.null(transition_fit)) {
+      # Multistart guard, EVERY iteration: when some group has no incoming
+      # off-diagonal counts, the reversible warm start sits on the exact
+      # f_g -> 0 ray of the quasi-symmetry fixed point and L-BFGS-B can
+      # strand at an extreme-homophily local mode hundreds of nats below
+      # the optimum (studies/bootstrap: the g1-seeded short-chain cells).
+      # Probe the other basin with a proportional-mixing start -- the
+      # outer product of sampled edge-mass, masked to the reversible
+      # support -- and keep whichever fits better. Probing only on the
+      # first pass is not enough: as the mean degrees co-adapt, the
+      # warm-started iterate can migrate back into the bad basin. The
+      # small margin keeps near-ties on the warm start for stability.
+      mixing_flow <- outer(sampled_edge_mass, sampled_edge_mass)
+      mixing_flow[theta_fit$flow <= 0] <- 0
+      alternative_fit <- hcg_transition_ml(
+        flow_start = mixing_flow,
+        recruiter_group = recruiter_group,
+        recruit_group = recruit_group,
+        depletion_by_group = depletion_by_group,
+        mean_degree = mean_degree,
+        population_size = population_size
+      )
+      if (!is.null(alternative_fit) &&
+          alternative_fit$log_likelihood >
+            transition_fit$log_likelihood + 1e-6) { # Why 1e-6?:  L-BFGS-B runs that resolve objective values only to about factr * eps * |delta| ~= 1e-9. this makes sure we only switch on non noise differences.
+        transition_fit <- alternative_fit
+      }
+    }
     if (!is.null(transition_fit)) {
       theta_fit$theta <- transition_fit$theta
       flow <- transition_fit$flow

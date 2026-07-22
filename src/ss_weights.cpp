@@ -66,7 +66,7 @@ NumericVector ss_inclusion_mc(NumericVector degree, IntegerVector count,
 // ---- Deterministic (exponential order-sampling representation) ----------
 
 // Expected count below t: m(t) = sum_c count[c] (1 - exp(-degree[c] t)).
-static double mean_below(const NumericVector& degree, const IntegerVector& count,
+static double mean_below(const NumericVector& degree, const NumericVector& count,
                          double t) {
   double m = 0.0;
   for (int c = 0; c < degree.size(); c++)
@@ -74,7 +74,7 @@ static double mean_below(const NumericVector& degree, const IntegerVector& count
   return m;
 }
 // Variance of the count below t.
-static double var_below(const NumericVector& degree, const IntegerVector& count,
+static double var_below(const NumericVector& degree, const NumericVector& count,
                         double t) {
   double v = 0.0;
   for (int c = 0; c < degree.size(); c++) {
@@ -85,13 +85,13 @@ static double var_below(const NumericVector& degree, const IntegerVector& count,
 }
 
 // Smallest t with mean_below(t) >= target (defined below).
-static double t_at_mass(const NumericVector& degree, const IntegerVector& count,
+static double t_at_mass(const NumericVector& degree, const NumericVector& count,
                         double target);
 
 // Bracket the transition [t_lo, t_hi] (see ss_inclusion_exact). Shared by the
 // exact and Normal-approximation routines.
 static void transition_bracket(const NumericVector& degree,
-                               const IntegerVector& count, int n, double N,
+                               const NumericVector& count, int n, double N,
                                double sd_width, double* t_lo, double* t_hi) {
   double d_min = *std::min_element(degree.begin(), degree.end());
   double t_center = t_at_mass(degree, count, n);
@@ -103,7 +103,7 @@ static void transition_bracket(const NumericVector& degree,
               : 25.0 / d_min;
 }
 // Smallest t with mean_below(t) >= target (bisection; m is increasing).
-static double t_at_mass(const NumericVector& degree, const IntegerVector& count,
+static double t_at_mass(const NumericVector& degree, const NumericVector& count,
                         double target) {
   if (target <= 0.0) return 0.0;
   double lo = 0.0, hi = 1.0;
@@ -127,13 +127,20 @@ static double t_at_mass(const NumericVector& degree, const IntegerVector& count,
 //' independent Bernoullis, so the approximation is excellent for populations
 //' of more than a few hundred.
 //' @param degree Distinct degree values, one per class.
-//' @param count Population count of units in each class.
+//' @param count Population count of units in each class. May be REAL-VALUED
+//'   (e.g. iterates of the self-consistent estimator, or MLE counts before
+//'   rounding): every count enters the Normal/Edgeworth cumulants as a
+//'   multiplicative weight, so the computation is well-defined and smooth in
+//'   the counts. For integer counts >= 1 the result is identical to the
+//'   historical integer-only version. The leave-one-out for a class with
+//'   count < 1 removes the whole class mass (min(count, 1) of a unit's
+//'   Bernoulli contribution) rather than a full unit.
 //' @param n Sample size.
 //' @param nodes Simpson nodes across the transition region.
 //' @param sd_width Half-width of the bracket in standard deviations.
 //' @return Per-unit inclusion probability for each class.
 // [[Rcpp::export]]
-NumericVector ss_inclusion_normal(NumericVector degree, IntegerVector count,
+NumericVector ss_inclusion_normal(NumericVector degree, NumericVector count,
                                   int n, int nodes = 200, double sd_width = 12.0,
                                   bool edgeworth = true) {
   int D = degree.size();
@@ -171,11 +178,14 @@ NumericVector ss_inclusion_normal(NumericVector degree, IntegerVector count,
     double sw = ((idx == 0 || idx == M - 1) ? 1.0 : ((idx % 2 == 1) ? 4.0 : 2.0))
                 * h / 3.0;
     for (int d = 0; d < D; d++) {
-      if (count[d] < 1) continue;
+      if (count[d] <= 0.0) continue;
       double qd = q[d];
-      double mud = mu - qd;                            // leave one class-d out
-      double vard = var - qd * (1.0 - qd);
-      double m3d = m3 - qd * (1.0 - qd) * (1.0 - 2.0 * qd);
+      // Leave one unit of class d out; for fractional count < 1 there is
+      // less than one unit to remove, so remove min(count, 1) of it.
+      double take = std::min(count[d], 1.0);
+      double mud = mu - take * qd;
+      double vard = var - take * qd * (1.0 - qd);
+      double m3d = m3 - take * qd * (1.0 - qd) * (1.0 - 2.0 * qd);
       double cdf;
       if (vard <= 1e-12) {
         cdf = (n - 0.5 >= mud) ? 1.0 : 0.0;
