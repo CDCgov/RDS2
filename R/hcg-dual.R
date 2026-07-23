@@ -322,8 +322,7 @@ hcg_transition_ml <- function(flow_start,
   lower_bounds <- ifelse(active & mean_degree > 0,
     maxdep / (population_size * mean_degree), 0
   )
-  if (sum(lower_bounds) >= 1) {
-    #browser()
+  if (sum(lower_bounds) > 1) {
     stop(sprintf(
       paste0(
         "hcg_transition_ml: no feasible transition matrix at ",
@@ -737,20 +736,29 @@ hcg_dual_estimate <- function(subject_id,
     selection_data[[i]] <- ss_selection_data(degree[in_group], is_seed[in_group])
   }
   
-  # Project the initial prevalences onto the floor (water-filling: violated
-  # groups are pinned to n_k/N and the remaining mass is rescaled among the
-  # rest, iterated until none violate). Leaves y_hat unchanged where the
-  # floor is already met.
-  repeat {
-    below <- y_hat < prevalence_floor - 1e-15
-    if (!any(below) || all(below)) {
-      break
+  # Project prevalences onto the floor (water-filling: violated groups are
+  # pinned to n_k/N and the remaining mass is rescaled among the rest,
+  # iterated until none violate). Leaves y unchanged where the floor is
+  # already met. Applied at initialization AND after every block-A update:
+  # block A's lb constraints bound group edge-ends, not persons, so its
+  # derived prevalences can dip below a group's sample fraction; without
+  # re-projecting, the per-group max(group_size, sampled_size) clamp in
+  # block B inflates the effective group sizes past N, and block A's
+  # feasibility floors can then sum past 1 -- a spurious near-census
+  # refusal (the floors are only guaranteed to fit on the simplex when the
+  # group sizes themselves do).
+  project_to_floor <- function(y) {
+    repeat {
+      below <- y < prevalence_floor - 1e-15
+      if (!any(below) || all(below)) {
+        return(y)
+      }
+      y[below] <- prevalence_floor[below]
+      free <- !below
+      y[free] <- (1 - sum(prevalence_floor[below])) * y[free] / sum(y[free])
     }
-    y_hat[below] <- prevalence_floor[below]
-    free <- !below
-    y_hat[free] <- (1 - sum(prevalence_floor[below])) *
-      y_hat[free] / sum(y_hat[free])
   }
+  y_hat <- project_to_floor(y_hat)
 
   flow <- theta_fit$flow
   if (!is.null(start_flow)) {
@@ -830,8 +838,9 @@ hcg_dual_estimate <- function(subject_id,
     # metric avoids noise-chasing in the relative changes of very rare
     # groups.
     y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
-    change_y_hat <- max(abs(y_hat - y_unnormalized / sum(y_unnormalized)))
-    y_hat <- y_unnormalized / sum(y_unnormalized)
+    y_proposed <- project_to_floor(y_unnormalized / sum(y_unnormalized))
+    change_y_hat <- max(abs(y_hat - y_proposed))
+    y_hat <- y_proposed
     group_size <- population_size * y_hat
     
     

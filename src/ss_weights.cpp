@@ -177,6 +177,8 @@ static inline double fast_dnorm(double z) {
 // Standard normal CDF, Abramowitz & Stegun 26.2.17: a degree-5 polynomial
 // in t = 1/(1 + 0.2316419|z|) times the density, absolute error < 7.5e-8
 // uniformly. One exp (shared form with fast_dnorm) plus ~10 flops.
+// Abramowitz, M. and Stegun, I. A. (1964). Handbook of Mathematical Functions with
+// Formulas, Graphs and Tables. Tenth Edition, New York: Dover Publications.
 static inline double fast_pnorm(double z) {
   double az = std::fabs(z);
   if (az > 37.0) return z > 0.0 ? 1.0 : 0.0;   // phi underflows; tail < 1e-300

@@ -54,18 +54,44 @@
 #'   the same sample at a nearby population size — the block-B outer loop of
 #'   `hcg_dual_estimate` is the intended caller). Rescaled to sum to
 #'   `population_size`. Default: the VH (inverse-degree) shape.
+#'
+#' @details Admissibility is enforced by clipping: every iterate satisfies
+#'   \eqn{K_d \ge n_d} (a class's population count can never be below its
+#'   sample count — the constraint the NPMLE enforced through its likelihood
+#'   domain). Each fixed-point target is projected onto the constrained
+#'   simplex by an active-set clip-and-renormalize: bound classes sit at
+#'   their sample-count floor, free classes are rescaled so the total stays
+#'   \code{population_size}. The constrained problem is always feasible
+#'   (the floors sum to \eqn{n \le N}), so unlike the block-A transition
+#'   fit there is no refusal case. Where no floor binds the fixed point is
+#'   unchanged.
 #' @return A list:
 #'   \item{degree_value, population_count}{the fitted degree classes and
-#'     (real-valued) population counts, summing to \code{population_size}.}
+#'     (real-valued) population counts, summing to \code{population_size},
+#'     with every class at or above its sample count (\eqn{K_d \ge n_d}).}
 #'   \item{mean_degree}{total fitted edge-ends / N.}
-#'   \item{inclusion}{per-class inclusion probabilities at the fitted K.}
-#'   \item{weights}{per input unit, 1 / inclusion (unnormalized).}
+#'   \item{inclusion}{per-class \emph{model} inclusion probabilities
+#'     \eqn{\pi_d(K)} from \code{ss_inclusion_normal} at the fitted K —
+#'     the successive-sampling model's description of the design (use for
+#'     simulation or SEs). On floor classes this stays below the effective
+#'     inclusion probability \eqn{n_d/K_d = 1}; the ratio
+#'     \eqn{(K_d/n_d)\,\pi_d} is 1 on interior classes and > 1 exactly
+#'     where admissibility binds.}
+#'   \item{weights}{per input unit, the representation weight
+#'     \eqn{K_{d_i}/n_{d_i}} — coherent with \code{population_count} by
+#'     construction (Hajek-weighting the sample reproduces
+#'     \code{mean_degree} exactly). At an interior fixed point this equals
+#'     \code{1/inclusion} (the expected-sample-size identity
+#'     \eqn{\sum_d K_d \pi_d(K) = n} forces the Hajek normalizer to 1);
+#'     the two differ only on floor classes, where the representation
+#'     weight is 1 (a fully-enumerated class weights as a census).}
 #'   \item{iterations, converged, residual, damping}{iteration diagnostics.}
-#'   \item{calibration}{sum(K * pi) / n; ~1 for an internally consistent
-#'     fit (the gap is the Horvitz-Thompson population-size estimate
-#'     disagreeing with N -- the Hajek/HT distinction).}
-#'   \item{n_below_sample}{number of classes fitted below their sample count
-#'     (possible under Hajek scaling on near-census classes; diagnostic).}
+#'   \item{calibration}{sum(K * pi) / n; ~1 up to quadrature error by the
+#'     expected-sample-size identity (holds for any K, clipped or not) —
+#'     a check on the inclusion-probability computation, not on the fit.}
+#'   \item{n_at_floor}{number of classes clipped to their sample-count
+#'     floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
+#'     nonzero only near census).}
 #' @export
 ss_selfconsistent <- function(degrees,
                               population_size,
@@ -100,10 +126,30 @@ ss_selfconsistent <- function(degrees,
       degree_value = cls, population_count = N,
       mean_degree = cls,
       inclusion = stats::setNames(pis, as.character(cls)),
-      weights = rep(1 / pis, n),
+      weights = rep(N / n, n),
       iterations = 0L, converged = TRUE, residual = 0,
-      damping = damping, calibration = 1, n_below_sample = 0L
+      damping = damping, calibration = 1,
+      n_at_floor = as.integer(abs(N - n) < 1e-9)
     ))
+  }
+
+  # Project a target onto the admissible region {K : K_d >= n_d, sum K = N}
+  # (always nonempty: the floors sum to n <= N). Active-set water-filling:
+  # clip violating classes to their floor, rescale the free classes to
+  # absorb the remaining mass, repeat until no new class violates.
+  clip_to_floors <- function(Ktar) {
+    bound <- rep(FALSE, length(Ktar))
+    repeat {
+      free <- !bound
+      mass <- N - sum(nd[bound])
+      K <- Ktar
+      K[bound] <- nd[bound]
+      if (!any(free)) return(K)
+      K[free] <- Ktar[free] * (mass / sum(Ktar[free]))
+      newly <- free & (K < nd)
+      if (!any(newly)) return(K)
+      bound <- bound | newly
+    }
   }
 
   incl <- function(K) {
@@ -123,6 +169,9 @@ ss_selfconsistent <- function(degrees,
     # VH (Hajek) warm start: exact in the n/N -> 0 limit.
     K <- N * (nd / cls) / sum(nd / cls)
   }
+  # Start inside the admissible region; damped combinations of admissible
+  # points stay admissible (the region is convex), so every iterate is too.
+  K <- clip_to_floors(K)
 
   gamma <- damping
   resid <- Inf
@@ -130,7 +179,7 @@ ss_selfconsistent <- function(degrees,
   for (it in seq_len(max_iterations)) {
     iterations <- it
     pis <- incl(K)
-    Ktar <- N * (nd / pis) / sum(nd / pis)
+    Ktar <- clip_to_floors(N * (nd / pis) / sum(nd / pis))
     newres <- max(abs(Ktar - K))          # persons
     if (newres < tol) { resid <- newres; break }
     # Adaptive damping: back off when the map is not contracting (this is
@@ -151,12 +200,14 @@ ss_selfconsistent <- function(degrees,
     population_count = K,
     mean_degree = sum(cls * K) / N,
     inclusion = stats::setNames(pis, as.character(cls)),
-    weights = as.numeric(1 / pis[match(degrees, cls)]),
+    # Representation weights K/n: coherent with population_count always;
+    # equal to 1/inclusion at an interior fixed point (see @return).
+    weights = as.numeric((K / nd)[match(degrees, cls)]),
     iterations = iterations,
     converged = resid < tol,
     residual = resid,
     damping = gamma,
     calibration = sum(K * pis) / n,
-    n_below_sample = sum(K < nd - 1e-6)
+    n_at_floor = sum(K <= nd + 1e-6)
   )
 }
