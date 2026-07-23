@@ -48,10 +48,14 @@ ss_weights <- function(sample_degree,
   if (sum(counts) < n) {
     stop("population (sum of counts) is smaller than the sample size n")
   }
+  
   inclusion <- switch(
     method,
-    normal = ss_inclusion_normal(population_degree, counts, n,
-                                 if (is.null(nodes)) 200L else nodes),
+    normal = if (is.null(nodes)) {
+      ss_inclusion_normal(population_degree, counts, n)   # certified defaults
+    } else {
+      ss_inclusion_normal(population_degree, counts, n, nodes)
+    },
     exact = ss_inclusion_exact(population_degree, counts, n),
     mc = ss_inclusion_mc(population_degree, counts, n, replicates)
   )

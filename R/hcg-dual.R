@@ -526,8 +526,21 @@ hcg_small_fraction_estimate <- function(subject_id,
 #'   `RDS::gile.ss.weights`) treats all group members as the sample; and
 #'   the NPMLE guarantees fitted edge-ends cover the sampled depletion,
 #'   which the self-consistent engine restores via an explicit floor.
+#' @param start Optional warm start: a previous `hcg_dual_estimate` fit (its
+#'   return value). Seeds the outer alternation with the fit's `y_hat`,
+#'   `mean_degree`, flow matrix (block A), and per-group degree counts
+#'   (block B's `ss_selfconsistent` start: the start fit's per-class counts
+#'   are mapped onto the current data's observed degree support by NEAREST
+#'   degree value and aggregated, so the warm start engages for bootstrap
+#'   replicates and for datasets whose supports merely overlap -- exact
+#'   class agreement is not required). Pieces that are absent or
+#'   incompatible (e.g. different groups) are skipped individually and fall
+#'   back to the cold defaults. Ignored on the small-fraction path (closed
+#'   form).
+#'   @param nodes integration nodes for ss_weights
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
-#'   `group_size`, per-group `degree_fits`, and diagnostics.
+#'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
+#'   diagnostics. The return value is a valid `start` for another call.
 hcg_dual_estimate <- function(subject_id,
                               recruiter_id,
                               degree,
@@ -537,7 +550,9 @@ hcg_dual_estimate <- function(subject_id,
                               tol = 1e-4,
                               max_iterations = 100L,
                               degree_engine = c("selfconsistent", "mle"),
-                              verbose = FALSE) {
+                              start = NULL,
+                              verbose = FALSE,
+                              nodes=NULL) {
   degree_engine <- match.arg(degree_engine)
   stopifnot(
     length(subject_id) == length(recruiter_id),
@@ -628,6 +643,78 @@ hcg_dual_estimate <- function(subject_id,
   y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
   y_hat <- y_unnormalized / sum(y_unnormalized)
 
+  # Warm start from a previous fit: adopt each compatible piece, fall back
+  # to the cold defaults piecewise. Group alignment is by name when the
+  # start's y_hat is named, else by position (requiring equal length).
+  start_flow <- NULL
+  if (!is.null(start) && is.list(start) &&
+      !is.null(start$y_hat) && length(start$y_hat) == n_groups) {
+    ord <- seq_len(n_groups)
+    if (!is.null(names(start$y_hat))) {
+      if (setequal(names(start$y_hat), groups)) {
+        ord <- match(groups, names(start$y_hat))
+      } else {
+        ord <- NULL
+        warning("`start` has different groups than the data; ignoring it")
+      }
+    }
+    if (!is.null(ord)) {
+      y_start <- as.numeric(start$y_hat)[ord]
+      if (all(is.finite(y_start)) && all(y_start >= 0) && sum(y_start) > 0) {
+        y_hat <- y_start / sum(y_start)
+      }
+      if (!is.null(start$mean_degree) &&
+          length(start$mean_degree) == n_groups) {
+        md <- as.numeric(start$mean_degree)[ord]
+        use <- is.finite(md) & md > 0
+        mean_degree[use] <- md[use]
+      }
+      if (!is.null(start$flow) && is.matrix(start$flow) &&
+          all(dim(start$flow) == n_groups)) {
+        start_flow <- start$flow[ord, ord, drop = FALSE]
+      }
+      if (!is.null(start$degree_fits)) {
+        sdf <- start$degree_fits[ord]
+        for (g in seq_len(n_groups)) {
+          sf <- sdf[[g]]
+          if (is.null(sf) || is.null(sf$degree_value) ||
+              is.null(sf$population_count)) next
+          src_val <- as.numeric(sf$degree_value)
+          src_cnt <- as.numeric(sf$population_count)
+          keep <- is.finite(src_val) & is.finite(src_cnt) & src_cnt > 0
+          if (!any(keep)) next
+          src_val <- src_val[keep]; src_cnt <- src_cnt[keep]
+          deg_g <- degree[outcome == groups[g]]
+          cls_new <- sort(unique(deg_g))
+          # Map each SOURCE class's count to the NEAREST degree value in the
+          # TARGET support and aggregate: all of the start's mass carries
+          # over even when the supports differ (bootstrap replicates observe
+          # subsets; edited or jackknifed data may shift values). Only the
+          # shape matters downstream -- ss_selfconsistent rescales its start
+          # to the target population size.
+          i <- findInterval(src_val, cls_new)
+          lo <- pmax(i, 1L)
+          hi <- pmin(i + 1L, length(cls_new))
+          nearest <- ifelse(
+            i < 1L, 1L,
+            ifelse(src_val - cls_new[lo] <= cls_new[hi] - src_val, lo, hi))
+          counts <- numeric(length(cls_new))
+          agg <- rowsum(src_cnt, nearest)
+          counts[as.integer(rownames(agg))] <- agg
+          # Positivity floor for target classes that received no mass: at
+          # least the observed sample tally (a class seen k times plausibly
+          # holds >= k members); keeps the start valid for
+          # ss_selfconsistent (which requires strictly positive entries).
+          tally <- as.numeric(table(factor(deg_g, levels = cls_new)))
+          counts <- pmax(counts, tally)
+          # Picked up by block B's existing warm-start path (previous_fit).
+          degree_fits[[g]] <- list(degree_value = cls_new,
+                                   population_count = counts)
+        }
+      }
+    }
+  }
+
   # Initialization gate: each group's implied population must cover its
   # sample, y_hat_k * N >= n_k. The floors sum to n / N, so they fit on the
   # simplex only when N > n; N <= n is a census (or an impossible
@@ -666,6 +753,10 @@ hcg_dual_estimate <- function(subject_id,
   }
 
   flow <- theta_fit$flow
+  if (!is.null(start_flow)) {
+    flow <- start_flow
+    row_flow <- rowSums(start_flow)
+  }
   group_size <- population_size * y_hat
   converged <- FALSE
   iterations <- 0L
@@ -699,7 +790,8 @@ hcg_dual_estimate <- function(subject_id,
             previous_fit$population_count
           } else {
             NULL
-          }
+          },
+          nodes = nodes
         )
       } else {
         ss_degree_mle(
@@ -828,6 +920,7 @@ hcg_dual_estimate <- function(subject_id,
     y_hat = y_hat,
     mean_degree = mean_degree,
     group_size = group_size,
+    flow = flow,
     estimation_mode = estimation_mode,
     transition_method = transition_method,
     transition_counts = transition_counts,

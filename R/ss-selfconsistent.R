@@ -73,8 +73,11 @@ ss_selfconsistent <- function(degrees,
                               tol = 1e-4,
                               max_iterations = 2000L,
                               damping = 0.5,
-                              start = NULL) {
+                              start = NULL,
+                              nodes = NULL) {
   method <- match.arg(method)
+  if(is.null(nodes))
+    nodes <- 128
   stopifnot(
     length(degrees) > 0,
     all(is.finite(degrees)),
@@ -105,7 +108,7 @@ ss_selfconsistent <- function(degrees,
 
   incl <- function(K) {
     p <- switch(method,
-      normal = ss_inclusion_normal(cls, as.numeric(K), n, 200L),
+      normal = ss_inclusion_normal(cls, as.numeric(K), n, nodes=nodes),
       exact  = ss_inclusion_exact(cls, as.integer(pmax(round(K), 1L)), n)
     )
     pmin(pmax(as.numeric(p), 1e-12), 1)
