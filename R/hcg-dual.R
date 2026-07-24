@@ -299,8 +299,27 @@ hcg_transition_ml <- function(flow_start,
                               recruit_group,
                               depletion_by_group,
                               mean_degree,
-                              population_size) {
+                              population_size,
+                              seed_tally = NULL) {
   n_groups <- ncol(depletion_by_group)
+  # Design-weighted seeds (SEED_WEIGHTS.md (S2), section 3): the seed
+  # factor is a function of the flow's row sums, so it enters block A as
+  # an additive term on the same objective. Computed R-side around the
+  # C++ Eq. (4) kernel: it is O(m^2) per evaluation against the kernel's
+  # O(n m), so porting it buys nothing. seed_tally = NULL (or all-zero)
+  # leaves every code path bit-identical to the unseeded fit.
+  seeded <- !is.null(seed_tally) && sum(seed_tally) > 0
+  if (seeded) {
+    seed_tally <- as.numeric(seed_tally)
+    stopifnot(length(seed_tally) == n_groups, all(seed_tally >= 0))
+    if (any(seed_tally > 0 & rowSums(flow_start) <= 0)) {
+      stop("hcg_transition_ml: seed weight in a group with no flow ",
+           "support; use the seeded reversible fit as the warm start",
+           call. = FALSE)
+    }
+    tally_total <- sum(seed_tally)
+    seed_positive <- seed_tally > 0
+  }
   free_cells <- which(upper.tri(flow_start, diag = TRUE) & flow_start > 0,
                       arr.ind = TRUE)
   n_cells <- nrow(free_cells)
@@ -379,15 +398,49 @@ hcg_transition_ml <- function(flow_start,
   # replaces finite differences, cutting the objective-evaluation count
   # ~6x; component 1 is dropped because cell 1 is pinned (by the Euler
   # identity it is minus the sum of the others).
+  # Seed factor in flow coordinates ((S2), negative-loglik convention):
+  #   -l_seed = -(sum_k W_k log f_k - W. log(sum_j f_j / dbar_j)),
+  # and its analytic gradient (S5) in LOG cell coordinates,
+  #   d(-l_seed)/d(log F_p) = -F_p * (g_a + [a != b] g_b),
+  #   g_k = W_k / f_k - nu / dbar_k,  nu = W. / sum_j(f_j / dbar_j).
+  # Both are smooth and scale-free (degree-0 homogeneous), so the pinned
+  # first cell and the penalty machinery are untouched.
+  seed_negative_loglik <- function(flow) {
+    row_flow <- rowSums(flow)
+    scale_total <- sum(row_flow / mean_degree)
+    -(sum(seed_tally[seed_positive] * log(row_flow[seed_positive])) -
+        tally_total * log(scale_total))
+  }
+  seed_gradient_log <- function(flow) {
+    row_flow <- rowSums(flow)
+    nu <- tally_total / sum(row_flow / mean_degree)
+    per_group <- ifelse(row_flow > 0,
+                        seed_tally / row_flow - nu / mean_degree, 0)
+    a <- free_cells[, 1]
+    b <- free_cells[, 2]
+    -flow[free_cells] * ifelse(a == b, per_group[a],
+                               per_group[a] + per_group[b])
+  }
+
   log_objective <- function(parameters) {
-    flow_negative_loglik(build_flow(exp(c(0, parameters))))$value
+    flow <- build_flow(exp(c(0, parameters)))
+    value <- flow_negative_loglik(flow)$value
+    if (seeded) {
+      value <- value + seed_negative_loglik(flow)
+    }
+    value
   }
   log_gradient <- function(parameters) {
-    flow_loglik_gradient_cpp(
-      build_flow(exp(c(0, parameters))), free_cells, depletion_by_group,
+    flow <- build_flow(exp(c(0, parameters)))
+    gradient <- flow_loglik_gradient_cpp(
+      flow, free_cells, depletion_by_group,
       recruiter_group, recruit_group, mean_degree, population_size,
       penalty_level, depletion_scale
-    )[-1]
+    )
+    if (seeded) {
+      gradient <- gradient + seed_gradient_log(flow)
+    }
+    gradient[-1]
   }
   start_cells <- flow_start[free_cells] / flow_start[free_cells][1]
   start <- log(start_cells)[-1]
@@ -600,9 +653,11 @@ hcg_small_fraction_estimate <- function(subject_id,
 #'   form).
 #'   @param nodes integration nodes for ss_weights
 #' @param seed_weights Optional design weights for randomly selected seeds
-#'   (see `hcg_small_fraction_estimate`). Implemented for the
-#'   small-fraction path only so far; supplying weights on the
-#'   finite-population path errors (SEED_IMPLEMENTATION_PLAN.md Step 3).
+#'   (see `hcg_small_fraction_estimate` for the contract and warnings).
+#'   On the finite-population path the seed factor (SEED_WEIGHTS.md (S2))
+#'   is added to block A's Eq. (4) objective, and the seeded reversible
+#'   fixed point supplies block A's warm start; the return value gains
+#'   `seed_tally`, `seed_n_eff`, and `seed_chi_sq`.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
 #'   diagnostics. The return value is a valid `start` for another call.
@@ -644,21 +699,47 @@ hcg_dual_estimate <- function(subject_id,
       seed_weights = seed_weights
     ))
   }
-  if (!is.null(seed_weights)) {
-    stop("seed_weights is implemented only for the small-fraction ",
-         "estimator so far (SEED_IMPLEMENTATION_PLAN.md Step 3 adds the ",
-         "finite-population branch); call with small_fraction = TRUE or ",
-         "seed_weights = NULL", call. = FALSE)
-  }
+  # Design-weighted seeds on the finite-population path (SEED_WEIGHTS.md
+  # section 3): normalize once; the tally W enters block A's objective in
+  # hcg_transition_ml, and the seeded reversible fixed point supplies the
+  # warm start (it opens a Hole B group's diagonal support, which the
+  # Eq. (4) refit then keeps).
+  seed_design <- normalize_seed_weights(seed_weights, is_seed, outcome)
+  seed_tally <- if (is.null(seed_design)) NULL else seed_design$tally
 
-  # Block A warm start: the reversible fixed point, which the
-  # finite-population Eq. (4) refits each pass at the current mean degrees.
+  # Initial mean degrees: harmonic mean of non-seed degrees per group (the
+  # paper's section 5.1 estimator, and the n/N -> 0 optimum of block B).
+  # Computed before the transition warm start because the seeded fixed
+  # point needs them.
+  harmonic_mean <- function(x) length(x) / sum(1 / x)
+  overall_mean_degree <- harmonic_mean(degree[!is_seed])
+  mean_degree <- vapply(
+    groups,
+    function(g) {
+      group_degrees <- degree[!is_seed & outcome == g]
+      if (length(group_degrees)) {
+        harmonic_mean(group_degrees)
+      } else {
+        overall_mean_degree
+      }
+    },
+    numeric(1)
+  )
+
+  # Block A warm start: the reversible fixed point (seed-weighted when
+  # weights are supplied), which the finite-population Eq. (4) refits each
+  # pass at the current mean degrees.
   recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
   transition_counts <- table(recruiter_outcome, outcome)
   degeneracies <-
-    warn_structural_degeneracies(transition_counts, table(outcome))
+    warn_structural_degeneracies(transition_counts, table(outcome),
+                                 seed_tally = seed_tally)
   never_recruited_into <- degeneracies$never_in
-  theta_fit <- reversible_theta_mle(transition_counts)
+  theta_fit <- if (is.null(seed_tally)) {
+    reversible_theta_mle(transition_counts)
+  } else {
+    reversible_theta_seeded(transition_counts, seed_tally, mean_degree)
+  }
   row_flow <- theta_fit$row_flow
 
   # The block-A multistart is needed exactly when the degenerate f_g -> 0
@@ -685,23 +766,6 @@ hcg_dual_estimate <- function(subject_id,
   depletion_by_group <- depletion_running[nonseed_rows, , drop = FALSE]
   recruiter_group <- as.integer(recruiter_outcome[nonseed_rows])
   recruit_group <- group_index[nonseed_rows]
-
-  # Initial mean degrees: harmonic mean of non-seed degrees per group (the
-  # paper's section 5.1 estimator, and the n/N -> 0 optimum of block B).
-  harmonic_mean <- function(x) length(x) / sum(1 / x)
-  overall_mean_degree <- harmonic_mean(degree[!is_seed])
-  mean_degree <- vapply(
-    groups,
-    function(g) {
-      group_degrees <- degree[!is_seed & outcome == g]
-      if (length(group_degrees)) {
-        harmonic_mean(group_degrees)
-      } else {
-        overall_mean_degree
-      }
-    },
-    numeric(1)
-  )
 
   sampled_size <- as.numeric(table(outcome))
   names(sampled_size) <- groups
@@ -932,7 +996,8 @@ hcg_dual_estimate <- function(subject_id,
       recruit_group = recruit_group,
       depletion_by_group = depletion_by_group,
       mean_degree = mean_degree,
-      population_size = population_size
+      population_size = population_size,
+      seed_tally = seed_tally
     )
     if (run_multistart && !is.null(transition_fit)) {
       # Multistart guard, EVERY iteration: when some group has no incoming
@@ -954,7 +1019,8 @@ hcg_dual_estimate <- function(subject_id,
         recruit_group = recruit_group,
         depletion_by_group = depletion_by_group,
         mean_degree = mean_degree,
-        population_size = population_size
+        population_size = population_size,
+        seed_tally = seed_tally
       )
       if (!is.null(alternative_fit) &&
           alternative_fit$log_likelihood >
@@ -998,7 +1064,7 @@ hcg_dual_estimate <- function(subject_id,
   names(mean_degree) <- groups
   names(group_size) <- groups
 
-  list(
+  result <- list(
     theta = theta_fit$theta,
     y_hat = y_hat,
     mean_degree = mean_degree,
@@ -1014,4 +1080,16 @@ hcg_dual_estimate <- function(subject_id,
     final_dbar_change = change,
     final_y_hat_change = change_y_hat
   )
+  if (!is.null(seed_design)) {
+    seed_share <- seed_design$tally / sum(seed_design$tally)
+    positive_share <- seed_share > 0
+    result$seed_tally <- seed_design$tally
+    result$seed_n_eff <- seed_design$n_eff
+    result$seed_chi_sq <- if (any(y_hat > 1e-12 & !positive_share)) {
+      Inf
+    } else {
+      sum(y_hat[positive_share]^2 / seed_share[positive_share]) - 1
+    }
+  }
+  result
 }
