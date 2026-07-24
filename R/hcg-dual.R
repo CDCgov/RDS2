@@ -45,7 +45,8 @@
 # boundary. A group with NO recruitments at all (rt_g = 0) is the benign
 # third case -- shape imputed, scale identified by incoming -- and is not
 # flagged.
-warn_structural_degeneracies <- function(transition_counts, sampled_counts) {
+warn_structural_degeneracies <- function(transition_counts, sampled_counts,
+                                         seed_tally = NULL) {
   counts <- unclass(as.matrix(transition_counts))
   if (nrow(counts) < 2) {
     return(invisible(list(never_in = integer(0), never_out = integer(0))))
@@ -56,6 +57,17 @@ warn_structural_degeneracies <- function(transition_counts, sampled_counts) {
   row_total <- rowSums(counts)
   never_in <- which(incoming == 0 & sampled)
   never_out <- which(outgoing == 0 & row_total > 0 & sampled)
+  if (!is.null(seed_tally)) {
+    # Design-weighted seeds repair both rays (SEED_WEIGHTS.md section 4):
+    # a group with seed weight is identified by the seed factor even with
+    # no incoming counts (its f_g -> 0 ray costs the objective -Inf), and
+    # a within-only recruiting group's f_g -> Inf ray is blocked whenever
+    # any OTHER group carries seed weight (it would drive their
+    # prevalences to zero). Only warn where the ray survives.
+    tally <- as.numeric(seed_tally)
+    never_in <- never_in[tally[never_in] <= 0]
+    never_out <- never_out[sum(tally) - tally[never_out] <= 0]
+  }
   if (length(never_in)) {
     warning(
       "group(s) ", paste(colnames(counts)[never_in], collapse = ", "),
@@ -418,13 +430,30 @@ hcg_transition_ml <- function(flow_start,
 #'   and estimated at exactly zero prevalence).
 #' @param population_size Optional known N; used only to report `group_size`
 #'   (the prevalence estimate itself is scale-free).
+#' @param seed_weights Optional design weights for RANDOMLY SELECTED seeds
+#'   (SEED_WEIGHTS.md): a vector with one entry per subject, a positive
+#'   weight at every seed position and NA at every non-seed position.
+#'   Supplying weights asserts the seeds are a probability sample from the
+#'   target population -- a strictly stronger design assumption, NOT a free
+#'   improvement; convenience-chosen seeds must use the default NULL, which
+#'   preserves current behavior exactly. Weights should be normalized so
+#'   their sum is the seed sample's effective size (section 5.3); sums
+#'   <= 1 or > n_seeds are warned about and Kish-rescaled.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `transition_counts`, and -- if `population_size` is given -- `group_size`.
+#'   With seed weights: also `seed_tally` (the weighted per-group seed
+#'   count W), `seed_n_eff`, and `seed_chi_sq` -- the chi-square divergence
+#'   of the fitted prevalence from the weighted seed share (the (S9)
+#'   non-concavity magnitude, and a design-quality signal: large values
+#'   flag seed weight concentrated away from prevalence, the regime the
+#'   estimator is least reliable in; Inf when a group has fitted prevalence
+#'   but no seed weight).
 hcg_small_fraction_estimate <- function(subject_id,
                                         recruiter_id,
                                         degree,
                                         outcome,
-                                        population_size = NULL) {
+                                        population_size = NULL,
+                                        seed_weights = NULL) {
   stopifnot(
     length(subject_id) == length(recruiter_id),
     length(subject_id) == length(degree),
@@ -438,15 +467,12 @@ hcg_small_fraction_estimate <- function(subject_id,
   if (all(is_seed)) {
     stop("no non-seed subjects: nothing to estimate")
   }
-
-  # Transitions: reversible (balance-constrained) fixed point.
-  recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
-  transition_counts <- table(recruiter_outcome, outcome)
-  warn_structural_degeneracies(transition_counts, table(outcome))
-  theta_fit <- reversible_theta_mle(transition_counts)
-  row_flow <- theta_fit$row_flow
+  seed_design <- normalize_seed_weights(seed_weights, is_seed, outcome)
 
   # Degrees: harmonic mean (Volz-Heckathorn) of non-seed degrees per group.
+  # Computed before the transition fit because the seeded fixed point (S3)
+  # needs the group mean degrees (its nu term); order is irrelevant on the
+  # unseeded path.
   harmonic_mean <- function(x) length(x) / sum(1 / x)
   overall_mean_degree <- harmonic_mean(degree[!is_seed])
   mean_degree <- vapply(
@@ -462,8 +488,26 @@ hcg_small_fraction_estimate <- function(subject_id,
     numeric(1)
   )
 
+  # Transitions: reversible (balance-constrained) fixed point -- (R2), or
+  # its seed-weighted generalization (S3) when design weights are supplied.
+  recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
+  transition_counts <- table(recruiter_outcome, outcome)
+  warn_structural_degeneracies(
+    transition_counts, table(outcome),
+    seed_tally = if (!is.null(seed_design)) seed_design$tally else NULL
+  )
+  theta_fit <- if (is.null(seed_design)) {
+    reversible_theta_mle(transition_counts)
+  } else {
+    reversible_theta_seeded(transition_counts, seed_design$tally,
+                            mean_degree)
+  }
+  row_flow <- theta_fit$row_flow
+
   # Prevalence: y_hat[k] proportional to row_flow[k] / mean_degree[k]; a group
-  # with no transitions (row_flow 0) gets exactly zero.
+  # with no transitions (row_flow 0) gets exactly zero. (With seed weights a
+  # seeds-only group has row_flow > 0 through its Hole B diagonal cell, and
+  # its prevalence comes out proportional to its seed tally.)
   y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
   y_hat <- y_unnormalized / sum(y_unnormalized)
   names(y_hat) <- groups
@@ -474,12 +518,30 @@ hcg_small_fraction_estimate <- function(subject_id,
     y_hat = y_hat,
     mean_degree = mean_degree,
     estimation_mode = "small_fraction",
-    transition_method = "reversible",
+    transition_method = if (is.null(seed_design)) {
+      "reversible"
+    } else {
+      "reversible_seeded"
+    },
     transition_counts = transition_counts,
     is_seed = is_seed,
     iterations = 0L,
     converged = TRUE
   )
+  if (!is.null(seed_design)) {
+    seed_share <- seed_design$tally / sum(seed_design$tally)
+    positive_share <- seed_share > 0
+    result$seed_tally <- seed_design$tally
+    result$seed_n_eff <- seed_design$n_eff
+    result$seed_loglik <- theta_fit$loglik
+    result$seed_chi_sq <- if (any(y_hat > 1e-12 & !positive_share)) {
+      Inf
+    } else {
+      sum(y_hat[positive_share]^2 / seed_share[positive_share]) - 1
+    }
+    result$converged <- theta_fit$converged
+    result$iterations <- theta_fit$iterations
+  }
   if (!is.null(population_size)) {
     group_size <- population_size * y_hat
     names(group_size) <- groups
@@ -537,6 +599,10 @@ hcg_small_fraction_estimate <- function(subject_id,
 #'   back to the cold defaults. Ignored on the small-fraction path (closed
 #'   form).
 #'   @param nodes integration nodes for ss_weights
+#' @param seed_weights Optional design weights for randomly selected seeds
+#'   (see `hcg_small_fraction_estimate`). Implemented for the
+#'   small-fraction path only so far; supplying weights on the
+#'   finite-population path errors (SEED_IMPLEMENTATION_PLAN.md Step 3).
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
 #'   diagnostics. The return value is a valid `start` for another call.
@@ -551,7 +617,8 @@ hcg_dual_estimate <- function(subject_id,
                               degree_engine = c("selfconsistent", "mle"),
                               start = NULL,
                               verbose = FALSE,
-                              nodes=NULL) {
+                              nodes=NULL,
+                              seed_weights = NULL) {
   degree_engine <- match.arg(degree_engine)
   stopifnot(
     length(subject_id) == length(recruiter_id),
@@ -573,8 +640,15 @@ hcg_dual_estimate <- function(subject_id,
   }
   if (small_fraction) {
     return(hcg_small_fraction_estimate(
-      subject_id, recruiter_id, degree, outcome, population_size
+      subject_id, recruiter_id, degree, outcome, population_size,
+      seed_weights = seed_weights
     ))
+  }
+  if (!is.null(seed_weights)) {
+    stop("seed_weights is implemented only for the small-fraction ",
+         "estimator so far (SEED_IMPLEMENTATION_PLAN.md Step 3 adds the ",
+         "finite-population branch); call with small_fraction = TRUE or ",
+         "seed_weights = NULL", call. = FALSE)
   }
 
   # Block A warm start: the reversible fixed point, which the
