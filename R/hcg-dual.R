@@ -570,6 +570,10 @@ hcg_small_fraction_estimate <- function(subject_id,
     theta = theta_fit$theta,
     y_hat = y_hat,
     mean_degree = mean_degree,
+    data = data.frame(subject_id = subject_id,
+                      recruiter_id = recruiter_id,
+                      degree = degree, outcome = outcome,
+                      stringsAsFactors = FALSE),
     estimation_mode = "small_fraction",
     transition_method = if (is.null(seed_design)) {
       "reversible"
@@ -594,6 +598,13 @@ hcg_small_fraction_estimate <- function(subject_id,
     }
     result$converged <- theta_fit$converged
     result$iterations <- theta_fit$iterations
+    # Normalized per-subject seed weights (NA off seeds), stored so
+    # downstream consumers -- hcg_sample_weights, the bootstrap -- can
+    # derive everything seed-related from the fit alone. Only the
+    # relative structure matters downstream.
+    seed_weights_full <- rep(NA_real_, length(subject_id))
+    seed_weights_full[is_seed] <- seed_design$weights
+    result$seed_weights <- seed_weights_full
   }
   if (!is.null(population_size)) {
     group_size <- population_size * y_hat
@@ -1070,6 +1081,10 @@ hcg_dual_estimate <- function(subject_id,
     mean_degree = mean_degree,
     group_size = group_size,
     flow = flow,
+    data = data.frame(subject_id = subject_id,
+                      recruiter_id = recruiter_id,
+                      degree = degree, outcome = outcome,
+                      stringsAsFactors = FALSE),
     estimation_mode = estimation_mode,
     transition_method = transition_method,
     transition_counts = transition_counts,
@@ -1090,6 +1105,11 @@ hcg_dual_estimate <- function(subject_id,
     } else {
       sum(y_hat[positive_share]^2 / seed_share[positive_share]) - 1
     }
+    # Normalized per-subject seed weights (NA off seeds); see the
+    # small-fraction estimator.
+    seed_weights_full <- rep(NA_real_, length(subject_id))
+    seed_weights_full[is_seed] <- seed_design$weights
+    result$seed_weights <- seed_weights_full
   }
   result
 }
