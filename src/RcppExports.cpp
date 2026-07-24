@@ -48,8 +48,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // hcg_boot_draw_cpp
-SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta, const Rcpp::NumericVector& y_hat, const Rcpp::NumericVector& edge_ends, const Rcpp::NumericVector& table_value, const Rcpp::NumericVector& table_count, const Rcpp::IntegerVector& table_offset, const Rcpp::NumericVector& pool_value, const Rcpp::NumericVector& pool_cumweight, const Rcpp::IntegerVector& pool_offset, const Rcpp::IntegerVector& recruiter_index, const Rcpp::IntegerVector& seed_fixed_group, bool small_fraction, bool seed_depletion);
-RcppExport SEXP _RDS2_hcg_boot_draw_cpp(SEXP thetaSEXP, SEXP y_hatSEXP, SEXP edge_endsSEXP, SEXP table_valueSEXP, SEXP table_countSEXP, SEXP table_offsetSEXP, SEXP pool_valueSEXP, SEXP pool_cumweightSEXP, SEXP pool_offsetSEXP, SEXP recruiter_indexSEXP, SEXP seed_fixed_groupSEXP, SEXP small_fractionSEXP, SEXP seed_depletionSEXP) {
+SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta, const Rcpp::NumericVector& y_hat, const Rcpp::NumericVector& edge_ends, const Rcpp::NumericVector& table_value, const Rcpp::NumericVector& table_count, const Rcpp::IntegerVector& table_offset, const Rcpp::NumericVector& pool_value, const Rcpp::NumericVector& pool_cumweight, const Rcpp::IntegerVector& pool_offset, const Rcpp::IntegerVector& recruiter_index, const Rcpp::IntegerVector& seed_fixed_group, const Rcpp::NumericVector& seed_fixed_degree, bool small_fraction, bool seed_depletion);
+RcppExport SEXP _RDS2_hcg_boot_draw_cpp(SEXP thetaSEXP, SEXP y_hatSEXP, SEXP edge_endsSEXP, SEXP table_valueSEXP, SEXP table_countSEXP, SEXP table_offsetSEXP, SEXP pool_valueSEXP, SEXP pool_cumweightSEXP, SEXP pool_offsetSEXP, SEXP recruiter_indexSEXP, SEXP seed_fixed_groupSEXP, SEXP seed_fixed_degreeSEXP, SEXP small_fractionSEXP, SEXP seed_depletionSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -64,9 +64,10 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type pool_offset(pool_offsetSEXP);
     Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type recruiter_index(recruiter_indexSEXP);
     Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type seed_fixed_group(seed_fixed_groupSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type seed_fixed_degree(seed_fixed_degreeSEXP);
     Rcpp::traits::input_parameter< bool >::type small_fraction(small_fractionSEXP);
     Rcpp::traits::input_parameter< bool >::type seed_depletion(seed_depletionSEXP);
-    rcpp_result_gen = Rcpp::wrap(hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, small_fraction, seed_depletion));
+    rcpp_result_gen = Rcpp::wrap(hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, seed_fixed_degree, small_fraction, seed_depletion));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -181,7 +182,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_RDS2_flow_negative_loglik_cpp", (DL_FUNC) &_RDS2_flow_negative_loglik_cpp, 8},
     {"_RDS2_flow_loglik_gradient_cpp", (DL_FUNC) &_RDS2_flow_loglik_gradient_cpp, 9},
-    {"_RDS2_hcg_boot_draw_cpp", (DL_FUNC) &_RDS2_hcg_boot_draw_cpp, 13},
+    {"_RDS2_hcg_boot_draw_cpp", (DL_FUNC) &_RDS2_hcg_boot_draw_cpp, 14},
     {"_RDS2_reversible_theta_mle_cpp", (DL_FUNC) &_RDS2_reversible_theta_mle_cpp, 3},
     {"_RDS2_gile_incl", (DL_FUNC) &_RDS2_gile_incl, 9},
     {"_RDS2_rev_mle", (DL_FUNC) &_RDS2_rev_mle, 3},

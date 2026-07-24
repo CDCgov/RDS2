@@ -60,6 +60,7 @@ SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta,
                        const Rcpp::IntegerVector& pool_offset,
                        const Rcpp::IntegerVector& recruiter_index,
                        const Rcpp::IntegerVector& seed_fixed_group,
+                       const Rcpp::NumericVector& seed_fixed_degree,
                        bool small_fraction,
                        bool seed_depletion) {
   const int n = recruiter_index.size();
@@ -89,8 +90,14 @@ SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta,
         ? seed_fixed_group[i] - 1
         : draw_index(&y_hat[0], m, y_total);
       group[i] = g + 1;
-      degree[i] = draw_pool(pool_value, pool_cumweight,
-                            pool_offset[g], pool_offset[g + 1]);
+      // Design-weighted seed resampling (SEED_WEIGHTS.md section 6.2)
+      // pins the seed's degree to the resampled tuple's value
+      // (seed_fixed_degree[i] > 0); otherwise size-biased from the
+      // group's observed pool, as always.
+      degree[i] = seed_fixed_degree[i] > 0.0
+        ? seed_fixed_degree[i]
+        : draw_pool(pool_value, pool_cumweight,
+                    pool_offset[g], pool_offset[g + 1]);
       if (seed_depletion && !small_fraction) {
         // Optionally let seeds consume their group's edge-ends and table
         // mass like any other sampled member (RDS's generator does not,

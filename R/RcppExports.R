@@ -9,8 +9,8 @@ flow_loglik_gradient_cpp <- function(flow, free_cells, depletion_by_group, recru
     .Call(`_RDS2_flow_loglik_gradient_cpp`, flow, free_cells, depletion_by_group, recruiter_group, recruit_group, mean_degree, population_size, penalty_level, depletion_scale)
 }
 
-hcg_boot_draw_cpp <- function(theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, small_fraction, seed_depletion) {
-    .Call(`_RDS2_hcg_boot_draw_cpp`, theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, small_fraction, seed_depletion)
+hcg_boot_draw_cpp <- function(theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, seed_fixed_degree, small_fraction, seed_depletion) {
+    .Call(`_RDS2_hcg_boot_draw_cpp`, theta, y_hat, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, seed_fixed_degree, small_fraction, seed_depletion)
 }
 
 reversible_theta_mle_cpp <- function(counts, tol, max_iterations) {
@@ -71,7 +71,7 @@ ss_inclusion_mc <- function(degree, count, n, replicates) {
 #' @param sd_width Half-width of the bracket in standard deviations.
 #'   Default 7. The (128, 7) defaults are CERTIFIED over 128 cases spanning
 #'   mild/power-law/heavy-tailed/gapped degree distributions, hard corners,
-#'   and a randomized sweep (studies/dual_engine/R/certify_grid.R,
+#'   and a randomized sweep (studies/integration/R/certify_grid.R,
 #'   2026-07-22): worst-case relative error 3.4e-3 (small-N near-census
 #'   resonance cells), <= 1e-5 everywhere outside that block, at 1.54x the
 #'   speed of the previous (200, 12). The previous defaults carried a

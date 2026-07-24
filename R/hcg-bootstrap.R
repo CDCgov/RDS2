@@ -77,6 +77,20 @@
 #'   concentrated seeds at a large sampling fraction it leaves the seeded
 #'   group artificially undepleted, shifting the whole bootstrap
 #'   distribution toward it (breaks percentile CIs).
+#' @param seed_weights Optional design weights for randomly selected seeds
+#'   (same per-subject NA-off-seeds contract as the estimators). REQUIRED
+#'   whenever the fit being bootstrapped used seed weights: holding seeds
+#'   fixed then understates variance (SEED_WEIGHTS.md section 6.2). Each
+#'   replicate redraws every seed slot PARAMETRICALLY from the fitted
+#'   model -- group iid from `fit$y_hat`, degree a person draw from the
+#'   group's fitted degree table -- with the slot's design weight held
+#'   fixed and carried on the replicate as a `seed_weights` column so
+#'   `fun` can refit the seeded estimator. This centers replicates at the
+#'   fit, making quantile intervals valid; see
+#'   studies/random_seed/bootstrap for why the observed-tuple resample
+#'   alternative was rejected. Incompatible with seed_groups = "yhat".
+#'   NULL (default) keeps the conditional-on-seeds bootstrap and every
+#'   bit-identity contract.
 #' @param allow_unidentified If FALSE (default), error rather than
 #'   bootstrap when some sampled group's prevalence is structurally
 #'   unidentified: (i) zero incoming off-diagonal transitions (prevalence
@@ -102,7 +116,8 @@ hcg_bootstrap <- function(subject_id,
                           engine = c("cpp", "r"),
                           seed_groups = c("observed", "yhat"),
                           seed_depletion = TRUE,
-                          allow_unidentified = FALSE) {
+                          allow_unidentified = FALSE,
+                          seed_weights = NULL) {
   engine <- match.arg(engine)
   seed_groups <- match.arg(seed_groups)
   n <- length(subject_id)
@@ -129,6 +144,52 @@ hcg_bootstrap <- function(subject_id,
   seed_rows <- which(!(recruiter_id %in% subject_id))
   stopifnot(length(seed_rows) > 0)
   recruit_rows <- seq_len(n)[-seed_rows]
+
+  # Design-weighted seeds: the PARAMETRIC seed redraw (SEED_WEIGHTS.md
+  # section 6.2). When the FIT used seed weights, the seeds are asserted to
+  # be random draws from the population, so the parametric bootstrap must
+  # redraw them from the FITTED population exactly as it redraws recruits:
+  # each replicate seed slot's group is drawn iid from y_hat, its degree
+  # from the group's fitted population degree table (a PERSON draw,
+  # proportional to counts -- the design selects people irrespective of
+  # degree, unlike the recruits' size-biased edge-end draw), and its design
+  # weight stays FIXED at the slot's observed w (a design constant). This
+  # centers every replicate component at the fit, which quantile intervals
+  # need. (A w-weighted resample of the OBSERVED seed tuples was
+  # implemented first and rejected by measurement: it reproduces the SD --
+  # calibration 0.99-1.02 -- but injects the seed information twice, once
+  # through the fitted theta that generates the tree and once through the
+  # resample, randomly shifting the bootstrap distribution's center off
+  # y_hat by ~0.5 SD and leaving percentile intervals at 0.86-0.92
+  # coverage; see studies/random_seed/bootstrap.) The slot weights ride on
+  # the replicate as a `seed_weights` column (NA off seeds) so `fun` can
+  # refit the seeded estimator. seed_weights = NULL preserves the
+  # conditional-on-seeds bootstrap (and every bit-identity contract)
+  # exactly -- the correct mode when the fit treated seeds as fixed.
+  seed_parametric <- !is.null(seed_weights)
+  if (seed_parametric) {
+    if (length(seed_weights) != n) {
+      stop("seed_weights must have one entry per subject (NA for ",
+           "non-seeds)", call. = FALSE)
+    }
+    has_weight <- !is.na(seed_weights)
+    if (any(has_weight & !(seq_len(n) %in% seed_rows)) ||
+        !all(seed_rows %in% which(has_weight))) {
+      stop("seed_weights must be supplied for exactly the seed rows",
+           call. = FALSE)
+    }
+    seed_slot_w <- as.numeric(seed_weights[seed_rows])
+    if (!all(is.finite(seed_slot_w)) || any(seed_slot_w <= 0)) {
+      stop("seed weights must be positive and finite", call. = FALSE)
+    }
+    if (seed_groups != "observed") {
+      stop("the parametric seed redraw replaces the seed-group model; ",
+           "use seed_groups = \"observed\" (the default)", call. = FALSE)
+    }
+    n_seed_slots <- length(seed_rows)
+    seed_slot_weights_full <- rep(NA_real_, n)
+    seed_slot_weights_full[seed_rows] <- seed_slot_w
+  }
 
   # Refuse to manufacture uncertainty that the data cannot support. The
   # checks are recomputed here (not trusted from the fit's provenance)
@@ -229,6 +290,28 @@ hcg_bootstrap <- function(subject_id,
     if (length(pool) == 0) degree else pool
   })
 
+  # Parametric seed redraw for one replicate: groups iid from y_hat,
+  # degrees a PERSON draw from the group's fitted degree table (counts,
+  # not counts * value), size-biased observed-pool fallback for a drawn
+  # group with no table mass.
+  if (seed_parametric) {
+    draw_seed_parametric <- function() {
+      drawn_group <- sample.int(n_groups, n_seed_slots, replace = TRUE,
+                                prob = y_hat)
+      drawn_degree <- vapply(drawn_group, function(g) {
+        counts <- degree_tables[[g]]$count
+        if (any(counts > 0)) {
+          degree_tables[[g]]$value[sample.int(length(counts), 1,
+                                              prob = counts)]
+        } else {
+          pool <- observed_pool[[g]]
+          pool[sample.int(length(pool), 1, prob = pool)]
+        }
+      }, numeric(1))
+      list(group = drawn_group, degree = drawn_degree)
+    }
+  }
+
   draw_replicate <- function() {
     running_count <- lapply(degree_tables, `[[`, "count")
     sampled_edge_ends <- numeric(n_groups)
@@ -238,23 +321,42 @@ hcg_bootstrap <- function(subject_id,
     # TODO(remove-rds-compat): the "yhat" branch exists only for
     # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
     # when that contract is retired.
-    boot_group[seed_rows] <- if (seed_groups == "observed") {
-      group_index[seed_rows]
-    } else {
-      sample.int(n_groups, length(seed_rows), replace = TRUE, prob = y_hat)
-    }
-    for (s in seed_rows) {
-      pool <- observed_pool[[boot_group[s]]]
-      boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
-      # TODO(remove-rds-compat): make seed depletion unconditional (drop
-      # the flag) when the RDS-compatibility contract is retired;
-      # seed_depletion = FALSE exists only to reproduce RDS's generator.
+    if (seed_parametric) {
+      drawn_seeds <- draw_seed_parametric()
+      boot_group[seed_rows] <- drawn_seeds$group
+      boot_degree[seed_rows] <- drawn_seeds$degree
       if (seed_depletion && !small_fraction) {
-        g <- boot_group[s]
-        index <- match(boot_degree[s], degree_tables[[g]]$value)
-        if (!is.na(index)) {
-          running_count[[g]][index] <- max(0, running_count[[g]][index] - 1)
-          sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
+        for (s in seed_rows) {
+          g <- boot_group[s]
+          index <- match(boot_degree[s], degree_tables[[g]]$value)
+          if (!is.na(index)) {
+            running_count[[g]][index] <-
+              max(0, running_count[[g]][index] - 1)
+            sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
+          }
+        }
+      }
+    } else {
+      boot_group[seed_rows] <- if (seed_groups == "observed") {
+        group_index[seed_rows]
+      } else {
+        sample.int(n_groups, length(seed_rows), replace = TRUE,
+                   prob = y_hat)
+      }
+      for (s in seed_rows) {
+        pool <- observed_pool[[boot_group[s]]]
+        boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
+        # TODO(remove-rds-compat): make seed depletion unconditional (drop
+        # the flag) when the RDS-compatibility contract is retired;
+        # seed_depletion = FALSE exists only to reproduce RDS's generator.
+        if (seed_depletion && !small_fraction) {
+          g <- boot_group[s]
+          index <- match(boot_degree[s], degree_tables[[g]]$value)
+          if (!is.na(index)) {
+            running_count[[g]][index] <-
+              max(0, running_count[[g]][index] - 1)
+            sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
+          }
         }
       }
     }
@@ -299,12 +401,16 @@ hcg_bootstrap <- function(subject_id,
       }
     }
 
-    data.frame(
+    replicate_frame <- data.frame(
       id = subject_id,
       recruiter_id = recruiter_id,
       degree = boot_degree,
       outcome = factor(group_levels[boot_group], levels = group_levels)
     )
+    if (seed_parametric) {
+      replicate_frame$seed_weights <- seed_slot_weights_full
+    }
+    replicate_frame
   }
 
   # Compiled engine: flatten the per-group tables and pools once, and
@@ -324,24 +430,37 @@ hcg_bootstrap <- function(subject_id,
     if (seed_groups == "observed") {
       seed_fixed_group[seed_rows] <- group_index[seed_rows]
     }
+    seed_fixed_degree <- numeric(n)
     replicate_row_names <- c(NA_integer_, -n)
     function() {
+      if (seed_parametric) {
+        # The seed draw uses R's sample.int, the tree draw R's unif_rand
+        # stream inside C++; both consume the same RNG sequentially, so
+        # set.seed reproduces replicates as before.
+        drawn_seeds <- draw_seed_parametric()
+        seed_fixed_group[seed_rows] <- drawn_seeds$group
+        seed_fixed_degree[seed_rows] <- drawn_seeds$degree
+      }
       drawn <- hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value,
                                  table_count, table_offset, pool_value,
                                  pool_cumweight, pool_offset, recruiter_ref,
-                                 seed_fixed_group, small_fraction,
-                                 seed_depletion)
+                                 seed_fixed_group, seed_fixed_degree,
+                                 small_fraction, seed_depletion)
       if (is.null(drawn)) {
         return(NULL)
       }
+      columns <- list(
+        id = subject_id,
+        recruiter_id = recruiter_id,
+        degree = drawn$degree,
+        outcome = structure(drawn$group, levels = group_levels,
+                            class = "factor")
+      )
+      if (seed_parametric) {
+        columns$seed_weights <- seed_slot_weights_full
+      }
       structure(
-        list(
-          id = subject_id,
-          recruiter_id = recruiter_id,
-          degree = drawn$degree,
-          outcome = structure(drawn$group, levels = group_levels,
-                              class = "factor")
-        ),
+        columns,
         class = "data.frame",
         row.names = replicate_row_names
       )
