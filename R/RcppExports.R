@@ -17,6 +17,10 @@ reversible_theta_mle_cpp <- function(counts, tol, max_iterations) {
     .Call(`_RDS2_reversible_theta_mle_cpp`, counts, tol, max_iterations)
 }
 
+reversible_theta_seeded_cpp <- function(counts, seed_tally_in, mean_degree, tol, max_iterations, start) {
+    .Call(`_RDS2_reversible_theta_seeded_cpp`, counts, seed_tally_in, mean_degree, tol, max_iterations, start)
+}
+
 #' Gile's SS inclusion probabilities (wrapper over the ported C routine)
 #'
 #' Calls the unmodified C implementation via .Call rather than .C, so the

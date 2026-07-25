@@ -87,7 +87,42 @@ normalize_seed_weights <- function(seed_weights, is_seed, outcome) {
 # start fast enough that a fancier start does not pay for itself, and it
 # changed no converged estimate. See studies/random_seed/small_fraction.)
 
-# Seed-weighted reversible (balance-constrained) MLE -- the (S3) fixed point
+# Seed-weighted reversible (balance-constrained) MLE -- the (S3) fixed point.
+# Implementation in C++ (src/reversible_theta_seeded.cpp), because this runs
+# inside the parametric bootstrap; the R original is kept below as
+# reversible_theta_seeded_r for reference and comparison (agreement checked
+# in test_dual.R, T44). Validation and dimnames follow the reference.
+reversible_theta_seeded <- function(transition_counts,
+                                    seed_tally,
+                                    mean_degree,
+                                    tol = 1e-12,
+                                    max_iterations = 10000L,
+                                    start = NULL) {
+  counts <- unclass(as.matrix(transition_counts))
+  m <- nrow(counts)
+  stopifnot(m == ncol(counts))
+  seed_tally <- as.numeric(seed_tally)
+  stopifnot(length(seed_tally) == m, all(seed_tally >= 0))
+  mean_degree <- as.numeric(mean_degree)
+  stopifnot(length(mean_degree) == m, all(is.finite(mean_degree)),
+            all(mean_degree > 0))
+  if (!is.null(start)) {
+    start <- unclass(as.matrix(start))
+    stopifnot(all(dim(start) == m))
+  }
+  fit <- reversible_theta_seeded_cpp(counts, seed_tally, mean_degree, tol,
+                                     as.integer(max_iterations), start)
+  dimnames(fit$theta) <- dimnames(counts)
+  dimnames(fit$flow) <- dimnames(counts)
+  names(fit$row_flow) <- rownames(counts)
+  fit$seed_tally <- seed_tally
+  names(fit$hole_b) <- rownames(counts)
+  fit
+}
+
+# Reference R implementation of the seeded fixed point -- the original of
+# the C++ port above, kept unexported for reference, comparison, and
+# profiling.
 #
 #   flow[k, l] <- pooled[k, l] /
 #     ((rt[k] - W[k]) / f[k] + (rt[l] - W[l]) / f[l] +
@@ -135,12 +170,12 @@ normalize_seed_weights <- function(seed_weights, is_seed, outcome) {
 # prevalence comes out proportional to its seed weight (test T33). `start`
 # is an optional starting flow (uniqueness checks); the default warm start
 # is the symmetric pooled counts, as unseeded.
-reversible_theta_seeded <- function(transition_counts,
-                                    seed_tally,
-                                    mean_degree,
-                                    tol = 1e-12,
-                                    max_iterations = 10000L,
-                                    start = NULL) {
+reversible_theta_seeded_r <- function(transition_counts,
+                                      seed_tally,
+                                      mean_degree,
+                                      tol = 1e-12,
+                                      max_iterations = 10000L,
+                                      start = NULL) {
   counts <- unclass(as.matrix(transition_counts))
   m <- nrow(counts)
   stopifnot(m == ncol(counts))
