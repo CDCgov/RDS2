@@ -323,6 +323,19 @@ hcg_transition_ml <- function(flow_start,
   free_cells <- which(upper.tri(flow_start, diag = TRUE) & flow_start > 0,
                       arr.ind = TRUE)
   n_cells <- nrow(free_cells)
+  # The FIRST free cell is pinned at 1 for scale. On the seeded path the
+  # support can contain opened seeded diagonals (SEED_WEIGHTS.md section
+  # 4) whose optimum is the boundary at zero; pinning such a cell would
+  # force every other cell toward the +30 box and distort the fit. Pin
+  # the largest warm-start cell instead -- never a collapsing diagonal.
+  # (Unseeded calls keep the original order bit-for-bit.)
+  if (seeded && n_cells > 1L) {
+    pin <- which.max(flow_start[free_cells])
+    if (pin != 1L) {
+      free_cells <- rbind(free_cells[pin, , drop = FALSE],
+                          free_cells[-pin, , drop = FALSE])
+    }
+  }
   if (n_cells <= 1L) {
     # Flow is fixed up to scale; theta equals the reversible fit -- nothing
     # to refit. (Not a fallback: the finite-population correction is a no-op
@@ -444,6 +457,11 @@ hcg_transition_ml <- function(flow_start,
   }
   start_cells <- flow_start[free_cells] / flow_start[free_cells][1]
   start <- log(start_cells)[-1]
+  if (seeded) {
+    # A collapsed warm-start diagonal (~1e-12) can start just outside the
+    # box relative to the pinned cell; clamp (the boundary IS collapse).
+    start <- pmax(pmin(start, 30), -30)
+  }
   fit <- stats::optim(start, log_objective, gr = log_gradient,
                       method = "L-BFGS-B",
                       lower = rep(-30, length(start)),

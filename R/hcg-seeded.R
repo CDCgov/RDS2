@@ -156,11 +156,27 @@ reversible_theta_seeded <- function(transition_counts,
   pooled <- counts + t(counts)
 
   support <- pooled > 0
+  # SEEDED-DIAGONAL support rule: every group with seed weight gets its
+  # diagonal cell opened (theta_kk) if the data did not already open it.
+  # The diagonal is the group's only PRIVATE cell -- off-diagonal cells
+  # are shared with a partner row, so without it a seeded group whose
+  # support is all cross-cells has its row sum TIED to its partners' and
+  # surplus seed weight (W_k > t_k.) cannot be expressed: with a single
+  # recruitment linking a seeded and an unseeded group, the constrained
+  # fit splits the seed weight equally between them (measured; see
+  # studies/random_seed/conflict). The open diagonal is self-regulating:
+  # its first-order condition (t_k. - W_k)/f_k + nu/dbar_k = 0 has an
+  # interior solution iff W_k > t_k., and collapses to the boundary at 0
+  # otherwise -- so on ordinary data (every row's recruitment count
+  # exceeding its seed weight) this changes nothing beyond numerical
+  # dust. Hole B (zero pooled row) is the t_k. = 0 special case.
+  seed_diag <- seed_tally > 0 & diag(pooled) == 0
+  seed_diag_index <- which(seed_diag)
+  if (length(seed_diag_index)) {
+    support[cbind(seed_diag_index, seed_diag_index)] <- TRUE
+  }
   hole_b <- seed_tally > 0 & rowSums(pooled) == 0
   hole_b_index <- which(hole_b)
-  if (length(hole_b_index)) {
-    support[cbind(hole_b_index, hole_b_index)] <- TRUE
-  }
   if (!any(support)) {
     stop("no transition counts and no seed weight: nothing to fit",
          call. = FALSE)
@@ -200,10 +216,10 @@ reversible_theta_seeded <- function(transition_counts,
   # overrides it (uniqueness checks).
   if (is.null(start)) {
     flow <- pooled / 2 + 1e-12 * (pooled > 0)
-    if (length(hole_b_index)) {
+    if (length(seed_diag_index)) {
       base_scale <- if (any(pooled > 0)) sum(pooled) / 2 else tally_total
-      flow[cbind(hole_b_index, hole_b_index)] <-
-        base_scale * seed_tally[hole_b_index] / max(tally_total, 1)
+      flow[cbind(seed_diag_index, seed_diag_index)] <-
+        base_scale * seed_tally[seed_diag_index] / max(tally_total, 1)
     }
   } else {
     flow <- unclass(as.matrix(start))
@@ -225,9 +241,20 @@ reversible_theta_seeded <- function(transition_counts,
     proposal[usable] <- pooled[usable] / denominator[usable]
     expand <- support & pooled > 0 & denominator <= 0
     proposal[expand] <- flow[expand] * 10
-    if (length(hole_b_index)) {
-      proposal[cbind(hole_b_index, hole_b_index)] <-
-        seed_tally[hole_b_index] / (nu * inv_dbar[hole_b_index])
+    if (length(seed_diag_index)) {
+      # Opened seeded diagonals, from the exact first-order condition:
+      # interior at f_k = (W_k - t_k.) dbar_k / nu, so the diagonal cell
+      # targets that row sum minus the row's off-diagonal mass; a
+      # nonpositive target means W_k <= t_k. (no surplus) and the cell
+      # collapses toward the boundary. Hole B (t_k. = 0, no off-diagonal
+      # mass) reduces to f_k = W_k dbar_k / nu, as before.
+      offdiag_mass <- rowSums(flow)[seed_diag_index] -
+        flow[cbind(seed_diag_index, seed_diag_index)]
+      target <- (seed_tally[seed_diag_index] -
+                   row_total[seed_diag_index]) /
+        (nu * inv_dbar[seed_diag_index]) - offdiag_mass
+      proposal[cbind(seed_diag_index, seed_diag_index)] <-
+        pmax(target, 1e-12)
     }
 
     if (!seeded) {
