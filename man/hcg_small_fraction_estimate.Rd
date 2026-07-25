@@ -9,7 +9,8 @@ hcg_small_fraction_estimate(
   recruiter_id,
   degree,
   outcome,
-  population_size = NULL
+  population_size = NULL,
+  seed_weights = NULL
 )
 }
 \arguments{
@@ -21,22 +22,41 @@ value not appearing in subject_id.}
 \item{outcome}{Group membership (coerced to factor; empty levels are kept
 and estimated at exactly zero prevalence).}
 
-\item{population_size}{Optional known N; used only to report `group_size`
+\item{population_size}{Optional known N; used only to report \code{group_size}
 (the prevalence estimate itself is scale-free).}
+
+\item{seed_weights}{Optional design weights for RANDOMLY SELECTED seeds
+(SEED_WEIGHTS.md): a vector with one entry per subject, a positive
+weight at every seed position and NA at every non-seed position.
+Supplying weights asserts the seeds are a probability sample from the
+target population -- a strictly stronger design assumption, NOT a free
+improvement; convenience-chosen seeds must use the default NULL, which
+preserves current behavior exactly. Weights should be normalized so
+their sum is the seed sample's effective size (section 5.3); sums
+<= 1 or > n_seeds are warned about and Kish-rescaled.}
 }
 \value{
-List with `theta`, `y_hat` (prevalence), `mean_degree`,
-  `transition_counts`, and -- if `population_size` is given -- `group_size`.
+List with \code{theta}, \code{y_hat} (prevalence), \code{mean_degree},
+\code{transition_counts}, and -- if \code{population_size} is given -- \code{group_size}.
+With seed weights: also \code{seed_tally} (the weighted per-group seed
+count W), \code{seed_n_eff}, and \code{seed_chi_sq} -- the chi-square divergence
+of the fitted prevalence from the weighted seed share (the (S9)
+non-concavity magnitude, and a design-quality signal: large values
+flag seed weight concentrated away from prevalence, the regime the
+estimator is least reliable in; Inf when a group has fitted prevalence
+but no seed weight).
 }
 \description{
 The n/N -> 0 estimator, in which both factors take their
 sampling-fraction-free forms and no depletion correction (hence no block
 iteration) is needed:
-  * transitions -- the reversible (balance-constrained) fixed point (R2)
-    for theta;
-  * degrees -- the harmonic mean (Volz-Heckathorn) of the sampled degrees
-    per group.
-Prevalence is then y_hat[k] proportional to row_flow[k] / mean_degree[k].
-This is the n/N -> 0 limit of `hcg_dual_estimate`, and the estimator that
-function delegates to when `small_fraction` is TRUE.
+\itemize{
+\item transitions -- the reversible (balance-constrained) fixed point (R2)
+for theta;
+\item degrees -- the harmonic mean (Volz-Heckathorn) of the sampled degrees
+per group.
+Prevalence is then \code{y_hat[k]} proportional to \code{row_flow[k] / mean_degree[k]}.
+This is the n/N -> 0 limit of \code{hcg_dual_estimate}, and the estimator that
+function delegates to when \code{small_fraction} is TRUE.
+}
 }

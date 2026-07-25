@@ -40,12 +40,37 @@
 #' under the fitted homophily configuration graph model, and applies `fun`
 #' to each replicate.
 #'
+#' @details
+#' \strong{How many replicates.} A few hundred is enough for an exploratory
+#' standard error. Percentile intervals for publication want on the order
+#' of 5000, since the interval endpoints are order statistics in the tails
+#' and are far noisier than the centre.
+#'
+#' \strong{When to run in parallel.} The saving scales with total work --
+#' `n_samples` times the cost of `fun` -- because forking costs a fixed
+#' overhead paid once. At a few hundred replicates of a cheap `fun` the
+#' overhead is a large share of the run and parallel is marginal; at the
+#' ~5000 replicates a publication interval wants it pays well even when
+#' `fun` is cheap, and best when `fun` refits the estimator. The draw
+#' itself is compiled and is rarely the bottleneck.
+#'
+#' \strong{Reproducibility under parallel = TRUE.} Forked workers cannot
+#' share R's RNG stream, so a parallel run does not reproduce the serial
+#' run's replicates from the same seed, and its results also depend on
+#' `ncores`, which fixes how streams are assigned to workers. To make a
+#' parallel run reproducible, call `RNGkind("L'Ecuyer-CMRG")` before
+#' `set.seed()` and hold `ncores` fixed; under any other generator the
+#' replicates vary from run to run. `hcg_bootstrap` does not set the
+#' generator itself, because changing `RNGkind()` would discard the seed
+#' the caller had just set. None of this biases anything -- the sampling
+#' distribution is identical, only the particular replicates drawn differ.
+#'
 #' @param subject_id,recruiter_id Identifiers in recruitment order; a
 #'   seed's recruiter_id is any value not among subject_id.
 #' @param degree Reported network sizes (positive, no missing).
 #' @param outcome Group membership (coerced to factor; no missing).
 #' @param population_size Known population size N.
-#' @param n_samples Number of bootstrap replicates.
+#' @param n_samples Number of bootstrap replicates. See Details.
 #' @param fit The HCG fit the samples are drawn from: a list with `theta`
 #'   (row-stochastic transition matrix, rows = recruiter's group), `y_hat`
 #'   (group prevalences), and `weights` (per-subject inclusion weights,
@@ -102,6 +127,14 @@
 #'   self-consistently generated from a fit the data cannot pin down, so
 #'   no bootstrap diagnostic can detect the failure. TRUE bypasses both
 #'   checks, for research use and RDS-compatibility testing.
+#' @param parallel If TRUE, run the replicates across `ncores` forked
+#'   workers via \code{\link[parallel]{mclapply}}; FALSE (default) runs
+#'   serially.
+#'   Forking is unavailable on Windows, where this falls back to serial
+#'   with a warning. See Details for reproducibility.
+#' @param ncores Number of forked workers when `parallel = TRUE`; capped
+#'   at `n_samples`. Defaults to every detected core. Ignored when
+#'   `parallel = FALSE`.
 #' @return List of length n_samples with fun's value for each replicate.
 hcg_bootstrap <- function(subject_id,
                           recruiter_id,
@@ -117,7 +150,9 @@ hcg_bootstrap <- function(subject_id,
                           seed_groups = c("observed", "yhat"),
                           seed_depletion = TRUE,
                           allow_unidentified = FALSE,
-                          seed_weights = NULL) {
+                          seed_weights = NULL,
+                          parallel = FALSE,
+                          ncores = parallel::detectCores()) {
   engine <- match.arg(engine)
   seed_groups <- match.arg(seed_groups)
   n <- length(subject_id)
@@ -469,15 +504,17 @@ hcg_bootstrap <- function(subject_id,
     draw_replicate
   }
 
-  results <- vector("list", n_samples)
-  retries <- 0L
-  for (j in seq_len(n_samples)) {
+  # One replicate, including the redraw loop. Returns its own retry count so
+  # the total can be accumulated identically whether or not the replicates
+  # ran in separate processes.
+  run_replicate <- function(j) {
     outcome_box <- NULL
     last_error <- NULL
+    local_retries <- 0L
     for (attempt in seq_len(max_retries)) {
       drawn <- draw()
       if (is.null(drawn)) {
-        retries <- retries + 1L
+        local_retries <- local_retries + 1L
         next
       }
       # The original applies fun inside the retried block, so a failing fun
@@ -490,7 +527,7 @@ hcg_bootstrap <- function(subject_id,
       if (!is.null(outcome_box)) {
         break
       }
-      retries <- retries + 1L
+      local_retries <- local_retries + 1L
     }
     if (is.null(outcome_box)) {
       if (!is.null(last_error)) {
@@ -501,8 +538,58 @@ hcg_bootstrap <- function(subject_id,
         " attempts (a reachable group has no degree mass to draw from)"
       )
     }
-    results[j] <- list(outcome_box$value)
+    list(value = outcome_box$value, retries = local_retries)
   }
-  attr(results, "retries") <- retries
+
+  use_parallel <- isTRUE(parallel) && n_samples > 1L
+  if (use_parallel && .Platform$OS.type == "windows") {
+    warning("hcg_bootstrap: parallel = TRUE forks, which Windows does not ",
+            "support; running serially.", call. = FALSE)
+    use_parallel <- FALSE
+  }
+  if (use_parallel) {
+    ncores <- suppressWarnings(as.integer(ncores)[1])
+    if (is.na(ncores)) {
+      ncores <- 1L
+    }
+    ncores <- max(1L, min(ncores, n_samples))
+    use_parallel <- ncores > 1L
+  }
+
+  if (use_parallel) {
+    # Forked workers each get their own RNG stream, so replicates cannot
+    # match a serial run's, and only L'Ecuyer-CMRG makes the parallel run
+    # itself reproducible. Neither warned about nor switched here: changing
+    # RNGkind() would silently discard the seed the caller just set, and the
+    # requirement is documented on the `parallel` argument instead.
+    #
+    # mclapply warns "all scheduled cores encountered errors in user code"
+    # before returning the try-errors; that is re-raised as the underlying
+    # condition immediately below, so muting the duplicate keeps warnings
+    # from `fun` itself visible.
+    raw <- withCallingHandlers(
+      parallel::mclapply(seq_len(n_samples), run_replicate,
+                         mc.cores = ncores),
+      warning = function(w) {
+        if (grepl("scheduled core", conditionMessage(w), fixed = TRUE)) {
+          invokeRestart("muffleWarning")
+        }
+      }
+    )
+    failed <- vapply(raw, inherits, logical(1), "try-error")
+    if (any(failed)) {
+      condition <- attr(raw[[which(failed)[1]]], "condition")
+      if (is.null(condition)) {
+        stop("hcg_bootstrap: a parallel replicate failed: ",
+             as.character(raw[[which(failed)[1]]]), call. = FALSE)
+      }
+      stop(condition)
+    }
+  } else {
+    raw <- lapply(seq_len(n_samples), run_replicate)
+  }
+
+  results <- lapply(raw, `[[`, "value")
+  attr(results, "retries") <- sum(vapply(raw, `[[`, integer(1), "retries"))
   results
 }

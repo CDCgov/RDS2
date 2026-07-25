@@ -4,11 +4,15 @@
 \alias{warn_structural_degeneracies}
 \title{Reversible (balance-constrained) MLE of the HCG transition matrix}
 \usage{
-warn_structural_degeneracies(transition_counts, sampled_counts)
+warn_structural_degeneracies(
+  transition_counts,
+  sampled_counts,
+  seed_tally = NULL
+)
 }
 \description{
-Fixed point (R2): flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]
-+ row_total[l] / row_flow[l]), where pooled = counts + t(counts). The
+Fixed point (R2): \verb{flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]}
+\verb{+ row_total[l] / row_flow[l])}, where pooled = counts + t(counts). The
 fitted chain satisfies the HCG flow-balance identity exactly; structural
-zeros (pooled[k, l] == 0) stay exactly zero.
+zeros (\code{pooled[k, l] == 0}) stay exactly zero.
 }

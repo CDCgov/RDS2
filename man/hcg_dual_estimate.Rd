@@ -13,7 +13,11 @@ hcg_dual_estimate(
   small_fraction = NULL,
   tol = 1e-04,
   max_iterations = 100L,
-  verbose = FALSE
+  degree_engine = c("selfconsistent", "mle"),
+  start = NULL,
+  verbose = FALSE,
+  nodes = NULL,
+  seed_weights = NULL
 )
 }
 \arguments{
@@ -27,18 +31,52 @@ and estimated at exactly zero prevalence).}
 
 \item{population_size}{Known population size N (must exceed the sample size).}
 
-\item{small_fraction}{If TRUE, delegate to `hcg_small_fraction_estimate`
+\item{small_fraction}{If TRUE, delegate to \code{hcg_small_fraction_estimate}
 (reversible transitions + Volz-Heckathorn degrees); if FALSE, run the
 finite-population alternation. Default (NULL): TRUE when n/N < 0.01.}
 
 \item{tol}{Convergence tolerance on the maximum absolute change in the
-prevalence estimate `y_hat` between successive outer iterations.}
+prevalence estimate \code{y_hat} between successive outer iterations.}
 
 \item{max_iterations}{Cap on block alternations.}
+
+\item{degree_engine}{Block-B degree estimator. \code{"selfconsistent"}
+(default) solves Gile's estimating equation per group
+(\code{ss_selfconsistent}) -- design-based, never catastrophic in the
+contra_gile study (FINDINGS2.md), robust to heavy-tailed group degree
+distributions where the NPMLE is biased at small sampling fractions.
+\code{"mle"} uses the per-group successive-sampling NPMLE
+(\code{ss_degree_mle}, logslack solver), the previous engine. Differences
+between the two: the NPMLE models seed degrees as depleting-but-
+uninformative, while the self-consistent engine (like
+\code{RDS::gile.ss.weights}) treats all group members as the sample; and
+the NPMLE guarantees fitted edge-ends cover the sampled depletion,
+which the self-consistent engine restores via an explicit floor.}
+
+\item{start}{Optional warm start: a previous \code{hcg_dual_estimate} fit (its
+return value). Seeds the outer alternation with the fit's \code{y_hat},
+\code{mean_degree}, flow matrix (block A), and per-group degree counts
+(block B's \code{ss_selfconsistent} start: the start fit's per-class counts
+are mapped onto the current data's observed degree support by NEAREST
+degree value and aggregated, so the warm start engages for bootstrap
+replicates and for datasets whose supports merely overlap -- exact
+class agreement is not required). Pieces that are absent or
+incompatible (e.g. different groups) are skipped individually and fall
+back to the cold defaults. Ignored on the small-fraction path (closed
+form).
+@param nodes integration nodes for ss_weights}
+
+\item{seed_weights}{Optional design weights for randomly selected seeds
+(see \code{hcg_small_fraction_estimate} for the contract and warnings).
+On the finite-population path the seed factor (SEED_WEIGHTS.md (S2))
+is added to block A's Eq. (4) objective, and the seeded reversible
+fixed point supplies block A's warm start; the return value gains
+\code{seed_tally}, \code{seed_n_eff}, and \code{seed_chi_sq}.}
 }
 \value{
-List with `theta`, `y_hat` (prevalence), `mean_degree`,
-  `group_size`, per-group `degree_fits`, and diagnostics.
+List with \code{theta}, \code{y_hat} (prevalence), \code{mean_degree},
+\code{group_size}, the fitted \code{flow} matrix, per-group \code{degree_fits}, and
+diagnostics. The return value is a valid \code{start} for another call.
 }
 \description{
 Estimates HCG prevalence by alternating the per-group successive-sampling
@@ -46,7 +84,7 @@ degree MLE (block B) with the transition MLE (block A) until the group
 mean degrees stabilize; block B runs first so block A always sees a
 depletion-aware mean degree (feasibility assurance, HCG_REVERSIBLE_THETA.md
 §6.7). When the sampling fraction is small this reduces to the closed-form
-`hcg_small_fraction_estimate`, which the function delegates to. Inputs must
+\code{hcg_small_fraction_estimate}, which the function delegates to. Inputs must
 be in recruitment order (order by recruitment time, then wave, before
 calling). Seeds are detected as subjects whose recruiter id is not among
 the subject ids; they deplete the pools but contribute no likelihood

@@ -18,7 +18,10 @@ hcg_bootstrap(
   engine = c("cpp", "r"),
   seed_groups = c("observed", "yhat"),
   seed_depletion = TRUE,
-  allow_unidentified = FALSE
+  allow_unidentified = FALSE,
+  seed_weights = NULL,
+  parallel = FALSE,
+  ncores = parallel::detectCores()
 )
 }
 \arguments{
@@ -31,11 +34,11 @@ seed's recruiter_id is any value not among subject_id.}
 
 \item{population_size}{Known population size N.}
 
-\item{n_samples}{Number of bootstrap replicates.}
+\item{n_samples}{Number of bootstrap replicates. See Details.}
 
-\item{fit}{The HCG fit the samples are drawn from: a list with `theta`
-(row-stochastic transition matrix, rows = recruiter's group), `y_hat`
-(group prevalences), and `weights` (per-subject inclusion weights,
+\item{fit}{The HCG fit the samples are drawn from: a list with \code{theta}
+(row-stochastic transition matrix, rows = recruiter's group), \code{y_hat}
+(group prevalences), and \code{weights} (per-subject inclusion weights,
 used to build the per-group population degree tables).}
 
 \item{fun}{Function applied to each replicate, which is a data.frame
@@ -82,12 +85,62 @@ share vector would be fictitious: the plug-in replicates are
 self-consistently generated from a fit the data cannot pin down, so
 no bootstrap diagnostic can detect the failure. TRUE bypasses both
 checks, for research use and RDS-compatibility testing.}
+
+\item{seed_weights}{Optional design weights for randomly selected seeds
+(same per-subject NA-off-seeds contract as the estimators). REQUIRED
+whenever the fit being bootstrapped used seed weights: holding seeds
+fixed then understates variance (SEED_WEIGHTS.md section 6.2). Each
+replicate redraws every seed slot PARAMETRICALLY from the fitted
+model -- group iid from \code{fit$y_hat}, degree a person draw from the
+group's fitted degree table -- with the slot's design weight held
+fixed and carried on the replicate as a \code{seed_weights} column so
+\code{fun} can refit the seeded estimator. This centers replicates at the
+fit, making quantile intervals valid; see
+studies/random_seed/bootstrap for why the observed-tuple resample
+alternative was rejected. Incompatible with seed_groups = "yhat".
+NULL (default) keeps the conditional-on-seeds bootstrap and every
+bit-identity contract.}
+
+\item{parallel}{If TRUE, run the replicates across \code{ncores} forked
+workers via \code{\link[parallel]{mclapply}}; FALSE (default) runs
+serially.
+Forking is unavailable on Windows, where this falls back to serial
+with a warning. See Details for reproducibility.}
+
+\item{ncores}{Number of forked workers when \code{parallel = TRUE}; capped
+at \code{n_samples}. Defaults to every detected core. Ignored when
+\code{parallel = FALSE}.}
 }
 \value{
 List of length n_samples with fun's value for each replicate.
 }
 \description{
 Resamples (outcome, degree) along the fixed observed recruitment tree
-under the fitted homophily configuration graph model, and applies `fun`
+under the fitted homophily configuration graph model, and applies \code{fun}
 to each replicate.
+}
+\details{
+\strong{How many replicates.} A few hundred is enough for an exploratory
+standard error. Percentile intervals for publication want on the order
+of 5000, since the interval endpoints are order statistics in the tails
+and are far noisier than the centre.
+
+\strong{When to run in parallel.} The saving scales with total work --
+\code{n_samples} times the cost of \code{fun} -- because forking costs a fixed
+overhead paid once. At a few hundred replicates of a cheap \code{fun} the
+overhead is a large share of the run and parallel is marginal; at the
+~5000 replicates a publication interval wants it pays well even when
+\code{fun} is cheap, and best when \code{fun} refits the estimator. The draw
+itself is compiled and is rarely the bottleneck.
+
+\strong{Reproducibility under parallel = TRUE.} Forked workers cannot
+share R's RNG stream, so a parallel run does not reproduce the serial
+run's replicates from the same seed, and its results also depend on
+\code{ncores}, which fixes how streams are assigned to workers. To make a
+parallel run reproducible, call \code{RNGkind("L'Ecuyer-CMRG")} before
+\code{set.seed()} and hold \code{ncores} fixed; under any other generator the
+replicates vary from run to run. \code{hcg_bootstrap} does not set the
+generator itself, because changing \code{RNGkind()} would discard the seed
+the caller had just set. None of this biases anything -- the sampling
+distribution is identical, only the particular replicates drawn differ.
 }

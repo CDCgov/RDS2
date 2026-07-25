@@ -25,13 +25,13 @@ ss_inclusion_exact(
 \item{max_depth}{Maximum adaptive bisection depth.}
 
 \item{sd_width}{Half-width of the transition bracket in standard
-deviations (as in `ss_inclusion_exact`).}
+deviations (as in \code{ss_inclusion_exact}).}
 }
 \description{
 The gold-standard method: exact Poisson-binomial convolution inside, and
 adaptive Gauss-Kronrod (BH/Boost.Math) with per-class error control for
-the t-integral. Attributes report the integration effort: `evaluations`
-(integrand calls), `unique_t` (distinct t at which the shared convolution
-actually ran), and `max_error` (largest Gauss-Kronrod error estimate
+the t-integral. Attributes report the integration effort: \code{evaluations}
+(integrand calls), \code{unique_t} (distinct t at which the shared convolution
+actually ran), and \code{max_error} (largest Gauss-Kronrod error estimate
 across classes).
 }

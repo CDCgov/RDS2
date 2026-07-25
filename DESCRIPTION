@@ -5,7 +5,8 @@ Version: 0.0.1
 Authors@R: person("Ian", "Fellows", role = c("aut","cre"), email = "ifellows@gmail.com")
 Description: Proof of concept that unmodified C ports and new Rcpp code coexist.
 License: GPL-3
-Imports: Rcpp
+Imports: Rcpp, parallel
 LinkingTo: Rcpp, BH
 Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.2

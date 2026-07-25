@@ -28,18 +28,18 @@ contribute no likelihood factor. Default: no seeds.}
 
 \item{selection_data}{Optional cached result of ss_seed_selection_data to improve speed.}
 
-\item{parameterization}{Search coordinates. `"count"` (default) optimizes
+\item{parameterization}{Search coordinates. \code{"count"} (default) optimizes
 K_d directly, as derived in HCG_REVERSIBLE_THETA.md section 6.4.
-`"logslack"` optimizes u_d = log(K_d - sampled_count_d), which makes the
+\code{"logslack"} optimizes u_d = log(K_d - sampled_count_d), which makes the
 bound K_d >= n_d structurally unreachable rather than enforced by the
-`-Inf` cliff in `ss_selection_loglik` -- see SS_MLE_SOLVER.md section 5b.
+\code{-Inf} cliff in \code{ss_selection_loglik} -- see SS_MLE_SOLVER.md section 5b.
 The chain rule preserves the diagonal-plus-rank-one Hessian (R6), so the
 Sherman-Morrison solve and the (R8) KKT reduction carry over with the
 rank-one vector d -> d*s and the constraint vector 1 -> s.}
 }
 \value{
 A list with the fitted degree distribution and diagnostics; the
-  headline quantity is `mean_degree` = (total edge-ends) / N.
+headline quantity is \code{mean_degree} = (total edge-ends) / N.
 }
 \description{
 Fits the population counts K_d at each observed degree value, subject to

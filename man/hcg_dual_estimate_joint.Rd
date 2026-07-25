@@ -28,23 +28,23 @@ and estimated at exactly zero prevalence).}
 
 \item{population_size}{Known population size N (must exceed the sample size).}
 
-\item{small_fraction}{If TRUE, delegate to `hcg_small_fraction_estimate`
+\item{small_fraction}{If TRUE, delegate to \code{hcg_small_fraction_estimate}
 (reversible transitions + Volz-Heckathorn degrees); if FALSE, run the
 finite-population alternation. Default (NULL): TRUE when n/N < 0.01.}
 
 \item{tol}{Convergence tolerance on the maximum absolute change in the
-prevalence estimate `y_hat` between successive outer iterations.}
+prevalence estimate \code{y_hat} between successive outer iterations.}
 
 \item{max_iterations}{Cap on block alternations.}
 }
 \value{
-As `hcg_dual_estimate`, plus `joint_block_b` diagnostics.
+As \code{hcg_dual_estimate}, plus \code{joint_block_b} diagnostics.
 }
 \description{
-Identical to `hcg_dual_estimate` except block B is the joint conditional
+Identical to \code{hcg_dual_estimate} except block B is the joint conditional
 MLE of SS_OPTIMIZATION.md III.4/III.5: all groups' degree counts are
-maximized together against `l_sel + l_tr` (transition matrix held fixed at
-block A's value), instead of maximizing `l_sel` alone group by group. The
+maximized together against \code{l_sel + l_tr} (transition matrix held fixed at
+block A's value), instead of maximizing \code{l_sel} alone group by group. The
 per-group modular solution is used as the warm start for each joint solve.
-Interface and return shape match `hcg_dual_estimate`.
+Interface and return shape match \code{hcg_dual_estimate}.
 }

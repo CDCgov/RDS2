@@ -19,8 +19,12 @@ ss_weights(
 
 \item{population_degree}{Distinct degree values of the population classes.}
 
-\item{population_count}{Population count in each class (e.g. the `K` from
-`ss_degree_mle`; rounded to integers here).}
+\item{population_count}{Population count in each class (e.g. the \code{K} from
+\code{ss_degree_mle} or \code{ss_selfconsistent}). May be real-valued: passed
+through unrounded for \code{method = "normal"} (whose Normal/Edgeworth
+cumulants are smooth in the counts); rounded to integers only for
+\code{"exact"} (binomial convolution needs integer trials) and \code{"mc"}
+(simulation of actual units).}
 
 \item{n}{Sample size (default: number of sampled units).}
 
@@ -35,8 +39,8 @@ with adaptive Gauss-Kronrod integration — the gold standard), or "mc"
 adaptive and chooses its own nodes).}
 }
 \value{
-List with `weights` (one per sampled unit, = 1 / inclusion
-  probability), the per-class `inclusion` probabilities, and `degree`.
+List with \code{weights} (one per sampled unit, = 1 / inclusion
+probability), the per-class \code{inclusion} probabilities, and \code{degree}.
 }
 \description{
 Successive-sampling weights

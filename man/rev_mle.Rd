@@ -7,6 +7,6 @@
 rev_mle(t, tol = 1e-13, maxit = 10000L)
 }
 \description{
-Fixed point (R2):  F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)
+Fixed point (R2):  \code{F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)}
 New C++ code, living in the same package as the ported C above.
 }

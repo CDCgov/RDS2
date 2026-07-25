@@ -49,7 +49,7 @@ List gile_incl(IntegerVector nbyclass, NumericVector size, NumericVector props2,
 
 //' Reversible (balance-constrained) MLE of the HCG flow matrix
 //'
-//' Fixed point (R2):  F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)
+//' Fixed point (R2):  `F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)`
 //' New C++ code, living in the same package as the ported C above.
 // [[Rcpp::export]]
 NumericMatrix rev_mle(NumericMatrix t, double tol = 1e-13, int maxit = 10000) {

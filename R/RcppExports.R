@@ -31,7 +31,7 @@ gile_incl <- function(nbyclass, size, props2, offby, N, K, n, samplesize, Nk) {
 
 #' Reversible (balance-constrained) MLE of the HCG flow matrix
 #'
-#' Fixed point (R2):  F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)
+#' Fixed point (R2):  `F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)`
 #' New C++ code, living in the same package as the ported C above.
 rev_mle <- function(t, tol = 1e-13, maxit = 10000L) {
     .Call(`_RDS2_rev_mle`, t, tol, maxit)

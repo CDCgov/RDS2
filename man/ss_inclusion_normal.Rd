@@ -8,21 +8,37 @@ ss_inclusion_normal(
   degree,
   count,
   n,
-  nodes = 200L,
-  sd_width = 12,
+  nodes = 128L,
+  sd_width = 7,
   edgeworth = TRUE
 )
 }
 \arguments{
 \item{degree}{Distinct degree values, one per class.}
 
-\item{count}{Population count of units in each class.}
+\item{count}{Population count of units in each class. May be REAL-VALUED
+(e.g. iterates of the self-consistent estimator, or MLE counts before
+rounding): every count enters the Normal/Edgeworth cumulants as a
+multiplicative weight, so the computation is well-defined and smooth in
+the counts. For integer counts >= 1 the result is identical to the
+historical integer-only version. The leave-one-out for a class with
+count < 1 removes the whole class mass (min(count, 1) of a unit's
+Bernoulli contribution) rather than a full unit.}
 
 \item{n}{Sample size.}
 
-\item{nodes}{Simpson nodes across the transition region.}
+\item{nodes}{Simpson nodes across the transition region. Default 128.}
 
-\item{sd_width}{Half-width of the bracket in standard deviations.}
+\item{sd_width}{Half-width of the bracket in standard deviations.
+Default 7. The (128, 7) defaults are CERTIFIED over 128 cases spanning
+mild/power-law/heavy-tailed/gapped degree distributions, hard corners,
+and a randomized sweep (studies/integration/R/certify_grid.R,
+2026-07-22): worst-case relative error 3.4e-3 (small-N near-census
+resonance cells), <= 1e-5 everywhere outside that block, at 1.54x the
+speed of the previous (200, 12). The previous defaults carried a
+2.4e-1 worst case (wide-bracket aliasing, found by the randomized
+sweep); width 12 was strictly harmful. Do not lower nodes below ~64:
+the near-census error cliff (13\% at 50 nodes) is one step down.}
 }
 \value{
 Per-unit inclusion probability for each class.

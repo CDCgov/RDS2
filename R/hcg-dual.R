@@ -17,10 +17,10 @@
 
 #' Reversible (balance-constrained) MLE of the HCG transition matrix
 #'
-#' Fixed point (R2): flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]
-#' + row_total[l] / row_flow[l]), where pooled = counts + t(counts). The
+#' Fixed point (R2): `flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]`
+#' `+ row_total[l] / row_flow[l])`, where pooled = counts + t(counts). The
 #' fitted chain satisfies the HCG flow-balance identity exactly; structural
-#' zeros (pooled[k, l] == 0) stay exactly zero.
+#' zeros (`pooled[k, l] == 0`) stay exactly zero.
 #'
 # Internal: detect the two structural degeneracies of the transition table,
 # exact mirror images of each other in the reversible fixed point:
@@ -490,7 +490,7 @@ hcg_transition_ml <- function(flow_start,
 #'     for theta;
 #'   * degrees -- the harmonic mean (Volz-Heckathorn) of the sampled degrees
 #'     per group.
-#' Prevalence is then y_hat[k] proportional to row_flow[k] / mean_degree[k].
+#' Prevalence is then `y_hat[k]` proportional to `row_flow[k] / mean_degree[k]`.
 #' This is the n/N -> 0 limit of `hcg_dual_estimate`, and the estimator that
 #' function delegates to when `small_fraction` is TRUE.
 #'
