@@ -65,6 +65,18 @@
 #' Population size 3000. Note the non-obvious column naming: the identifier
 #' is `SER` and the degree variable is `NETWORK`.
 #'
+#' @section Row order:
+#' Shipped in recruitment order -- sorted by `order(DATEINTERVIEW, wave)` so
+#' that every subject's recruiter precedes them, which the finite-population
+#' estimator requires. The RDS original was not in this order.
+#'
+#' The tie structure is the interesting part: 484 of 511 interviews share a
+#' timestamp, because times are recorded to the minute. Sorting on
+#' `DATEINTERVIEW` **alone** is therefore not enough to put recruiters before
+#' recruits on this data -- the wave tiebreak does almost all the work. That
+#' is why the ordering key is `(time, wave, id)` rather than `time`, and this
+#' dataset is the fixture that demonstrates it.
+#'
 #' @source Simulated. Adapted from the `fauxtime` dataset in the RDS package
 #'   by stripping the `rds.data.frame` class and all design attributes.
 #' @examples

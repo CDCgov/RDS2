@@ -132,7 +132,9 @@ cat("==================================================================\n")
 data(rdstime, package = "RDS2")
 # The 3-level W was a seeded draw; the draw itself is pinned alongside the
 # oracle so this block cannot drift with RNG changes.
-rdstime$W <- factor(oracle$t6_W)
+# oracle$t6_W is keyed by SER, not by position: rdstime is shipped in
+# recruitment order, which is not the order the draw was captured in.
+rdstime$W <- factor(unname(oracle$t6_W[as.character(rdstime$SER)]))
 dual_t6 <- run_dual_rdstime(rdstime, "W", 3000, small_fraction = TRUE)
 rds_t6_yhat <- oracle$t6_yhat                    # PINNED
 cat(sprintf("  dual: %s\n  RDS : %s (pinned)\n",

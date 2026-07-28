@@ -35,6 +35,20 @@ Population size 3000. Note the non-obvious column naming: the identifier
 is \code{SER} and the degree variable is \code{NETWORK}.
 }
 
+\section{Row order}{
+
+Shipped in recruitment order -- sorted by \code{order(DATEINTERVIEW, wave)} so
+that every subject's recruiter precedes them, which the finite-population
+estimator requires. The RDS original was not in this order.
+
+The tie structure is the interesting part: 484 of 511 interviews share a
+timestamp, because times are recorded to the minute. Sorting on
+\code{DATEINTERVIEW} \strong{alone} is therefore not enough to put recruiters before
+recruits on this data -- the wave tiebreak does almost all the work. That
+is why the ordering key is \verb{(time, wave, id)} rather than \code{time}, and this
+dataset is the fixture that demonstrates it.
+}
+
 \examples{
 data(rdstime)
 str(rdstime)
