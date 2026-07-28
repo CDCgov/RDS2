@@ -93,6 +93,9 @@ run_dual <- function(df, outcome, population_size,
     id = as.character(df[[id]][o]),
     recruiter_id = as.character(df[[rid]][o]),
     degree = df[[degree]][o],
+    # rows were just sorted into recruitment order, so the row index IS the
+    # recruitment order; say so explicitly for the kernel's order check
+    time = seq_along(o),
     population_size = population_size,
     ...
   )
@@ -109,4 +112,28 @@ run_dual_rdstime <- function(df, outcome, population_size, ...) {
 # Frozen RDS reference values (see the note at the top of this file).
 rds_oracle <- function() {
   readRDS(testthat::test_path("fixtures", "rds-oracle.rds"))
+}
+
+# rds_bootstrap() is fit-only: everything it needs comes from the fit object.
+# The ported batteries hand-build partial fits (theta/y_hat/weights) to
+# exercise specific draw paths, so this assembles one into the shape the
+# function requires -- the data it was "fitted" on, the population size as
+# group_size, and the estimator branch as estimation_mode.
+boot_fit <- function(fit, outcome, id, recruiter_id, degree,
+                     population_size, small_fraction = FALSE,
+                     seed_weights = NULL) {
+  y <- if (!is.null(fit$y_hat)) fit$y_hat else fit$yhat
+  fit$y_hat <- y
+  fit$group_size <- as.numeric(y) * population_size
+  fit$estimation_mode <- if (isTRUE(small_fraction)) "small_fraction" else
+    "finite_population"
+  if (!is.null(seed_weights)) fit$seed_weights <- seed_weights
+  fit$data <- data.frame(
+    subject_id = as.character(id),
+    recruiter_id = as.character(recruiter_id),
+    degree = degree,
+    outcome = as.factor(outcome),
+    stringsAsFactors = FALSE
+  )
+  fit
 }

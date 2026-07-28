@@ -18,6 +18,27 @@
 
 .finalize_fit <- function(result, weights = FALSE) {
   class(result) <- c("rds_fit", "list")
+  # Every fit passes through here, so this is the one place a failed
+  # alternation can be announced. It reports honestly in `converged`, but
+  # nothing previously said so out loud, and the gap is not marginal --
+  # measured on 40 thin groups, cap-hitting fits ended with |change| up to
+  # 4.5e-02 against a tolerance of 1e-4.
+  #
+  # Note deliberately that raising max_iterations is NOT the remedy: measured
+  # at 100 / 500 / 2000 iterations the change does not shrink (7.7e-03,
+  # 7.6e-03, 8.3e-03) while the runtime grows 20x. These fits are not
+  # converging slowly, they are not converging, which is what thin groups do
+  # to a transition matrix -- a group never recruited into is identified only
+  # along a ray, so the alternation has nothing to settle onto.
+  if (isFALSE(result$converged)) {
+    warning(sprintf(
+      "the estimator did not converge%s. The estimate is the state of an alternation that was still moving%s. This usually means some groups are too thin to identify a transition matrix; combining them helps (see transition_combine_rare_groups) whereas raising max_iterations does not.",
+      if (!is.null(result$iterations))
+        sprintf(" in %d iterations", result$iterations) else "",
+      if (!is.null(result$final_y_hat_change))
+        sprintf(" (final change %.1e)", result$final_y_hat_change) else ""),
+      call. = FALSE)
+  }
   if (isTRUE(weights)) {
     result$weights <- rds_weights(result)$weights
   }

@@ -32,7 +32,7 @@ identifying seeds. They are one generic now.
 }
 \examples{
 data(rdsmadrona)
-fit <- hcg(disease, data = rdsmadrona, population_size = 1000)
+fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
 w <- rds_weights(fit)$weights
 sum(w)
 }

@@ -9,6 +9,7 @@ hcg_exact(
   id,
   recruiter_id,
   degree,
+  time,
   data = NULL,
   population_size,
   tol = 1e-04,
@@ -28,6 +29,12 @@ and estimated at exactly zero prevalence).}
 value not appearing in subject_id.}
 
 \item{degree}{Reported network sizes (positive).}
+
+\item{time}{Recruitment time, used only to verify that the rows are in
+recruitment order (the estimator never otherwise reads it). Required: the
+requirement is otherwise invisible in the signature, and violating it
+returns a wrong-but-finite answer. If the rows are already ordered, pass
+\code{time = seq_along(id)} to say so explicitly.}
 
 \item{data}{Optional data frame that the variable arguments are resolved
 against. Absent, or lacking the named column, they resolve in the caller,
@@ -89,7 +96,9 @@ factor, and their degrees are excluded from the mean-degree estimates.
 \examples{
 data(rdsmadrona)
 # The finite-population branch, requested directly rather than via hcg().
-fit <- hcg_exact(disease, data = rdsmadrona, population_size = 1000)
+# rows of rdsmadrona are already in recruitment order; say so explicitly
+fit <- hcg_exact(disease, data = rdsmadrona,
+                 time = seq_len(nrow(rdsmadrona)), population_size = 1000)
 coef(fit)
 fit$mean_degree
 }

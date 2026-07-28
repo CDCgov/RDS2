@@ -5,73 +5,34 @@
 \title{HCG parametric bootstrap}
 \usage{
 rds_bootstrap(
-  outcome,
-  id,
-  recruiter_id,
-  degree,
-  data = NULL,
-  population_size,
-  n_samples,
   fit,
+  n_samples,
   fun = identity,
-  small_fraction = FALSE,
-  seed_weights = NULL,
   parallel = FALSE,
   ncores = parallel::detectCores(),
   ...
 )
 }
 \arguments{
-\item{outcome}{Group membership (coerced to factor; no missing).}
+\item{fit}{A fitted model: an \code{rds_fit} from \code{\link[=hcg]{hcg()}}, \code{\link[=hcg_exact]{hcg_exact()}} or
+\code{rds_estimate()$fit}. Everything the bootstrap needs comes from here --
+the transition matrix, the prevalences, the per-group degree tables, the
+recruitment tree, the population size and the estimator branch. A
+hand-built fit works if it carries \code{theta}, \code{y_hat}, \code{weights}, and a
+\code{data} frame with \code{subject_id}, \code{recruiter_id}, \code{degree} and \code{outcome} in
+recruitment order.}
 
-\item{id, recruiter_id}{Identifiers in recruitment order; a
-seed's recruiter_id is any value not among subject_id.}
+\item{n_samples}{Number of bootstrap replicates.}
 
-\item{degree}{Reported network sizes (positive, no missing).}
+\item{fun}{Applied to each replicate; its values are what is returned.
+The replicate is a data frame with \code{id}, \code{recruiter_id}, \code{degree} and
+\code{outcome}. Note that \code{fun} must recompute \emph{the same estimator} that was
+computed on the data -- an unweighted summary of a replicate estimates
+the unweighted sample quantity, not the weighted one.}
 
-\item{data}{Optional data frame that the variable arguments are resolved
-against. Absent, or lacking the named column, they resolve in the caller,
-which is the raw-vector call style.}
+\item{parallel}{Fork the replicates across processes.}
 
-\item{population_size}{Known population size N.}
-
-\item{n_samples}{Number of bootstrap replicates. See Details.}
-
-\item{fit}{The HCG fit the samples are drawn from: a list with \code{theta}
-(row-stochastic transition matrix, rows = recruiter's group), \code{y_hat}
-(group prevalences), and \code{weights} (per-subject inclusion weights,
-used to build the per-group population degree tables).}
-
-\item{fun}{Function applied to each replicate, which is a data.frame
-with columns id, recruiter_id, degree, outcome. Default: identity.}
-
-\item{small_fraction}{If TRUE, transitions use theta directly (no
-depletion adjustment) and the degree tables do not deplete.}
-
-\item{seed_weights}{Optional design weights for randomly selected seeds
-(same per-subject NA-off-seeds contract as the estimators). REQUIRED
-whenever the fit being bootstrapped used seed weights: holding seeds
-fixed then understates variance (SEED_WEIGHTS.md section 6.2). Each
-replicate redraws every seed slot PARAMETRICALLY from the fitted
-model -- group iid from \code{fit$y_hat}, degree a person draw from the
-group's fitted degree table -- with the slot's design weight held
-fixed and carried on the replicate as a \code{seed_weights} column so
-\code{fun} can refit the seeded estimator. This centers replicates at the
-fit, making quantile intervals valid; see
-studies/random_seed/bootstrap for why the observed-tuple resample
-alternative was rejected. Incompatible with seed_groups = "yhat".
-NULL (default) keeps the conditional-on-seeds bootstrap and every
-bit-identity contract.}
-
-\item{parallel}{If TRUE, run the replicates across \code{ncores} forked
-workers via \code{\link[parallel]{mclapply}}; FALSE (default) runs
-serially.
-Forking is unavailable on Windows, where this falls back to serial
-with a warning. See Details for reproducibility.}
-
-\item{ncores}{Number of forked workers when \code{parallel = TRUE}; capped
-at \code{n_samples}. Defaults to every detected core. Ignored when
-\code{parallel = FALSE}.}
+\item{ncores}{Number of processes when \code{parallel = TRUE}.}
 
 \item{...}{Internal and testing options, validated against a known set:
 \code{engine} (\code{"cpp"}/\code{"r"}), \code{seed_groups}, \code{seed_depletion},
@@ -80,7 +41,9 @@ the public signature because the R reference implementation exists to
 cross-check the compiled one, not to be chosen by users.}
 }
 \value{
-List of length n_samples with fun's value for each replicate.
+List of length \code{n_samples} holding \code{fun}'s value for each
+replicate, with attributes \code{retries} and -- when the fit records its
+pre-recoding outcome -- \code{reconstruction_fallbacks}.
 }
 \description{
 Resamples (outcome, degree) along the fixed observed recruitment tree
@@ -111,15 +74,29 @@ replicates vary from run to run. \code{rds_bootstrap} does not set the
 generator itself, because changing \code{RNGkind()} would discard the seed
 the caller had just set. None of this biases anything -- the sampling
 distribution is identical, only the particular replicates drawn differ.
+
+The bootstrap holds the observed recruitment tree fixed and re-draws each
+recruit's group from the fitted transition matrix and their degree from the
+fitted per-group degree distribution.
+
+\strong{Replicates carry original outcome values, not the recoded ones.} A fit
+made through \code{rds_estimate()} records what the outcome was before it was
+binned (continuous) or pooled (rare groups), so each replicate unit has an
+original value drawn from the observed values sharing its fitted group and
+degree. Without that record -- a bare \code{\link[=hcg]{hcg()}} fit -- replicates carry the
+fitted groups and only statistics of \code{degree} are meaningful.
 }
 \examples{
 data(rdsmadrona)
-# The fit must carry weights; ask for them when fitting.
-fit <- hcg(disease, data = rdsmadrona, population_size = 1000, weights = TRUE)
+fit <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)$fit
 
-# Each replicate resamples outcome and degree along the observed tree.
-reps <- rds_bootstrap(disease, data = rdsmadrona, population_size = 1000,
-                      n_samples = 20, fit = fit,
-                      fun = function(b) mean(b$degree))
-quantile(unlist(reps), c(0.025, 0.975))
+# Replicates carry raw values, not the two bins the model was fitted on.
+rep1 <- rds_bootstrap(fit, n_samples = 1, fun = identity)[[1]]
+range(rep1$outcome)
+
+# `fun` must recompute the estimator: this is the bootstrap distribution of
+# the UNWEIGHTED replicate mean, which centres on the unweighted sample
+# mean -- not on the weighted estimate rds_estimate() reports.
+reps <- rds_bootstrap(fit, n_samples = 20, fun = function(b) mean(b$outcome))
+c(bootstrap = mean(unlist(reps)), sample = mean(rdsmadrona$todiseased))
 }

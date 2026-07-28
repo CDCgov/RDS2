@@ -6,6 +6,10 @@
 #' @param outcome The trait of interest. Resolved against `data` when given.
 #' @param id,recruiter_id,degree Per-subject columns. Required, but resolved
 #'   from a same-named column of `data` when not supplied.
+#' @param time Recruitment time. Required on the finite-population path,
+#'   where it is used only to verify that the rows are in recruitment order;
+#'   ignored on the small-fraction path, which is order-free. Pass
+#'   `time = seq_along(id)` if the rows are already ordered.
 #' @param data Optional data frame the variables are resolved against.
 #' @param population_size Population size N. `NULL` forces the small-fraction
 #'   path, since the finite-population correction needs N.
@@ -27,29 +31,31 @@
 #' data(rdsmadrona)
 #'
 #' # Columns named by convention are found in `data`.
-#' fit <- hcg(disease, data = rdsmadrona, population_size = 1000)
+#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
 #' fit
 #'
 #' # Name them explicitly when they differ (rdstime uses SER / NETWORK).
 #' data(rdstime)
 #' hcg(var1, id = SER, recruiter_id = recruiter.id, degree = NETWORK,
-#'     data = rdstime, population_size = 3000)
+#'     time = DATEINTERVIEW, data = rdstime, population_size = 3000)
 #'
 #' # Or pass vectors directly -- the same call, with no `data`.
 #' hcg(rdsmadrona$disease, rdsmadrona$id, rdsmadrona$recruiter_id,
-#'     rdsmadrona$degree, population_size = 1000)
+#'     rdsmadrona$degree, time = seq_len(nrow(rdsmadrona)),
+#'     population_size = 1000)
 #'
 #' # Weights are extra work, so ask for them.
-#' fit <- hcg(disease, data = rdsmadrona, population_size = 1000, weights = TRUE)
+#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
 #' sum(weights(fit))          # calibrated to the population size
 #' summary(fit)
 #' @export
-hcg <- function(outcome, id, recruiter_id, degree, data = NULL,
+hcg <- function(outcome, id, recruiter_id, degree, time, data = NULL,
                 population_size = NULL, small_fraction = NULL,
                 seed_weights = NULL, ..., weights = FALSE) {
   .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
-          degree = missing(degree), seed_weights = missing(seed_weights))
+          degree = missing(degree), seed_weights = missing(seed_weights),
+          time = missing(time))
   # The dispatcher resolves EVERY data column itself and hands the estimators
   # plain vectors with data = NULL. Passing the promises down instead would
   # make the inner substitute() resolve in hcg()'s frame rather than the
@@ -63,6 +69,9 @@ hcg <- function(outcome, id, recruiter_id, degree, data = NULL,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
     eval(substitute(seed_weights), data, .e)
+  # Resolve here, not in hcg_exact: passing the promise down would make the
+  # inner substitute() evaluate it in hcg()'s frame rather than the user's.
+  time <- if (.m[["time"]]) NULL else .getvar(substitute(time), data, .e, "time")
 
   if (is.null(population_size)) {
     if (isFALSE(small_fraction)) {
@@ -75,13 +84,20 @@ hcg <- function(outcome, id, recruiter_id, degree, data = NULL,
   }
 
   if (small_fraction) {
+    # Genuinely order-free: tallies and harmonic means, no sequence anywhere.
+    # Demanding `time` on this path would be a tax that buys nothing, so it is
+    # accepted and ignored.
     hcg_small_fraction(outcome = outcome, id = subject_id,
                        recruiter_id = recruiter_id, degree = degree,
                        data = NULL, population_size = population_size,
                        seed_weights = seed_weights, weights = weights, ...)
   } else {
+    if (.m[["time"]]) {
+      stop("hcg() requires `time` on the finite-population path: it reads the sample as a sequence, so it needs to know what defines that order. Pass the recruitment time; if the rows are already in recruitment order, say so with time = seq_along(id). rds_estimate() handles the sorting for you. (No time is needed when population_size is NULL or small_fraction = TRUE -- that estimator is order-free.)",
+           call. = FALSE)
+    }
     hcg_exact(outcome = outcome, id = subject_id,
-              recruiter_id = recruiter_id, degree = degree,
+              recruiter_id = recruiter_id, degree = degree, time = time,
               data = NULL, population_size = population_size,
               seed_weights = seed_weights, weights = weights, ...)
   }

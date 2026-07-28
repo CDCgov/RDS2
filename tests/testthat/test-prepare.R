@@ -1,0 +1,338 @@
+# Unit tests for the preparation layer, including its internal helpers.
+#
+# These are written in ordinary testthat style, unlike the ported prototype
+# batteries in test-dual.R which keep their original check() harness.
+
+# A small hand-checkable tree:
+#   s -> 1 -> 2 -> 4
+#        1 -> 3
+#   s -> 5            (a second seed, no recruits)
+tree <- data.frame(
+  id           = as.character(1:5),
+  recruiter_id = c("s", "1", "1", "2", "s"),
+  degree       = c(4, 3, 5, 2, 6),
+  outcome      = factor(c("a", "b", "a", "b", "a")),
+  stringsAsFactors = FALSE
+)
+
+# ---- .parent_index --------------------------------------------------------
+
+test_that(".parent_index maps to rows and marks seeds NA", {
+  p <- RDS2:::.parent_index(tree$id, tree$recruiter_id)
+  expect_equal(p, c(NA, 1L, 1L, 2L, NA))
+})
+
+test_that(".parent_index matches by value, not position", {
+  shuffled <- tree[c(5, 4, 3, 2, 1), ]
+  p <- RDS2:::.parent_index(shuffled$id, shuffled$recruiter_id)
+  expect_equal(shuffled$id[p], c(NA, "2", "1", "1", NA))
+})
+
+# ---- .validate_tree -------------------------------------------------------
+
+test_that(".validate_tree accepts a well-formed tree", {
+  expect_true(RDS2:::.validate_tree(tree$id, tree$recruiter_id))
+})
+
+test_that(".validate_tree rejects duplicate ids", {
+  d <- tree; d$id[2] <- d$id[1]
+  expect_error(RDS2:::.validate_tree(d$id, d$recruiter_id), "not unique")
+})
+
+test_that(".validate_tree rejects missing ids", {
+  d <- tree; d$id[3] <- NA
+  expect_error(RDS2:::.validate_tree(d$id, d$recruiter_id), "missing")
+})
+
+test_that(".validate_tree rejects self-recruitment", {
+  d <- tree; d$recruiter_id[3] <- d$id[3]
+  expect_error(RDS2:::.validate_tree(d$id, d$recruiter_id), "recruited themselves")
+})
+
+test_that(".validate_tree rejects an all-seed sample", {
+  d <- tree; d$recruiter_id <- rep("s", 5)
+  expect_error(RDS2:::.validate_tree(d$id, d$recruiter_id), "every subject is a seed")
+})
+
+test_that(".validate_tree rejects a sample with no seeds", {
+  d <- data.frame(id = c("1", "2"), recruiter_id = c("2", "1"))
+  expect_error(RDS2:::.validate_tree(d$id, d$recruiter_id), "no seeds")
+})
+
+test_that(".validate_tree rejects mismatched lengths", {
+  expect_error(RDS2:::.validate_tree(tree$id, tree$recruiter_id[1:3]),
+               "different lengths")
+})
+
+# ---- .tree_wave -----------------------------------------------------------
+
+test_that(".tree_wave assigns 0 to seeds and parent+1 otherwise", {
+  expect_equal(RDS2:::.tree_wave(tree$id, tree$recruiter_id),
+               c(0L, 1L, 1L, 2L, 0L))
+})
+
+test_that(".tree_wave is independent of row order", {
+  o <- c(4, 2, 5, 1, 3)
+  s <- tree[o, ]
+  expect_equal(RDS2:::.tree_wave(s$id, s$recruiter_id),
+               RDS2:::.tree_wave(tree$id, tree$recruiter_id)[o])
+})
+
+test_that(".tree_wave handles a deep chain without recursion limits", {
+  n <- 5000
+  id <- as.character(seq_len(n))
+  rid <- c("s", as.character(seq_len(n - 1)))
+  expect_equal(RDS2:::.tree_wave(id, rid), seq_len(n) - 1L)
+})
+
+test_that(".tree_wave detects a cycle", {
+  d <- data.frame(id = c("1", "2", "3"), recruiter_id = c("s", "3", "2"))
+  expect_error(RDS2:::.tree_wave(d$id, d$recruiter_id), "cycle")
+})
+
+# ---- .tree_n_recruits / .tree_seed_id -------------------------------------
+
+test_that(".tree_n_recruits counts recruits per subject", {
+  expect_equal(RDS2:::.tree_n_recruits(tree$id, tree$recruiter_id),
+               c(2L, 1L, 0L, 0L, 0L))
+})
+
+test_that(".tree_seed_id walks each subject to its seed", {
+  expect_equal(RDS2:::.tree_seed_id(tree$id, tree$recruiter_id),
+               c("1", "1", "1", "1", "5"))
+})
+
+# ---- excluded-level machinery ---------------------------------------------
+
+test_that(".excluded_mask catches NA, the sentinel, and the subset", {
+  o <- c("a", NA, "b", RDS2:::.rds_excluded, "a")
+  expect_equal(RDS2:::.excluded_mask(o), c(FALSE, TRUE, FALSE, TRUE, FALSE))
+  expect_equal(RDS2:::.excluded_mask(o, c(TRUE, TRUE, FALSE, TRUE, TRUE)),
+               c(FALSE, TRUE, TRUE, TRUE, FALSE))
+})
+
+test_that(".excluded_mask treats NA in subset as excluded", {
+  expect_equal(RDS2:::.excluded_mask(c("a", "b"), c(TRUE, NA)),
+               c(FALSE, TRUE))
+})
+
+test_that(".excluded_mask rejects a subset of the wrong length", {
+  expect_error(RDS2:::.excluded_mask(c("a", "b"), TRUE), "length")
+})
+
+test_that(".mint_excluded is an exact no-op when nothing is masked", {
+  f <- factor(c("a", "b", "a"))
+  expect_identical(RDS2:::.mint_excluded(f, c(FALSE, FALSE, FALSE)), f)
+})
+
+test_that(".mint_excluded appends the reserved level last", {
+  f <- factor(c("a", "b", "a"))
+  g <- RDS2:::.mint_excluded(f, c(FALSE, TRUE, FALSE))
+  expect_equal(levels(g), c("a", RDS2:::.rds_excluded))
+  expect_equal(as.character(g)[2], RDS2:::.rds_excluded)
+})
+
+test_that(".sort_levels alphabetises observed levels and keeps the sentinel last", {
+  f <- factor(c("b", "a", RDS2:::.rds_excluded),
+              levels = c("b", "a", RDS2:::.rds_excluded))
+  expect_equal(levels(RDS2:::.sort_levels(f)),
+               c("a", "b", RDS2:::.rds_excluded))
+})
+
+test_that(".drop_excluded removes by name and renormalises", {
+  est <- c(a = 0.5, b = 0.3, 0.2)
+  names(est)[3] <- RDS2:::.rds_excluded
+  out <- RDS2:::.drop_excluded(est)
+  expect_equal(names(out), c("a", "b"))
+  expect_equal(sum(out), 1)
+  expect_equal(unname(out), c(0.625, 0.375))
+})
+
+test_that(".drop_excluded leaves an unaffected vector alone", {
+  est <- c(a = 0.5, b = 0.5)
+  expect_identical(RDS2:::.drop_excluded(est), est)
+})
+
+test_that(".assert_complete_outcome guards the engine boundary", {
+  expect_error(RDS2:::.assert_complete_outcome(c("a", NA)), "estimation engine")
+  expect_true(RDS2:::.assert_complete_outcome(c("a", "b")))
+})
+
+# ---- continuous binning ---------------------------------------------------
+
+test_that(".cut_quantile short-circuits when there are no more values than bins", {
+  expect_equal(levels(RDS2:::.cut_quantile(c(0, 1, 0, 1), 2)), c("0", "1"))
+})
+
+test_that(".cut_quantile makes roughly equal-sized quantile bins", {
+  x <- 1:100
+  b <- RDS2:::.cut_quantile(x, 4)
+  expect_equal(nlevels(b), 4)
+  expect_true(all(abs(as.numeric(table(b)) - 25) <= 1))
+})
+
+test_that(".cut_excluded takes breakpoints from retained values only", {
+  # extreme outliers, all excluded, must not move the cut points
+  x <- c(1:10, 1e6, 1e6)
+  mask <- c(rep(FALSE, 10), TRUE, TRUE)
+  b_excl <- RDS2:::.cut_excluded(x, 2, mask)
+  b_ref  <- RDS2:::.cut_quantile(x[1:10], 2)
+  expect_equal(levels(b_excl), c(levels(b_ref), RDS2:::.rds_excluded))
+  expect_equal(as.character(b_excl)[1:10], as.character(b_ref))
+  expect_true(all(as.character(b_excl)[11:12] == RDS2:::.rds_excluded))
+})
+
+# ---- degree ---------------------------------------------------------------
+
+test_that(".check_degree rejects zero, negative and non-finite degrees", {
+  expect_error(RDS2:::.check_degree(c(1, 0, 2)), "degree 0")
+  expect_error(RDS2:::.check_degree(c(1, -1, 2)), "negative")
+  expect_error(RDS2:::.check_degree(c(1, Inf, 2)), "non-finite")
+  expect_true(RDS2:::.check_degree(c(1, 2, NA)))     # NA is imputable, not fatal
+})
+
+test_that(".impute_degree uses the within-group median", {
+  deg <- c(2, 4, 6, NA, 10, 20, 30, NA)
+  out <- factor(c("a", "a", "a", "a", "b", "b", "b", "b"))
+  expect_warning(d <- RDS2:::.impute_degree(deg, out), "missing degree")
+  expect_equal(d[4], median(c(2, 4, 6)))
+  expect_equal(d[8], median(c(10, 20, 30)))
+})
+
+test_that(".impute_degree falls back to the overall median for an empty group", {
+  deg <- c(2, 4, 6, NA)
+  out <- factor(c("a", "a", "a", "b"))
+  expect_warning(d <- RDS2:::.impute_degree(deg, out))
+  expect_equal(d[4], median(c(2, 4, 6)))
+})
+
+test_that(".impute_degree is a no-op with no missing values", {
+  deg <- c(1, 2, 3)
+  expect_identical(RDS2:::.impute_degree(deg, factor(c("a", "a", "b"))), deg)
+})
+
+# ---- time -----------------------------------------------------------------
+
+test_that(".impute_time fills from the recruiter (downward)", {
+  tm <- c(10, NA, NA, NA, 40)
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  expect_warning(out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w))
+  expect_equal(out[2], 10)    # from parent 1
+  expect_equal(out[4], 10)    # from parent 2, itself filled from 1
+})
+
+test_that(".impute_time fills a seed upward from its recruits", {
+  tm <- c(NA, 20, 30, 40, 50)
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  expect_warning(out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w))
+  expect_equal(out[1], 20)    # min of recruits 2 and 3
+})
+
+test_that(".impute_time gives an isolated seed the median", {
+  tm <- c(10, 20, 30, 40, NA)      # subject 5 is a seed with no recruits
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  expect_warning(out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w))
+  expect_equal(out[5], median(c(10, 20, 30, 40)))
+})
+
+test_that(".impute_time repairs a recruit timed before its recruiter", {
+  tm <- c(100, 50, 60, 70, 10)      # subject 2 precedes its recruiter 1
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w)
+  expect_true(all(out[c(2, 3)] >= out[1]))
+  expect_true(out[4] >= out[2])
+})
+
+test_that(".impute_time is a no-op on complete, consistent times", {
+  tm <- c(10, 20, 30, 40, 50)
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  expect_identical(RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w), tm)
+})
+
+test_that(".impute_time errors when every time is missing", {
+  w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
+  expect_error(RDS2:::.impute_time(rep(NA_real_, 5), tree$id,
+                                   tree$recruiter_id, w), "missing for every")
+})
+
+# ---- ordering -------------------------------------------------------------
+
+test_that(".parent_precedes detects a violated order", {
+  expect_true(RDS2:::.parent_precedes(tree$id, tree$recruiter_id))
+  rev_tree <- tree[5:1, ]
+  expect_false(RDS2:::.parent_precedes(rev_tree$id, rev_tree$recruiter_id))
+})
+
+test_that(".rds_order fixes an order that time alone cannot", {
+  # every time tied: only the wave tiebreak can order this
+  d <- tree[c(4, 3, 2, 5, 1), ]
+  tm <- rep(1, 5)
+  w <- RDS2:::.tree_wave(d$id, d$recruiter_id)
+  expect_false(RDS2:::.parent_precedes(d$id, d$recruiter_id))
+  o <- RDS2:::.rds_order(tm, w, d$id)
+  expect_true(RDS2:::.parent_precedes(d$id[o], d$recruiter_id[o]))
+})
+
+test_that(".rds_order is invariant to input row order", {
+  seq1 <- with(tree, tree$id[RDS2:::.rds_order(c(1, 1, 1, 1, 1),
+                RDS2:::.tree_wave(id, recruiter_id), id)])
+  s <- tree[c(3, 1, 5, 2, 4), ]
+  seq2 <- with(s, s$id[RDS2:::.rds_order(c(1, 1, 1, 1, 1),
+                RDS2:::.tree_wave(id, recruiter_id), id)])
+  expect_identical(seq1, seq2)
+})
+
+# ---- .rds_prepare ---------------------------------------------------------
+
+test_that(".rds_prepare round-trips through restore", {
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
+  expect_equal(p$id[p$restore], as.character(tree$id))
+  expect_equal(p$degree[p$restore], tree$degree)
+  expect_equal(p$order[p$restore], seq_len(nrow(tree)))
+})
+
+test_that(".rds_prepare emits recruitment order", {
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
+  expect_true(RDS2:::.parent_precedes(p$id, p$recruiter_id))
+})
+
+test_that(".rds_prepare falls back to wave when time is absent", {
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
+  expect_equal(p$time_source, "wave")
+  p2 <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
+                            tree$degree, time = c(5, 6, 7, 8, 9))
+  expect_equal(p2$time_source, "supplied")
+})
+
+test_that(".rds_prepare classifies outcome type from the DECLARED TYPE only", {
+  # numeric is continuous however few distinct values it holds ...
+  expect_true(RDS2:::.rds_prepare(c(0, 1, 0, 1, 0), tree$id, tree$recruiter_id,
+                                  tree$degree, breaks = 2)$is_continuous)
+  expect_true(RDS2:::.rds_prepare(c(1, 2, 3, 4, 5), tree$id, tree$recruiter_id,
+                                  tree$degree, breaks = 2)$is_continuous)
+  # ... and factor/character is categorical however many
+  expect_false(RDS2:::.rds_prepare(factor(c(1, 2, 3, 4, 5)), tree$id,
+                                   tree$recruiter_id, tree$degree)$is_continuous)
+  expect_false(RDS2:::.rds_prepare(letters[1:5], tree$id, tree$recruiter_id,
+                                   tree$degree)$is_continuous)
+})
+
+test_that("the outcome type does not depend on the data (subset stability)", {
+  # The failure this guards: a 1-7 Likert item reports a mean, but a subset
+  # leaving only {5, 7} must NOT silently become "the proportion scoring 7".
+  likert <- c(1, 3, 5, 7, 5)
+  full <- RDS2:::.rds_prepare(likert, tree$id, tree$recruiter_id, tree$degree,
+                              breaks = 2)
+  cut_down <- RDS2:::.rds_prepare(likert, tree$id, tree$recruiter_id,
+                                  tree$degree, breaks = 2,
+                                  subset = likert %in% c(5, 7))
+  expect_true(full$is_continuous)
+  expect_true(cut_down$is_continuous)
+  expect_identical(full$is_continuous, cut_down$is_continuous)
+})
+
+test_that(".rds_prepare reports length mismatches naming the offender", {
+  expect_error(
+    RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree[1:3]),
+    "degree has 3")
+})

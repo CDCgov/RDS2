@@ -60,6 +60,11 @@ warn_structural_degeneracies <- function(transition_counts, sampled_counts,
     never_in <- never_in[tally[never_in] <= 0]
     never_out <- never_out[sum(tally) - tally[never_out] <= 0]
   }
+  # The reserved missing-data level is an internal device; naming it in a
+  # user-facing warning ("group ~~~excluded~~~ recruited only within itself")
+  # is noise about a group the user never created and never sees in output.
+  never_in <- never_in[colnames(counts)[never_in] != "~~~excluded~~~"]
+  never_out <- never_out[rownames(counts)[never_out] != "~~~excluded~~~"]
   if (length(never_in)) {
     warning(
       "group(s) ", paste(colnames(counts)[never_in], collapse = ", "),
@@ -692,6 +697,11 @@ hcg_small_fraction <- function(outcome,
 #' @param tol Convergence tolerance on the maximum absolute change in the
 #'   prevalence estimate `y_hat` between successive outer iterations.
 #' @param max_iterations Cap on block alternations.
+#' @param time Recruitment time, used only to verify that the rows are in
+#'   recruitment order (the estimator never otherwise reads it). Required: the
+#'   requirement is otherwise invisible in the signature, and violating it
+#'   returns a wrong-but-finite answer. If the rows are already ordered, pass
+#'   `time = seq_along(id)` to say so explicitly.
 #' @param data Optional data frame that the variable arguments are resolved
 #'   against. Absent, or lacking the named column, they resolve in the caller,
 #'   which is the raw-vector call style.
@@ -725,7 +735,9 @@ hcg_small_fraction <- function(outcome,
 #' @examples
 #' data(rdsmadrona)
 #' # The finite-population branch, requested directly rather than via hcg().
-#' fit <- hcg_exact(disease, data = rdsmadrona, population_size = 1000)
+#' # rows of rdsmadrona are already in recruitment order; say so explicitly
+#' fit <- hcg_exact(disease, data = rdsmadrona,
+#'                  time = seq_len(nrow(rdsmadrona)), population_size = 1000)
 #' coef(fit)
 #' fit$mean_degree
 #' @export
@@ -733,6 +745,7 @@ hcg_exact <- function(outcome,
                       id,
                       recruiter_id,
                       degree,
+                      time,
                       data = NULL,
                       population_size,
                       tol = 1e-4,
@@ -744,7 +757,8 @@ hcg_exact <- function(outcome,
                       weights = FALSE) {
   .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
-          degree = missing(degree), seed_weights = missing(seed_weights))
+          degree = missing(degree), seed_weights = missing(seed_weights),
+          time = missing(time))
   outcome <- .getvar(substitute(outcome), data, .e, "outcome")
   subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e,
                         "id")
@@ -754,6 +768,18 @@ hcg_exact <- function(outcome,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
     eval(substitute(seed_weights), data, .e)
+
+  # `time` is required here and used ONLY to verify that the rows are in
+  # recruitment order -- the estimator never otherwise reads it. It is an
+  # argument rather than an assumption because the requirement is invisible in
+  # the signature otherwise, and violating it returns a wrong-but-finite
+  # answer rather than an error.
+  if (.m[["time"]]) {
+    stop("hcg_exact() requires `time`: the finite-population estimator reads the sample as a sequence, so it needs to know what defines that order. Pass the recruitment time; if the rows are already in recruitment order, say so with time = seq_along(id). rds_estimate() handles the sorting for you. (The small-fraction estimator is order-free and needs no time.)",
+         call. = FALSE)
+  }
+  time <- .getvar(substitute(time), data, .e, "time")
+  .assert_recruitment_order(time, subject_id, recruiter_id, "hcg_exact()")
 
   stopifnot(
     length(subject_id) == length(recruiter_id),

@@ -32,7 +32,7 @@ Per-subject sample weights from an HCG fit
 }
 \examples{
 data(rdsmadrona)
-fit <- hcg(disease, data = rdsmadrona, population_size = 1000)
+fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
 w <- rds_weights(fit)
 sum(w$weights)                        # calibrated to N
 tapply(w$weights, fit$data$outcome, sum)   # group mass = N * y_hat
