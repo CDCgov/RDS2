@@ -8,19 +8,12 @@
 # factors are maximized:
 #   block A -- transitions: the reversible (balance-constrained) MLE of theta,
 #     giving prevalence y_hat[k] proportional to row_flow[k] / mean_degree[k];
-#   block B -- degrees: ss_selfconsistent() (Gile's estimating equation
+#   block B -- degrees: ss_fixed_point() (Gile's estimating equation
 #     solved deterministically -- see SS_MLE_SOLVER.md section 9), per group,
 #     with the group sizes N_g fixed at block A's values.
 # The two blocks are alternated. See HCG_REVERSIBLE_THETA.md sections 4 and
 # 6.7, and SS_OPTIMIZATION.md Part III.
 
-#' Reversible (balance-constrained) MLE of the HCG transition matrix
-#'
-#' Fixed point (R2): `flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]`
-#' `+ row_total[l] / row_flow[l])`, where pooled = counts + t(counts). The
-#' fitted chain satisfies the HCG flow-balance identity exactly; structural
-#' zeros (`pooled[k, l] == 0`) stay exactly zero.
-#'
 # Internal: detect the two structural degeneracies of the transition table,
 # exact mirror images of each other in the reversible fixed point:
 #
@@ -88,19 +81,34 @@ warn_structural_degeneracies <- function(transition_counts, sampled_counts,
   invisible(list(never_in = never_in, never_out = never_out))
 }
 
+#' Reversible (balance-constrained) MLE of the HCG transition matrix
+#'
+#' Fixed point (R2): `flow[k, l] <- pooled[k, l] / (row_total[k] / row_flow[k]`
+#' `+ row_total[l] / row_flow[l])`, where pooled = counts + t(counts). The
+#' fitted chain satisfies the HCG flow-balance identity exactly; structural
+#' zeros (`pooled[k, l] == 0`) stay exactly zero.
+#'
 #' @param transition_counts Square matrix of recruiter-group by
 #'   recruit-group counts (rows = recruiter's group).
 #' @param tol Convergence tolerance on the flow matrix.
 #' @param max_iterations Cap on fixed-point iterations.
 #' @return List with `theta` (row-stochastic), the symmetric `flow` matrix,
 #'   and its row sums `row_flow` (proportional to group edge-end totals).
-reversible_theta_mle <- function(transition_counts,
+#' @examples
+#' data(rdsmadrona)
+#' # Recruiter-group by recruit-group counts.
+#' counts <- with(rdsmadrona, table(disease[match(recruiter_id, id)], disease))
+#' fit <- hcg_transition(counts)
+#' fit$theta          # row-stochastic mixing matrix
+#' rowSums(fit$flow)  # proportional to group edge-end totals
+#' @export
+hcg_transition <- function(transition_counts,
                                  tol = 1e-12,
                                  max_iterations = 10000L) {
   counts <- unclass(as.matrix(transition_counts))
   stopifnot(nrow(counts) == ncol(counts))
   # Implementation in C++ (src/reversible_theta.cpp); the R original is
-  # kept below as reversible_theta_mle_r for reference and comparison
+  # kept below as hcg_transition_r for reference and comparison
   # (bit-for-bit agreement checked in test_dual.R). Dimnames follow the
   # reference: theta and flow carry the count matrix's dimnames, row_flow
   # its row names.
@@ -114,7 +122,7 @@ reversible_theta_mle <- function(transition_counts,
 # Reference R implementation of the reversible fixed point -- the original
 # of the C++ port above, kept unexported for reference, comparison, and
 # profiling.
-reversible_theta_mle_r <- function(transition_counts,
+hcg_transition_r <- function(transition_counts,
                                    tol = 1e-12,
                                    max_iterations = 10000L) {
   counts <- unclass(as.matrix(transition_counts))
@@ -490,10 +498,10 @@ hcg_transition_ml <- function(flow_start,
 #'   * degrees -- the harmonic mean (Volz-Heckathorn) of the sampled degrees
 #'     per group.
 #' Prevalence is then `y_hat[k]` proportional to `row_flow[k] / mean_degree[k]`.
-#' This is the n/N -> 0 limit of `hcg_dual_estimate`, and the estimator that
+#' This is the n/N -> 0 limit of `hcg_exact`, and the estimator that
 #' function delegates to when `small_fraction` is TRUE.
 #'
-#' @param subject_id,recruiter_id Identifiers; recruiter_id of a seed is any
+#' @param id,recruiter_id Identifiers; recruiter_id of a seed is any
 #'   value not appearing in subject_id.
 #' @param degree Reported network sizes (positive).
 #' @param outcome Group membership (coerced to factor; empty levels are kept
@@ -509,6 +517,12 @@ hcg_transition_ml <- function(flow_start,
 #'   preserves current behavior exactly. Weights should be normalized so
 #'   their sum is the seed sample's effective size (section 5.3); sums
 #'   <= 1 or > n_seeds are warned about and Kish-rescaled.
+#' @param data Optional data frame that the variable arguments are resolved
+#'   against. Absent, or lacking the named column, they resolve in the caller,
+#'   which is the raw-vector call style.
+#' @param weights If `TRUE`, compute per-subject sample weights and attach
+#'   them to the fit. `FALSE` by default: weights are extra work, not a
+#'   by-product of fitting.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `transition_counts`, and -- if `population_size` is given -- `group_size`.
 #'   With seed weights: also `seed_tally` (the weighted per-group seed
@@ -518,12 +532,37 @@ hcg_transition_ml <- function(flow_start,
 #'   flag seed weight concentrated away from prevalence, the regime the
 #'   estimator is least reliable in; Inf when a group has fitted prevalence
 #'   but no seed weight).
-hcg_small_fraction_estimate <- function(subject_id,
-                                        recruiter_id,
-                                        degree,
-                                        outcome,
-                                        population_size = NULL,
-                                        seed_weights = NULL) {
+#' @examples
+#' data(rdsmadrona)
+#' # No population size: the n/N -> 0 limit.
+#' hcg_small_fraction(disease, data = rdsmadrona)
+#'
+#' # Supplying N does NOT change the estimate -- it only sets the reporting
+#' # scale, adding group_size and putting weights on the population scale.
+#' fit <- hcg_small_fraction(disease, data = rdsmadrona, population_size = 1e6)
+#' fit$group_size
+#' @export
+hcg_small_fraction <- function(outcome,
+                               id,
+                               recruiter_id,
+                               degree,
+                               data = NULL,
+                               population_size = NULL,
+                               seed_weights = NULL,
+                               weights = FALSE) {
+  .e <- parent.frame()
+  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
+          degree = missing(degree), seed_weights = missing(seed_weights))
+  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e,
+                        "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          substitute(recruiter_id), data, .e, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                    "degree")
+  seed_weights <- if (.m[["seed_weights"]]) NULL else
+    eval(substitute(seed_weights), data, .e)
+
   stopifnot(
     length(subject_id) == length(recruiter_id),
     length(subject_id) == length(degree),
@@ -567,7 +606,7 @@ hcg_small_fraction_estimate <- function(subject_id,
     seed_tally = if (!is.null(seed_design)) seed_design$tally else NULL
   )
   theta_fit <- if (is.null(seed_design)) {
-    reversible_theta_mle(transition_counts)
+    hcg_transition(transition_counts)
   } else {
     reversible_theta_seeded(transition_counts, seed_design$tally,
                             mean_degree)
@@ -616,7 +655,7 @@ hcg_small_fraction_estimate <- function(subject_id,
     result$converged <- theta_fit$converged
     result$iterations <- theta_fit$iterations
     # Normalized per-subject seed weights (NA off seeds), stored so
-    # downstream consumers -- hcg_sample_weights, the bootstrap -- can
+    # downstream consumers -- rds_weights, the bootstrap -- can
     # derive everything seed-related from the fit alone. Only the
     # relative structure matters downstream.
     seed_weights_full <- rep(NA_real_, length(subject_id))
@@ -628,7 +667,7 @@ hcg_small_fraction_estimate <- function(subject_id,
     names(group_size) <- groups
     result$group_size <- group_size
   }
-  result
+  .finalize_fit(result, weights)
 }
 
 #' Dual-likelihood HCG estimator (finite-population)
@@ -638,28 +677,34 @@ hcg_small_fraction_estimate <- function(subject_id,
 #' mean degrees stabilize; block B runs first so block A always sees a
 #' depletion-aware mean degree (feasibility assurance, HCG_REVERSIBLE_THETA.md
 #' §6.7). When the sampling fraction is small this reduces to the closed-form
-#' `hcg_small_fraction_estimate`, which the function delegates to. Inputs must
+#' `hcg_small_fraction`, which the function delegates to. Inputs must
 #' be in recruitment order (order by recruitment time, then wave, before
 #' calling). Seeds are detected as subjects whose recruiter id is not among
 #' the subject ids; they deplete the pools but contribute no likelihood
 #' factor, and their degrees are excluded from the mean-degree estimates.
 #'
-#' @param subject_id,recruiter_id Identifiers; recruiter_id of a seed is any
+#' @param id,recruiter_id Identifiers; recruiter_id of a seed is any
 #'   value not appearing in subject_id.
 #' @param degree Reported network sizes (positive).
 #' @param outcome Group membership (coerced to factor; empty levels are kept
 #'   and estimated at exactly zero prevalence).
 #' @param population_size Known population size N (must exceed the sample size).
-#' @param small_fraction If TRUE, delegate to `hcg_small_fraction_estimate`
-#'   (reversible transitions + Volz-Heckathorn degrees); if FALSE, run the
-#'   finite-population alternation. Default (NULL): TRUE when n/N < 0.01.
 #' @param tol Convergence tolerance on the maximum absolute change in the
 #'   prevalence estimate `y_hat` between successive outer iterations.
 #' @param max_iterations Cap on block alternations.
-#' @param start Optional warm start: a previous `hcg_dual_estimate` fit (its
+#' @param data Optional data frame that the variable arguments are resolved
+#'   against. Absent, or lacking the named column, they resolve in the caller,
+#'   which is the raw-vector call style.
+#' @param weights If `TRUE`, compute per-subject sample weights and attach
+#'   them to the fit. `FALSE` by default: weights are extra work, not a
+#'   by-product of fitting.
+#' @param verbose If `TRUE`, report block-alternation progress.
+#' @param nodes Quadrature nodes passed to the block-B degree fit;
+#'   `NULL` uses its default.
+#' @param start Optional warm start: a previous `hcg_exact` fit (its
 #'   return value). Seeds the outer alternation with the fit's `y_hat`,
 #'   `mean_degree`, flow matrix (block A), and per-group degree counts
-#'   (block B's `ss_selfconsistent` start: the start fit's per-class counts
+#'   (block B's `ss_fixed_point` start: the start fit's per-class counts
 #'   are mapped onto the current data's observed degree support by NEAREST
 #'   degree value and aggregated, so the warm start engages for bootstrap
 #'   replicates and for datasets whose supports merely overlap -- exact
@@ -667,9 +712,9 @@ hcg_small_fraction_estimate <- function(subject_id,
 #'   incompatible (e.g. different groups) are skipped individually and fall
 #'   back to the cold defaults. Ignored on the small-fraction path (closed
 #'   form).
-#'   @param nodes integration nodes for ss_weights
+#'   @param nodes integration nodes for ss_inclusion_weights
 #' @param seed_weights Optional design weights for randomly selected seeds
-#'   (see `hcg_small_fraction_estimate` for the contract and warnings).
+#'   (see `hcg_small_fraction` for the contract and warnings).
 #'   On the finite-population path the seed factor (SEED_WEIGHTS.md (S2))
 #'   is added to block A's Eq. (4) objective, and the seeded reversible
 #'   fixed point supplies block A's warm start; the return value gains
@@ -677,18 +722,39 @@ hcg_small_fraction_estimate <- function(subject_id,
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
 #'   diagnostics. The return value is a valid `start` for another call.
-hcg_dual_estimate <- function(subject_id,
-                              recruiter_id,
-                              degree,
-                              outcome,
-                              population_size,
-                              small_fraction = NULL,
-                              tol = 1e-4,
-                              max_iterations = 100L,
-                              start = NULL,
-                              verbose = FALSE,
-                              nodes=NULL,
-                              seed_weights = NULL) {
+#' @examples
+#' data(rdsmadrona)
+#' # The finite-population branch, requested directly rather than via hcg().
+#' fit <- hcg_exact(disease, data = rdsmadrona, population_size = 1000)
+#' coef(fit)
+#' fit$mean_degree
+#' @export
+hcg_exact <- function(outcome,
+                      id,
+                      recruiter_id,
+                      degree,
+                      data = NULL,
+                      population_size,
+                      tol = 1e-4,
+                      max_iterations = 100L,
+                      start = NULL,
+                      verbose = FALSE,
+                      nodes = NULL,
+                      seed_weights = NULL,
+                      weights = FALSE) {
+  .e <- parent.frame()
+  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
+          degree = missing(degree), seed_weights = missing(seed_weights))
+  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e,
+                        "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          substitute(recruiter_id), data, .e, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                    "degree")
+  seed_weights <- if (.m[["seed_weights"]]) NULL else
+    eval(substitute(seed_weights), data, .e)
+
   stopifnot(
     length(subject_id) == length(recruiter_id),
     length(subject_id) == length(degree),
@@ -702,16 +768,6 @@ hcg_dual_estimate <- function(subject_id,
   is_seed <- !(recruiter_id %in% subject_id)
   if (all(is_seed)) {
     stop("no non-seed subjects: nothing to estimate")
-  }
-
-  if (is.null(small_fraction)) {
-    small_fraction <- length(subject_id) / population_size < 0.01
-  }
-  if (small_fraction) {
-    return(hcg_small_fraction_estimate(
-      subject_id, recruiter_id, degree, outcome, population_size,
-      seed_weights = seed_weights
-    ))
   }
   # Design-weighted seeds on the finite-population path (SEED_WEIGHTS.md
   # section 3): normalize once; the tally W enters block A's objective in
@@ -750,7 +806,7 @@ hcg_dual_estimate <- function(subject_id,
                                  seed_tally = seed_tally)
   never_recruited_into <- degeneracies$never_in
   theta_fit <- if (is.null(seed_tally)) {
-    reversible_theta_mle(transition_counts)
+    hcg_transition(transition_counts)
   } else {
     reversible_theta_seeded(transition_counts, seed_tally, mean_degree)
   }
@@ -841,7 +897,7 @@ hcg_dual_estimate <- function(subject_id,
           # TARGET support and aggregate: all of the start's mass carries
           # over even when the supports differ (bootstrap replicates observe
           # subsets; edited or jackknifed data may shift values). Only the
-          # shape matters downstream -- ss_selfconsistent rescales its start
+          # shape matters downstream -- ss_fixed_point rescales its start
           # to the target population size.
           i <- findInterval(src_val, cls_new)
           lo <- pmax(i, 1L)
@@ -855,7 +911,7 @@ hcg_dual_estimate <- function(subject_id,
           # Positivity floor for target classes that received no mass: at
           # least the observed sample tally (a class seen k times plausibly
           # holds >= k members); keeps the start valid for
-          # ss_selfconsistent (which requires strictly positive entries).
+          # ss_fixed_point (which requires strictly positive entries).
           tally <- as.numeric(table(factor(deg_g, levels = cls_new)))
           counts <- pmax(counts, tally)
           # Picked up by block B's existing warm-start path (previous_fit).
@@ -932,11 +988,11 @@ hcg_dual_estimate <- function(subject_id,
       # the estimating equation has no seed-exclusion concept. Warm-start
       # each pass from the previous outer iteration's fitted counts (the
       # classes are identical across passes; only the target size moves,
-      # and ss_selfconsistent rescales the start to the new size) -- the
+      # and ss_fixed_point rescales the start to the new size) -- the
       # fixed point moves little between passes, so later passes converge
       # in a few iterations instead of restarting from VH.
       previous_fit <- degree_fits[[g]]
-      fit <- ss_selfconsistent(
+      fit <- ss_fixed_point(
         degrees = degree[in_group],
         population_size = target_size,
         start = if (!is.null(previous_fit)) {
@@ -1097,5 +1153,5 @@ hcg_dual_estimate <- function(subject_id,
     seed_weights_full[is_seed] <- seed_design$weights
     result$seed_weights <- seed_weights_full
   }
-  result
+  .finalize_fit(result, weights)
 }

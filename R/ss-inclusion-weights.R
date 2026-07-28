@@ -10,7 +10,7 @@
 #' @param sample_degree Degrees of the sampled units (one per unit).
 #' @param population_degree Distinct degree values of the population classes.
 #' @param population_count Population count in each class (e.g. the `K` from
-#'   `ss_selfconsistent`). May be real-valued: passed
+#'   `ss_fixed_point`). May be real-valued: passed
 #'   through unrounded for `method = "normal"` (whose Normal/Edgeworth
 #'   cumulants are smooth in the counts); rounded to integers only for
 #'   `"exact"` (binomial convolution needs integer trials) and `"mc"`
@@ -25,7 +25,15 @@
 #'   adaptive and chooses its own nodes).
 #' @return List with `weights` (one per sampled unit, = 1 / inclusion
 #'   probability), the per-class `inclusion` probabilities, and `degree`.
-ss_weights <- function(sample_degree,
+#' @examples
+#' data(rdsmadrona)
+#' sf <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+#' w <- ss_inclusion_weights(rdsmadrona$degree, sf$degree_value,
+#'                           sf$population_count)
+#' head(w$weights)
+#' cor(rdsmadrona$degree, w$weights) < 0   # higher degree -> lower weight
+#' @export
+ss_inclusion_weights <- function(sample_degree,
                        population_degree,
                        population_count,
                        n = length(sample_degree),

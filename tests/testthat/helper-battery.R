@@ -23,7 +23,7 @@
 # itself; and the helpers below replace the rds.data.frame accessors.
 
 # The inclusion-probability kernels became internal in Phase 0 (they are
-# implementation detail of ss_selfconsistent and ss_weights). The weight
+# implementation detail of ss_fixed_point and ss_inclusion_weights). The weight
 # batteries test them directly, so bind them here rather than editing every
 # call site.
 ss_inclusion_exact  <- RDS2:::ss_inclusion_exact
@@ -44,7 +44,7 @@ sample_safe <- function(x, size, prob = NULL, replace = FALSE) {
 
 # The n/N -> 0 (Volz-Heckathorn) limit of the successive-sampling mean
 # degree. ss_degree_mle returned this as `harmonic_mean_degree`; it was
-# removed with the NPMLE, and ss_selfconsistent does not report it, so the
+# removed with the NPMLE, and ss_fixed_point does not report it, so the
 # retargeted blocks compute it directly.
 harmonic_mean_degree <- function(x) length(x) / sum(1 / x)
 
@@ -79,18 +79,20 @@ tree_order <- function(id, rid, time = NULL) {
   order(time, wave)
 }
 
-# Fit hcg_dual_estimate on a plain data.frame, in recruitment order. Replaces
+# Fit hcg_exact on a plain data.frame, in recruitment order. Replaces
 # the original run_dual(), which round-tripped through as.rds.data.frame.
+# Calls hcg() -- the dispatcher -- because several blocks pass
+# small_fraction=, which is no longer an argument of hcg_exact() itself.
 run_dual <- function(df, outcome, population_size,
                      id = "id", rid = "recruiter.id", degree = "net.size",
                      time = NULL, ...) {
   tm <- if (is.null(time)) NULL else df[[time]]
   o <- tree_order(df[[id]], df[[rid]], tm)
-  hcg_dual_estimate(
-    subject_id = as.character(df[[id]][o]),
+  hcg(
+    outcome = as.factor(df[[outcome]][o]),
+    id = as.character(df[[id]][o]),
     recruiter_id = as.character(df[[rid]][o]),
     degree = df[[degree]][o],
-    outcome = as.factor(df[[outcome]][o]),
     population_size = population_size,
     ...
   )

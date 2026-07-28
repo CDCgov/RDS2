@@ -21,4 +21,3 @@ Per-unit inclusion probability for each class.
 \description{
 Successive-sampling inclusion probabilities by Monte Carlo
 }
-\keyword{internal}

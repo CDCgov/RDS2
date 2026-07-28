@@ -1,6 +1,6 @@
 # Ported from prototypes/test_weights.R -- the successive-sampling weight
 # machinery (ss_inclusion_mc / ss_inclusion_exact / ss_inclusion_normal /
-# ss_weights). No RDS dependency; no blocks dropped.
+# ss_inclusion_weights). No RDS dependency; no blocks dropped.
 #
 # check() is defined in helper-battery.R and turns each assertion into one
 # named testthat test.
@@ -55,7 +55,7 @@ census <- ss_inclusion_exact(deg, base, sum(base))
 check("W4 n = N gives inclusion probability 1 for every class",
       all(abs(census - 1) < 1e-9))
 
-cat("\n=== W5: ss_weights end to end, from a fitted degree distribution ===\n")
+cat("\n=== W5: ss_inclusion_weights end to end, from a fitted degree distribution ===\n")
 # Fit K with ss_degree_mle, then weights from it.
 set.seed(3)
 population <- rep(deg, base)
@@ -69,12 +69,12 @@ draw_ppswor <- function(pop, n) {
 }
 sample_deg <- draw_ppswor(population, 150L)
 # RETARGETED from ss_degree_mle (removed with the NPMLE in Phase 0) to
-# ss_selfconsistent. The block only needs a fitted population degree table to
-# feed ss_weights, and both estimators return degree_value/population_count.
-fit <- ss_selfconsistent(sample_deg, population_size = sum(base))
-w_exact <- ss_weights(sample_deg, fit$degree_value, fit$population_count,
+# ss_fixed_point. The block only needs a fitted population degree table to
+# feed ss_inclusion_weights, and both estimators return degree_value/population_count.
+fit <- ss_fixed_point(sample_deg, population_size = sum(base))
+w_exact <- ss_inclusion_weights(sample_deg, fit$degree_value, fit$population_count,
                       method = "exact")
-w_mc <- ss_weights(sample_deg, fit$degree_value, fit$population_count,
+w_mc <- ss_inclusion_weights(sample_deg, fit$degree_value, fit$population_count,
                    method = "mc", replicates = 40000L)
 check("W5 weights are positive and finite",
       all(is.finite(w_exact$weights)) && all(w_exact$weights > 0))

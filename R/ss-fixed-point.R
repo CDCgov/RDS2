@@ -36,6 +36,11 @@
 #' @param degrees Sampled degrees (order irrelevant; the estimating equation
 #'   uses only the per-degree tallies).
 #' @param population_size Known (or currently assumed) population size N.
+#' @param data Optional data frame that the variable arguments are resolved
+#'   against. Absent, or lacking the named column, they resolve in the caller,
+#'   which is the raw-vector call style.
+#' @param nodes Number of quadrature nodes for the `"normal"` kernel;
+#'   `NULL` uses its default.
 #' @param method How to compute the inclusion probabilities:
 #'   \code{"normal"} (fast Normal/Edgeworth approximation, default;
 #'   sub-millisecond and accurate to ~1e-6 relative, see
@@ -53,7 +58,7 @@
 #' @param start Optional warm start: per-class population counts aligned to
 #'   `sort(unique(degrees))` (e.g. `population_count` from a previous fit of
 #'   the same sample at a nearby population size — the block-B outer loop of
-#'   `hcg_dual_estimate` is the intended caller). Rescaled to sum to
+#'   `hcg_exact` is the intended caller). Rescaled to sum to
 #'   `population_size`. Default: the VH (inverse-degree) shape.
 #'
 #' @details Admissibility is enforced by clipping: every iterate satisfies
@@ -93,15 +98,24 @@
 #'   \item{n_at_floor}{number of classes clipped to their sample-count
 #'     floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
 #'     nonzero only near census).}
+#' @examples
+#' data(rdsmadrona)
+#' fit <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+#' fit$mean_degree                       # successive-sampling mean degree
+#' length(rdsmadrona$degree) / sum(1 / rdsmadrona$degree)   # the VH limit
+#' sum(fit$population_count)             # recovers the population size
 #' @export
-ss_selfconsistent <- function(degrees,
-                              population_size,
-                              method = c("normal", "exact"),
-                              tol = 1e-4,
-                              max_iterations = 2000L,
-                              damping = 0.5,
-                              start = NULL,
-                              nodes = NULL) {
+ss_fixed_point <- function(degrees,
+                           data = NULL,
+                           population_size,
+                           method = c("normal", "exact"),
+                           tol = 1e-4,
+                           max_iterations = 2000L,
+                           damping = 0.5,
+                           start = NULL,
+                           nodes = NULL) {
+  .e <- parent.frame()          # eager: parent.frame() forced inside .getvar
+  degrees <- .getvar(substitute(degrees), data, .e, "degree", "degrees")
   method <- match.arg(method)
   if(is.null(nodes))
     nodes <- 128

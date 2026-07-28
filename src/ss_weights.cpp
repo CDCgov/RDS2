@@ -212,6 +212,8 @@ static inline double fast_pnorm(double z) {
 //' @param n Sample size.
 //' @param nodes Simpson nodes across the transition region. Default 128.
 //' @param sd_width Half-width of the bracket in standard deviations.
+//' @param edgeworth If `TRUE`, apply the Edgeworth correction to the
+//'   normal approximation.
 //'   Default 7. The (128, 7) defaults are CERTIFIED over 128 cases spanning
 //'   mild/power-law/heavy-tailed/gapped degree distributions, hard corners,
 //'   and a randomized sweep (studies/integration/R/certify_grid.R,

@@ -18,7 +18,7 @@
 #                  all channels scale as 1/N, so no numeric N is needed
 #                  and the cross term (second order) is dropped.
 #                  SS (population_size given): exact successive-sampling
-#                  inclusion at the ss_selfconsistent degree table,
+#                  inclusion at the ss_fixed_point degree table,
 #                  SEED-DEPLETED by the observed seeds (the b-prime form,
 #                  measured essentially exact to n/N = 0.5 in
 #                  studies/random_seed/weights_out).
@@ -30,7 +30,11 @@
 
 #' Sample weights for SS/VH estimators with design-weighted random seeds
 #'
-#' @param degree Reported network sizes (positive), one per subject.
+#' @param x Per-subject degree (network size).
+#' @param data Optional data frame that the variable arguments are resolved
+#'   against. Absent, or lacking the named column, they resolve in the caller,
+#'   which is the raw-vector call style.
+#' @param ... Unused.
 #' @param seed_weights Design weights for the randomly selected seeds:
 #'   one entry per subject, a positive weight at every seed position and
 #'   NA at every non-seed position (the NA pattern IS the seed
@@ -40,9 +44,9 @@
 #' @param population_size Known N. NULL (default) gives the VH
 #'   small-fraction limit, which needs no numeric N; a value switches the
 #'   recruitment channel to the exact successive-sampling inclusion at
-#'   the `ss_selfconsistent` fit.
+#'   the `ss_fixed_point` fit.
 #' @param coverage Assumed frame coverage phi in (0, 1]; see
-#'   `hcg_sample_weights` -- a sensitivity diagnostic, not a remedy.
+#'   `rds_weights` -- a sensitivity diagnostic, not a remedy.
 #' @return List with `weights` (summing to N, or n when N is absent),
 #'   the N-scaled channel components `pi_recruit` and `pi_seed_channel`,
 #'   `is_seed`, `seed_mass_share` (fraction of total weight mass on the
@@ -53,10 +57,24 @@
 #'   positively correlated -- recruits partially mirror the seed draw --
 #'   so no value of it beat the pure construction on MSE in either seed
 #'   regime tested; see studies/random_seed/weights_out/study_deff.R.)
-rds_seed_weights <- function(degree,
-                             seed_weights,
-                             population_size = NULL,
-                             coverage = 1) {
+#' @examples
+#' data(rdsmadrona)
+#' # Seeds carry a design weight; everyone else is NA.
+#' is_seed <- !(rdsmadrona$recruiter_id %in% rdsmadrona$id)
+#' sw <- ifelse(is_seed, 1, NA_real_)
+#' w <- rds_weights(rdsmadrona$degree, sw, population_size = 1000)
+#' sum(w$weights)
+#' w$seed_mass_share                     # share of weight on the seed stratum
+#' @export
+rds_weights.default <- function(x,
+                                seed_weights,
+                                data = NULL,
+                                population_size = NULL,
+                                coverage = 1,
+                                ...) {
+  .e <- parent.frame()
+  degree <- .getvar(substitute(x), data, .e, "degree", "x")
+  seed_weights <- eval(substitute(seed_weights), data, .e)
   n <- length(degree)
   stopifnot(
     length(seed_weights) == n,
@@ -69,7 +87,7 @@ rds_seed_weights <- function(degree,
   if (!any(is_seed)) {
     stop("no seeds: seed_weights is NA everywhere. This function is for ",
          "designs with randomly selected, design-weighted seeds; for ",
-         "unseeded SS/VH weights use ss_weights / 1 over degree.",
+         "unseeded SS/VH weights use ss_inclusion_weights / 1 over degree.",
          call. = FALSE)
   }
   if (all(is_seed)) {
@@ -90,13 +108,13 @@ rds_seed_weights <- function(degree,
     pi_recruit_scaled <- n_recruit * degree / mean_degree
   } else {
     method <- "ss"
-    ss_fit <- ss_selfconsistent(degree, population_size)
+    ss_fit <- ss_fixed_point(degrees = degree, population_size = population_size)
     mean_degree <- ss_fit$mean_degree
     counts <- as.numeric(ss_fit$population_count)
     seed_tab <- table(factor(degree[is_seed],
                              levels = ss_fit$degree_value))
     counts <- pmax(counts - as.numeric(seed_tab), 1e-9)
-    incl <- ss_weights(degree, ss_fit$degree_value, counts,
+    incl <- ss_inclusion_weights(degree, ss_fit$degree_value, counts,
                        n = n_recruit)
     pi_recruit_scaled <- as.numeric(population_size) / incl$weights
   }

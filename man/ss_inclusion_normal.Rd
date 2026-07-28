@@ -29,7 +29,10 @@ Bernoulli contribution) rather than a full unit.}
 
 \item{nodes}{Simpson nodes across the transition region. Default 128.}
 
-\item{sd_width}{Half-width of the bracket in standard deviations.
+\item{sd_width}{Half-width of the bracket in standard deviations.}
+
+\item{edgeworth}{If \code{TRUE}, apply the Edgeworth correction to the
+normal approximation.
 Default 7. The (128, 7) defaults are CERTIFIED over 128 cases spanning
 mild/power-law/heavy-tailed/gapped degree distributions, hard corners,
 and a randomized sweep (studies/integration/R/certify_grid.R,
@@ -52,4 +55,3 @@ microseconds -- suitable inside a bootstrap. The count-below is a sum of ~N
 independent Bernoullis, so the approximation is excellent for populations
 of more than a few hundred.
 }
-\keyword{internal}

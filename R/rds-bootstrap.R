@@ -60,12 +60,12 @@
 #' `ncores`, which fixes how streams are assigned to workers. To make a
 #' parallel run reproducible, call `RNGkind("L'Ecuyer-CMRG")` before
 #' `set.seed()` and hold `ncores` fixed; under any other generator the
-#' replicates vary from run to run. `hcg_bootstrap` does not set the
+#' replicates vary from run to run. `rds_bootstrap` does not set the
 #' generator itself, because changing `RNGkind()` would discard the seed
 #' the caller had just set. None of this biases anything -- the sampling
 #' distribution is identical, only the particular replicates drawn differ.
 #'
-#' @param subject_id,recruiter_id Identifiers in recruitment order; a
+#' @param id,recruiter_id Identifiers in recruitment order; a
 #'   seed's recruiter_id is any value not among subject_id.
 #' @param degree Reported network sizes (positive, no missing).
 #' @param outcome Group membership (coerced to factor; no missing).
@@ -75,33 +75,18 @@
 #'   (row-stochastic transition matrix, rows = recruiter's group), `y_hat`
 #'   (group prevalences), and `weights` (per-subject inclusion weights,
 #'   used to build the per-group population degree tables).
+#' @param data Optional data frame that the variable arguments are resolved
+#'   against. Absent, or lacking the named column, they resolve in the caller,
+#'   which is the raw-vector call style.
+#' @param ... Internal and testing options, validated against a known set:
+#'   `engine` (`"cpp"`/`"r"`), `seed_groups`, `seed_depletion`,
+#'   `max_retries`, `allow_unidentified`. `engine` lives here rather than in
+#'   the public signature because the R reference implementation exists to
+#'   cross-check the compiled one, not to be chosen by users.
 #' @param fun Function applied to each replicate, which is a data.frame
 #'   with columns id, recruiter_id, degree, outcome. Default: identity.
 #' @param small_fraction If TRUE, transitions use theta directly (no
 #'   depletion adjustment) and the degree tables do not deplete.
-#' @param max_retries Attempts per replicate before erroring; failed
-#'   attempts consume random numbers, exactly as in RDS::HCG.bootstrap.
-#' @param engine "cpp" (default): the compiled generator
-#'   (src/hcg_boot_draw.cpp) -- the same sampling distribution, driven by
-#'   R's RNG (seed-reproducible), but not draw-for-draw stream-compatible
-#'   with RDS. "r": the reference R generator, bit-identical to
-#'   RDS::HCG.bootstrap given the same fit and seed (under the default
-#'   seed_groups = "yhat").
-#' @param seed_groups "observed" (default): seeds keep their observed
-#'   groups in every replicate (degrees are still resampled size-biased
-#'   within the group) -- the conditional choice, correct whether seeds
-#'   were placed deliberately (e.g., all in one group) or arose
-#'   haphazardly; calibrated in both cases in the seed studies. "yhat":
-#'   redraw seed groups from the fitted prevalences each replicate, as
-#'   RDS::HCG.bootstrap does; misstates variance under concentrated
-#'   seeding with homophily.
-#' @param seed_depletion If TRUE (default), seeds consume their group's
-#'   edge-ends and degree-table mass like any other sampled member
-#'   (finite population only). FALSE reproduces RDS's generator, which
-#'   never depletes seeds -- harmless when seeds are spread, but with
-#'   concentrated seeds at a large sampling fraction it leaves the seeded
-#'   group artificially undepleted, shifting the whole bootstrap
-#'   distribution toward it (breaks percentile CIs).
 #' @param seed_weights Optional design weights for randomly selected seeds
 #'   (same per-subject NA-off-seeds contract as the estimators). REQUIRED
 #'   whenever the fit being bootstrapped used seed weights: holding seeds
@@ -116,17 +101,6 @@
 #'   alternative was rejected. Incompatible with seed_groups = "yhat".
 #'   NULL (default) keeps the conditional-on-seeds bootstrap and every
 #'   bit-identity contract.
-#' @param allow_unidentified If FALSE (default), error rather than
-#'   bootstrap when some sampled group's prevalence is structurally
-#'   unidentified: (i) zero incoming off-diagonal transitions (prevalence
-#'   collapses toward the lower feasibility bound), or (ii) zero outgoing
-#'   off-diagonal transitions despite recruiting -- every recruitment
-#'   stayed within the group -- which drives the prevalence toward the
-#'   upper feasibility bound. In both cases bootstrap uncertainty for the
-#'   share vector would be fictitious: the plug-in replicates are
-#'   self-consistently generated from a fit the data cannot pin down, so
-#'   no bootstrap diagnostic can detect the failure. TRUE bypasses both
-#'   checks, for research use and RDS-compatibility testing.
 #' @param parallel If TRUE, run the replicates across `ncores` forked
 #'   workers via \code{\link[parallel]{mclapply}}; FALSE (default) runs
 #'   serially.
@@ -136,25 +110,58 @@
 #'   at `n_samples`. Defaults to every detected core. Ignored when
 #'   `parallel = FALSE`.
 #' @return List of length n_samples with fun's value for each replicate.
-hcg_bootstrap <- function(subject_id,
+#' @examples
+#' data(rdsmadrona)
+#' # The fit must carry weights; ask for them when fitting.
+#' fit <- hcg(disease, data = rdsmadrona, population_size = 1000, weights = TRUE)
+#'
+#' # Each replicate resamples outcome and degree along the observed tree.
+#' reps <- rds_bootstrap(disease, data = rdsmadrona, population_size = 1000,
+#'                       n_samples = 20, fit = fit,
+#'                       fun = function(b) mean(b$degree))
+#' quantile(unlist(reps), c(0.025, 0.975))
+#' @export
+rds_bootstrap <- function(outcome,
+                          id,
                           recruiter_id,
                           degree,
-                          outcome,
+                          data = NULL,
                           population_size,
                           n_samples,
                           fit,
                           fun = identity,
                           small_fraction = FALSE,
-                          max_retries = 10L,
-                          engine = c("cpp", "r"),
-                          seed_groups = c("observed", "yhat"),
-                          seed_depletion = TRUE,
-                          allow_unidentified = FALSE,
                           seed_weights = NULL,
                           parallel = FALSE,
-                          ncores = parallel::detectCores()) {
-  engine <- match.arg(engine)
-  seed_groups <- match.arg(seed_groups)
+                          ncores = parallel::detectCores(),
+                          ...) {
+  .e <- parent.frame()
+  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
+          degree = missing(degree), seed_weights = missing(seed_weights))
+  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          substitute(recruiter_id), data, .e, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                    "degree")
+  seed_weights <- if (.m[["seed_weights"]]) NULL else
+    eval(substitute(seed_weights), data, .e)
+
+  # Internal / testing options. `engine` is here rather than in the public
+  # signature because nobody wants "bit-identical but slower" -- but the R
+  # reference implementation is the only cross-check on the compiled engine
+  # (src/hcg_boot_draw.cpp), which the two are only DISTRIBUTIONALLY
+  # equivalent under, so it must stay reachable for the test suite.
+  .dots <- list(...)
+  .check_dots(.dots, c("engine", "seed_groups", "seed_depletion",
+                       "max_retries", "allow_unidentified"), "rds_bootstrap")
+  engine <- match.arg(.dot(.dots, "engine", "cpp"), c("cpp", "r"))
+  seed_groups <- match.arg(.dot(.dots, "seed_groups", "observed"),
+                           c("observed", "yhat"))
+  seed_depletion <- .dot(.dots, "seed_depletion", TRUE)
+  max_retries <- .dot(.dots, "max_retries", 10L)
+  allow_unidentified <- .dot(.dots, "allow_unidentified", FALSE)
+
   n <- length(subject_id)
   stopifnot(
     length(recruiter_id) == n,
@@ -242,7 +249,7 @@ hcg_bootstrap <- function(subject_id,
       unidentified <- incoming == 0 & sampled_count > 0
       if (any(unidentified)) {
         stop(
-          "hcg_bootstrap: group(s) ",
+          "rds_bootstrap: group(s) ",
           paste(group_levels[unidentified], collapse = ", "),
           " were sampled but never recruited into from another group, so ",
           "their prevalence is not identified by the recruitment ",
@@ -261,7 +268,7 @@ hcg_bootstrap <- function(subject_id,
       inward_only <- outgoing == 0 & row_total > 0 & sampled_count > 0
       if (any(inward_only)) {
         stop(
-          "hcg_bootstrap: group(s) ",
+          "rds_bootstrap: group(s) ",
           paste(group_levels[inward_only], collapse = ", "),
           " recruited only within themselves (no outgoing cross-group ",
           "recruitments), so their prevalence is not identified and is ",
@@ -276,7 +283,7 @@ hcg_bootstrap <- function(subject_id,
     #impossible <- y_hat * population_size < sampled_count - 1e-6
     #if (any(impossible)) {
     #  stop(
-    #    "hcg_bootstrap: the fit implies fewer members of group(s) ",
+    #    "rds_bootstrap: the fit implies fewer members of group(s) ",
     #    paste(group_levels[impossible], collapse = ", "),
     #    " than were sampled (y_hat * N < sampled count): the fit is ",
     #    "impossible and cannot generate meaningful replicates. Set ",
@@ -534,7 +541,7 @@ hcg_bootstrap <- function(subject_id,
         stop(last_error)
       }
       stop(
-        "hcg_bootstrap: replicate failed after ", max_retries,
+        "rds_bootstrap: replicate failed after ", max_retries,
         " attempts (a reachable group has no degree mass to draw from)"
       )
     }
@@ -543,7 +550,7 @@ hcg_bootstrap <- function(subject_id,
 
   use_parallel <- isTRUE(parallel) && n_samples > 1L
   if (use_parallel && .Platform$OS.type == "windows") {
-    warning("hcg_bootstrap: parallel = TRUE forks, which Windows does not ",
+    warning("rds_bootstrap: parallel = TRUE forks, which Windows does not ",
             "support; running serially.", call. = FALSE)
     use_parallel <- FALSE
   }
@@ -580,7 +587,7 @@ hcg_bootstrap <- function(subject_id,
     if (any(failed)) {
       condition <- attr(raw[[which(failed)[1]]], "condition")
       if (is.null(condition)) {
-        stop("hcg_bootstrap: a parallel replicate failed: ",
+        stop("rds_bootstrap: a parallel replicate failed: ",
              as.character(raw[[which(failed)[1]]]), call. = FALSE)
       }
       stop(condition)

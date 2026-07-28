@@ -35,4 +35,3 @@ the t-integral. Attributes report the integration effort: \code{evaluations}
 actually ran), and \code{max_error} (largest Gauss-Kronrod error estimate
 across classes).
 }
-\keyword{internal}

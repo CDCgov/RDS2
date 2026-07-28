@@ -136,7 +136,7 @@ reversible_theta_seeded <- function(transition_counts,
 # studies/random_seed/small_fraction: studies 4-5 and the solver probes):
 #
 #   * UNSEEDED (sum(W) == 0): the plain (R2) fixed point with flow-delta
-#     convergence -- bit-for-bit identical to reversible_theta_mle
+#     convergence -- bit-for-bit identical to hcg_transition
 #     (test T29). Concave problem, a guaranteed contraction; needs nothing
 #     more.
 #
@@ -294,7 +294,7 @@ reversible_theta_seeded_r <- function(transition_counts,
 
     if (!seeded) {
       # Plain (R2) contraction: flow-delta convergence, bit-exact vs
-      # reversible_theta_mle.
+      # hcg_transition.
       new_flow <- flow
       new_flow[support] <- proposal[support]
       delta <- max(abs(new_flow - flow))

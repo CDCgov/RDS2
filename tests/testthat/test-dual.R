@@ -2,9 +2,9 @@
 #
 # Phase 0 triage -- blocks removed because the code they exercise is deleted:
 #   T1, T2   brute-force loglik + optimality of ss_degree_mle (the NPMLE)
-#   T14(mle) hcg_dual_estimate(degree_engine = "mle")
+#   T14(mle) hcg_exact(degree_engine = "mle")
 #   T20      src/ss_loglik.cpp vs its R reference
-# Blocks RETARGETED at ss_selfconsistent rather than dropped, because the
+# Blocks RETARGETED at ss_fixed_point rather than dropped, because the
 # property under test belongs to the successive-sampling estimand and not to
 # the NPMLE that used to compute it:
 #   T3   harmonic-mean (VH) limit as n/N -> 0
@@ -24,12 +24,12 @@ cat("\n==================================================================\n")
 cat("T3: small-fraction unit test -- mean degree -> harmonic mean\n")
 cat("==================================================================\n")
 # RETARGETED from ss_degree_mle (removed with the NPMLE in Phase 0) to
-# ss_selfconsistent. The harmonic-mean limit is a property of the
+# ss_fixed_point. The harmonic-mean limit is a property of the
 # successive-sampling estimand, not of the NPMLE, so it must hold for the
 # fixed-point engine too. degrees_t1 was defined in the dropped T1 block.
 set.seed(101)
 degrees_t1 <- sample_safe(1:8, 60, prob = 8:1, replace = TRUE)  # skewed mix
-fit_t3 <- ss_selfconsistent(degrees_t1, population_size = 1e7)
+fit_t3 <- ss_fixed_point(degrees_t1, population_size = 1e7)
 harmonic_t3 <- harmonic_mean_degree(degrees_t1)
 relative_gap <- abs(fit_t3$mean_degree - harmonic_t3) / harmonic_t3
 check("T3 n/N -> 0 recovers the harmonic mean (VH limit)",
@@ -39,10 +39,10 @@ check("T3 n/N -> 0 recovers the harmonic mean (VH limit)",
 cat("\n==================================================================\n")
 cat("T4: PPSWOR recovery -- known truth, n/N = 0.40\n")
 cat("==================================================================\n")
-# RETARGETED from ss_degree_mle to ss_selfconsistent (Phase 0). The claim is
+# RETARGETED from ss_degree_mle to ss_fixed_point (Phase 0). The claim is
 # about the successive-sampling estimand beating the VH/harmonic limit at a
 # non-negligible sample fraction, which the fixed point targets too -- and
-# ss_selfconsistent is the same estimand as RDS::gile.ss.weights, so the
+# ss_fixed_point is the same estimand as RDS::gile.ss.weights, so the
 # second check should agree more tightly than the NPMLE did, not less.
 set.seed(103)
 true_degree_value <- 1:8
@@ -65,7 +65,7 @@ n_draws_t4 <- 160
 sc_means <- harmonic_means <- ss_means <- rep(NA_real_, n_reps_t4)
 for (rep_i in seq_len(n_reps_t4)) {
   drawn <- draw_ppswor(population_degrees, n_draws_t4)
-  fit <- ss_selfconsistent(drawn, population_size = 400)
+  fit <- ss_fixed_point(drawn, population_size = 400)
   sc_means[rep_i] <- fit$mean_degree
   harmonic_means[rep_i] <- harmonic_mean_degree(drawn)
 }
@@ -92,7 +92,7 @@ cat(sprintf("  %-8s %-22s %-22s %-18s %-18s\n",
 t5_rows <- list()
 for (population_size in c(1e6, 5000, 1500, 750, 600)) {
   dual_fit <- run_dual(rdsmadrona, "disease", population_size,
-                       id = "id", rid = "recruiter.id", degree = "degree",
+                       id = "id", rid = "recruiter_id", degree = "degree",
                        small_fraction = population_size >= 1e6)
   rds_fit <- oracle$t5[[as.character(population_size)]]   # PINNED
   t5_rows[[as.character(population_size)]] <-
@@ -224,10 +224,7 @@ hole_b <- data.frame(
   grp = factor(c("a", "b", "a", "a", "a", "a", "a", "a"),
                levels = c("a", "b"))
 )
-dual_t11 <- hcg_dual_estimate(
-  subject_id = hole_b$id, recruiter_id = hole_b$recruiter.id,
-  degree = hole_b$net.size, outcome = hole_b$grp, population_size = 1e5
-)
+dual_t11 <- hcg_exact(outcome = hole_b$grp, id = hole_b$id, recruiter_id = hole_b$recruiter.id, degree = hole_b$net.size, population_size = 1e5)
 check("T11 seeds-only group gets zero (identification limit), no crash",
       dual_t11$y_hat[["b"]] == 0 && is.finite(dual_t11$y_hat[["a"]]))
 
@@ -241,11 +238,7 @@ same_degree <- data.frame(
   grp = factor(c("a", "a", "b", "a", "b", "a", "b", "a", "a", "b"),
                levels = c("a", "b"))
 )
-dual_t12 <- hcg_dual_estimate(
-  subject_id = same_degree$id, recruiter_id = same_degree$recruiter.id,
-  degree = same_degree$net.size, outcome = same_degree$grp,
-  population_size = 200
-)
+dual_t12 <- hcg_exact(outcome = same_degree$grp, id = same_degree$id, recruiter_id = same_degree$recruiter.id, degree = same_degree$net.size, population_size = 200)
 check("T12 constant degree: mean degrees equal that degree, yhat finite",
       all(abs(dual_t12$mean_degree - 4) < 1e-6) &&
         abs(sum(dual_t12$y_hat) - 1) < 1e-8,
@@ -255,10 +248,10 @@ check("T12 constant degree: mean degrees equal that degree, yhat finite",
 cat("\n==================================================================\n")
 cat("T13: near-census -- N barely above n (extreme depletion)\n")
 cat("==================================================================\n")
-# RETARGETED from ss_degree_mle to ss_selfconsistent (Phase 0).
+# RETARGETED from ss_degree_mle to ss_fixed_point (Phase 0).
 set.seed(104)
 census_degrees <- sample_safe(2:6, 40, replace = TRUE)
-fit_t13 <- ss_selfconsistent(census_degrees, population_size = 44)
+fit_t13 <- ss_fixed_point(census_degrees, population_size = 44)
 sample_mean_t13 <- mean(census_degrees)
 harmonic_t13 <- harmonic_mean_degree(census_degrees)
 cat(sprintf("  fixed-point mean degree %.4f | sample mean %.4f | harmonic %.4f\n",
@@ -279,18 +272,14 @@ one_group <- data.frame(
   grp = factor(rep("a", 30))
 )
 # The reduction property is per-engine: the default (selfconsistent) engine
-# must reduce to the direct ss_selfconsistent fit, and the mle engine to the
+# must reduce to the direct ss_fixed_point fit, and the mle engine to the
 # direct ss_degree_mle fit (engines legitimately differ from each other:
 # the SC engine treats all members as the sample, per gile.ss.weights).
-dual_t14 <- hcg_dual_estimate(
-  subject_id = one_group$id, recruiter_id = one_group$recruiter.id,
-  degree = one_group$net.size, outcome = one_group$grp,
-  population_size = 300
-)
-direct_t14_sc <- ss_selfconsistent(
+dual_t14 <- hcg_exact(outcome = one_group$grp, id = one_group$id, recruiter_id = one_group$recruiter.id, degree = one_group$net.size, population_size = 300)
+direct_t14_sc <- ss_fixed_point(
   degrees = one_group$net.size, population_size = 300
 )
-check("T14 m=1: dual (selfconsistent) equals direct ss_selfconsistent",
+check("T14 m=1: dual (selfconsistent) equals direct ss_fixed_point",
       abs(dual_t14$mean_degree[["a"]] - direct_t14_sc$mean_degree) < 1e-6,
       sprintf("dual %.5f vs direct %.5f",
               dual_t14$mean_degree[["a"]], direct_t14_sc$mean_degree))
@@ -358,10 +347,7 @@ for (rep_i in seq_len(n_reps_t15)) {
     group_size = c(300, 700), degree_table = degree_table_t15,
     flow_between = 250, n_sample = 350, n_seeds = 8
   )
-  fit <- hcg_dual_estimate(
-    subject_id = sim$id, recruiter_id = sim$recruiter_id,
-    degree = sim$degree, outcome = sim$outcome, population_size = 1000
-  )
+  fit <- hcg_exact(outcome = sim$outcome, id = sim$id, recruiter_id = sim$recruiter_id, degree = sim$degree, population_size = 1000)
   dual_estimates[rep_i, ] <- fit$y_hat
 }
 # The original block also ran 10 RDS:::hcg.estimate reps here purely to print
@@ -392,19 +378,19 @@ grp_t16 <- factor(rep(c("a", "b"), length.out = n_t16), levels = c("a", "b"))
 deg_t16 <- ifelse(grp_t16 == "b",
                   sample_safe(c(1, 1, 2, 2, 3, 10, 12, 14), n_t16, replace = TRUE),
                   sample_safe(c(4, 5, 5, 6), n_t16, replace = TRUE))
-fit_200 <- hcg_dual_estimate(id_t16, rid_t16, deg_t16, grp_t16, 200)
+fit_200 <- hcg_exact(outcome = grp_t16, id = id_t16, recruiter_id = rid_t16, degree = deg_t16, population_size = 200)
 check("T16 N=200 (n/N=0.22): fits, method lbfgsb",
       is.finite(fit_200$y_hat[["a"]]) &&
         fit_200$transition_method == "lbfgsb",
       sprintf("yhat_a %.4f", fit_200$y_hat[["a"]]))
-fit_60 <- hcg_dual_estimate(id_t16, rid_t16, deg_t16, grp_t16, 60)
+fit_60 <- hcg_exact(outcome = grp_t16, id = id_t16, recruiter_id = rid_t16, degree = deg_t16, population_size = 60)
 check("T16 N=60 (n/N=0.73): now FITS (was a false empty-region alarm)",
       is.finite(fit_60$y_hat[["a"]]) && fit_60$converged,
       sprintf("yhat %s", paste(round(fit_60$y_hat, 3), collapse = "/")))
 # Genuine error boundary: N <= n (census or impossible sub-sample population).
 err_census <- tryCatch(
   {
-    hcg_dual_estimate(id_t16, rid_t16, deg_t16, grp_t16, n_t16)
+    hcg_exact(outcome = grp_t16, id = id_t16, recruiter_id = rid_t16, degree = deg_t16, population_size = n_t16)
     ""
   },
   error = function(e) conditionMessage(e)
@@ -414,7 +400,7 @@ check("T16 N = n (census): errors, does not hang or return garbage",
       grepl("not larger than the sample", err_census))
 err_sub <- tryCatch(
   {
-    hcg_dual_estimate(id_t16, rid_t16, deg_t16, grp_t16, 40)
+    hcg_exact(outcome = grp_t16, id = id_t16, recruiter_id = rid_t16, degree = deg_t16, population_size = 40)
     ""
   },
   error = function(e) conditionMessage(e)
@@ -425,12 +411,12 @@ check("T16 N < n (impossible sub-sample population): errors, no hang",
 cat("\n==================================================================\n")
 cat("T17: standalone small-fraction estimator (VH degree + reversible flow)\n")
 cat("==================================================================\n")
-ord_fm <- rdsmadrona[tree_order(rdsmadrona$id, rdsmadrona$recruiter.id), ]
+ord_fm <- rdsmadrona[tree_order(rdsmadrona$id, rdsmadrona$recruiter_id), ]
 sf_id <- as.character(ord_fm$id)
-sf_rid <- as.character(ord_fm$recruiter.id)
+sf_rid <- as.character(ord_fm$recruiter_id)
 sf_deg <- ord_fm$degree
 sf_out <- as.factor(ord_fm$disease)
-sf_fit <- hcg_small_fraction_estimate(sf_id, sf_rid, sf_deg, sf_out, 1e6)
+sf_fit <- hcg_small_fraction(outcome = sf_out, id = sf_id, recruiter_id = sf_rid, degree = sf_deg, population_size = 1e6)
 # harmonic (VH) mean degree per group, non-seed
 sf_seed <- !(sf_rid %in% sf_id)
 harm <- function(x) length(x) / sum(1 / x)
@@ -438,8 +424,8 @@ vh_deg <- tapply(sf_deg[!sf_seed], sf_out[!sf_seed], harm)
 check("T17 small-fraction degree == harmonic mean (VH), per group",
       max(abs(sf_fit$mean_degree - vh_deg)) < 1e-10,
       sprintf("dbar %s", paste(round(sf_fit$mean_degree, 3), collapse = "/")))
-dual_deleg <- hcg_dual_estimate(sf_id, sf_rid, sf_deg, sf_out, 1e6)
-check("T17 hcg_dual_estimate delegates to it identically at small n/N",
+dual_deleg <- hcg(outcome = sf_out, id = sf_id, recruiter_id = sf_rid, degree = sf_deg, population_size = 1e6)
+check("T17 hcg() dispatches to the small-fraction branch at small n/N",
       dual_deleg$estimation_mode == "small_fraction" &&
         isTRUE(all.equal(unname(dual_deleg$y_hat), unname(sf_fit$y_hat))),
       sprintf("yhat %s", paste(round(sf_fit$y_hat, 4), collapse = "/")))
@@ -562,7 +548,7 @@ check("T19 Euler identity: log-cell gradient sums to zero",
 # TODO(remove-rds-compat): T21/T22 test the RDS-compatibility settings
 # (engine = "r", seed_groups = "yhat", seed_depletion = FALSE) and are
 # removed together with those options.
-# T21/T22: hcg_bootstrap is output-identical to RDS::HCG.bootstrap --
+# T21/T22: rds_bootstrap is output-identical to RDS::HCG.bootstrap --
 # same fit + same seed => bit-identical bootstrap samples. T21 uses a
 # natural hcg.estimate fit (both small-fraction branches); T22 uses a
 # doctored fit that routes draws into an unobserved group, exercising the
@@ -576,13 +562,8 @@ t21_run <- function(d, N, sf, B, fit, seed, ref, allow_unidentified = FALSE) {
   set.seed(seed)
   # RDS-compatibility settings: the identity contract holds under these,
   # not under the defaults (observed seeds + seed depletion).
-  mine <- hcg_bootstrap(d$id, d$recruiter_id, d$degree, d$outcome,
-                        population_size = N, n_samples = B,
-                        fit = list(theta = fit$theta, y_hat = fit$yhat,
-                                   weights = fit$weights),
-                        small_fraction = sf, engine = "r",
-                        seed_groups = "yhat", seed_depletion = FALSE,
-                        allow_unidentified = allow_unidentified)
+  mine <- rds_bootstrap(outcome = d$outcome, id = d$id, recruiter_id = d$recruiter_id, degree = d$degree, population_size = N, n_samples = B, fit = list(theta = fit$theta, y_hat = fit$yhat,
+                                   weights = fit$weights), small_fraction = sf, engine = "r", seed_groups = "yhat", seed_depletion = FALSE, allow_unidentified = allow_unidentified)
   sum(vapply(seq_len(B), function(j)
     identical(ref[[j]]$degree, unname(mine[[j]]$degree)) &&
     identical(ref[[j]]$outcome,
@@ -629,9 +610,7 @@ t24_fit <- list(theta = t21_fit$theta, y_hat = t21_fit$yhat,
                 weights = t21_fit$weights)
 t24_call <- function(engine, B, seed) {
   set.seed(seed)
-  hcg_bootstrap(t21_d$id, t21_d$recruiter_id, t21_d$degree, t21_d$outcome,
-                population_size = 1200, n_samples = B, fit = t24_fit,
-                small_fraction = FALSE, engine = engine)
+  rds_bootstrap(outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, n_samples = B, fit = t24_fit, small_fraction = FALSE, engine = engine)
 }
 t24_a <- t24_call("cpp", 20, seed = 81)
 t24_b <- t24_call("cpp", 20, seed = 81)
@@ -646,10 +625,7 @@ check("T24 cpp bootstrap engine seed-reproducible and valid",
 t24_seed_rows <- which(t21_d$recruiter_id == "seed")
 t24_obs_ok <- all(vapply(c("cpp", "r"), function(eng) {
   set.seed(85)
-  boots <- hcg_bootstrap(t21_d$id, t21_d$recruiter_id, t21_d$degree,
-                         t21_d$outcome, 1200, 10, fit = t24_fit,
-                         small_fraction = FALSE, engine = eng,
-                         seed_groups = "observed")
+  boots <- rds_bootstrap(outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, n_samples = 10, fit = t24_fit, small_fraction = FALSE, engine = eng, seed_groups = "observed")
   all(vapply(boots, function(x)
     identical(as.character(x$outcome[t24_seed_rows]),
               as.character(t21_d$outcome[t24_seed_rows])), logical(1)))
@@ -698,8 +674,8 @@ for (t23_k in 1:150) {
   } else t23_counts
   t23_iter <- if (t23_k %% 7 == 0) 3L else 10000L   # exercise the cap
   t23_ok <- t23_ok && identical(
-    reversible_theta_mle(t23_input, max_iterations = t23_iter),
-    RDS2:::reversible_theta_mle_r(t23_input, max_iterations = t23_iter))
+    hcg_transition(t23_input, max_iterations = t23_iter),
+    RDS2:::hcg_transition_r(t23_input, max_iterations = t23_iter))
 }
 check("T23 C++ reversible fixed point bit-identical to R reference",
       t23_ok, "150 cases incl. tables, zeros, iteration cap")
@@ -725,8 +701,7 @@ for (t26_r in 1:80) {
 }
 t26_warned <- FALSE
 t26_fit <- withCallingHandlers(
-  hcg_dual_estimate(t26_d$id, t26_d$recruiter_id, t26_d$degree,
-                    t26_d$outcome, 1200),
+  hcg_exact(outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200),
   warning = function(w) {
     if (grepl("never recruited into", conditionMessage(w))) {
       t26_warned <<- TRUE
@@ -739,7 +714,7 @@ check("T26 multistart recovers zero-in-column mode (m=2 corner)",
               t26_fit$y_hat[1], t26_warned))
 
 # ------------------------------------------------------------------
-# T27: hcg_bootstrap refuses to manufacture uncertainty from
+# T27: rds_bootstrap refuses to manufacture uncertainty from
 # unidentifiable fits: zero-in-column data (the T26 dataset) -> error;
 # allow_unidentified = TRUE overrides. (The former y_hat*N < n_g
 # impossibility refusal was removed by design.)
@@ -747,15 +722,12 @@ check("T26 multistart recovers zero-in-column mode (m=2 corner)",
 t27_fit <- list(theta = t26_fit$theta, y_hat = t26_fit$y_hat,
                 weights = rep(1, nrow(t26_d)))
 t27_a <- tryCatch({
-  hcg_bootstrap(t26_d$id, t26_d$recruiter_id, t26_d$degree, t26_d$outcome,
-                1200, 2, fit = t27_fit)
+  rds_bootstrap(outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200, n_samples = 2, fit = t27_fit)
   "no error"
 }, error = function(e) conditionMessage(e))
 t27_c <- tryCatch({
   set.seed(271)
-  length(hcg_bootstrap(t26_d$id, t26_d$recruiter_id, t26_d$degree,
-                       t26_d$outcome, 1200, 2, fit = t27_fit,
-                       allow_unidentified = TRUE))
+  length(rds_bootstrap(outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200, n_samples = 2, fit = t27_fit, allow_unidentified = TRUE))
 }, error = function(e) -1L)
 check("T27 bootstrap errors on unidentified fits",
       grepl("not identified", t27_a) && identical(t27_c, 2L),
@@ -783,8 +755,7 @@ t28_d <- data.frame(
 )
 t28_warned <- FALSE
 t28_fit <- withCallingHandlers(
-  hcg_dual_estimate(t28_d$id, t28_d$recruiter_id, t28_d$degree,
-                    t28_d$outcome, 1e6, small_fraction = TRUE),
+  hcg(outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, small_fraction = TRUE),
   warning = function(w) {
     if (grepl("within themselves", conditionMessage(w))) {
       t28_warned <<- TRUE
@@ -794,15 +765,12 @@ t28_fit <- withCallingHandlers(
 t28_boot_fit <- list(theta = t28_fit$theta, y_hat = t28_fit$y_hat,
                      weights = rep(1, nrow(t28_d)))
 t28_err <- tryCatch({
-  hcg_bootstrap(t28_d$id, t28_d$recruiter_id, t28_d$degree, t28_d$outcome,
-                1e6, 2, fit = t28_boot_fit, small_fraction = TRUE)
+  rds_bootstrap(outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, n_samples = 2, fit = t28_boot_fit, small_fraction = TRUE)
   "no error"
 }, error = function(e) conditionMessage(e))
 t28_override <- tryCatch({
   set.seed(281)
-  length(hcg_bootstrap(t28_d$id, t28_d$recruiter_id, t28_d$degree,
-                       t28_d$outcome, 1e6, 2, fit = t28_boot_fit,
-                       small_fraction = TRUE, allow_unidentified = TRUE))
+  length(rds_bootstrap(outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, n_samples = 2, fit = t28_boot_fit, small_fraction = TRUE, allow_unidentified = TRUE))
 }, error = function(e) -1L)
 check("T28 dual degeneracy: estimator warns, bootstrap refuses",
       t28_warned && grepl("within themselves", t28_err) &&
@@ -853,7 +821,7 @@ t29_counts <- matrix(c(20, 6, 1,
                         3, 30, 9,
                         2, 11, 25), 3, 3, byrow = TRUE)
 t29_dbar <- c(5, 4, 3)
-t29_r2 <- RDS2:::reversible_theta_mle(t29_counts)
+t29_r2 <- RDS2:::hcg_transition(t29_counts)
 t29_s0 <- RDS2:::reversible_theta_seeded(t29_counts, c(0, 0, 0), t29_dbar)
 check("T29 seeded solver with W = 0 reproduces the (R2) fixed point",
       max(abs(t29_r2$theta - t29_s0$theta)) < 1e-9 &&
@@ -909,7 +877,7 @@ t32_fit <- RDS2:::reversible_theta_seeded(t32_counts, t32_W, t32_dbar)
 t32_gap <- seed_kkt_gap(t32_fit$flow, t32_counts, t32_W, t32_dbar)
 t32_y <- (t32_fit$row_flow / t32_dbar) / sum(t32_fit$row_flow / t32_dbar)
 t32_y0 <- local({
-  r2 <- RDS2:::reversible_theta_mle(t32_counts)
+  r2 <- RDS2:::hcg_transition(t32_counts)
   (r2$row_flow / t32_dbar) / sum(r2$row_flow / t32_dbar)
 })
 # The monotone line search converges this seed-heavy negative-denominator
@@ -976,8 +944,7 @@ t35_seed_pos <- t35_d$recruiter_id == "seed"
 t35_relative <- ifelse(t35_seed_pos, 0.1, NA)          # sums to 1: relative
 t35_warn <- tryCatch({
   withCallingHandlers(
-    hcg_small_fraction_estimate(t35_d$id, t35_d$recruiter_id, t35_d$degree,
-                                t35_d$outcome, seed_weights = t35_relative),
+    hcg_small_fraction(outcome = t35_d$outcome, id = t35_d$id, recruiter_id = t35_d$recruiter_id, degree = t35_d$degree, seed_weights = t35_relative),
     warning = function(w) {
       if (grepl("look relative", conditionMessage(w))) {
         invokeRestart("muffleWarning")
@@ -991,8 +958,7 @@ check("T35 relative weights (sum <= 1) warn and Kish-rescale to n_eff",
               if (!is.null(t35_warn)) t35_warn$seed_n_eff else NA))
 t35_expansion <- ifelse(t35_seed_pos, 300, NA)         # sums to 3000 >> 10
 t35_exp_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t35_d$id, t35_d$recruiter_id, t35_d$degree,
-                              t35_d$outcome, seed_weights = t35_expansion),
+  hcg_small_fraction(outcome = t35_d$outcome, id = t35_d$id, recruiter_id = t35_d$recruiter_id, degree = t35_d$degree, seed_weights = t35_expansion),
   warning = function(w) invokeRestart("muffleWarning")
 )
 check("T35 expansion weights (sum > n_seeds) warn and Kish-rescale",
@@ -1000,22 +966,17 @@ check("T35 expansion weights (sum > n_seeds) warn and Kish-rescale",
       sprintf("n_eff %.4f", t35_exp_fit$seed_n_eff))
 t35_bad_nonseed <- ifelse(t35_seed_pos, 1, 2)          # weights on non-seeds
 t35_err1 <- tryCatch({
-  hcg_small_fraction_estimate(t35_d$id, t35_d$recruiter_id, t35_d$degree,
-                              t35_d$outcome, seed_weights = t35_bad_nonseed)
+  hcg_small_fraction(outcome = t35_d$outcome, id = t35_d$id, recruiter_id = t35_d$recruiter_id, degree = t35_d$degree, seed_weights = t35_bad_nonseed)
   ""
 }, error = function(e) conditionMessage(e))
 t35_missing <- ifelse(t35_seed_pos, NA, NA)
 t35_missing[which(t35_seed_pos)[1]] <- 1               # only one seed weighted
 t35_err2 <- tryCatch({
-  hcg_small_fraction_estimate(t35_d$id, t35_d$recruiter_id, t35_d$degree,
-                              t35_d$outcome, seed_weights = t35_missing)
+  hcg_small_fraction(outcome = t35_d$outcome, id = t35_d$id, recruiter_id = t35_d$recruiter_id, degree = t35_d$degree, seed_weights = t35_missing)
   ""
 }, error = function(e) conditionMessage(e))
 t35_err3 <- tryCatch({
-  hcg_dual_estimate(t35_d$id, t35_d$recruiter_id, t35_d$degree,
-                    t35_d$outcome, population_size = 300,
-                    small_fraction = FALSE,
-                    seed_weights = ifelse(t35_seed_pos, 1, NA))
+  hcg(outcome = t35_d$outcome, id = t35_d$id, recruiter_id = t35_d$recruiter_id, degree = t35_d$degree, population_size = 300, small_fraction = FALSE, seed_weights = ifelse(t35_seed_pos, 1, NA))
   ""
 }, error = function(e) conditionMessage(e))
 # The finite path accepts seed weights since Step 3; t35_err3 must be "".
@@ -1028,8 +989,7 @@ t35_single <- simulate_hcg_m(group_size = c(2000, 1000),
 t35_sd <- t35_single$data
 t35_sw <- ifelse(t35_sd$recruiter_id == "seed", 5, NA)
 t35_single_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t35_sd$id, t35_sd$recruiter_id, t35_sd$degree,
-                              t35_sd$outcome, seed_weights = t35_sw),
+  hcg_small_fraction(outcome = t35_sd$outcome, id = t35_sd$id, recruiter_id = t35_sd$recruiter_id, degree = t35_sd$degree, seed_weights = t35_sw),
   warning = function(w) invokeRestart("muffleWarning")
 )
 check("T35 single seed: weight rescaled to effective size 1",
@@ -1124,7 +1084,7 @@ check("T37 augmented gradient (Eq.(4) + (S5)) matches numDeriv",
 
 # T37b: NULL and all-zero seed_tally give the identical hcg_transition_ml
 # fit (bit-identity of the unseeded path).
-t37_fs <- RDS2:::reversible_theta_mle(matrix(c(30, 8, 3, 9, 40, 6, 2, 7,
+t37_fs <- RDS2:::hcg_transition(matrix(c(30, 8, 3, 9, 40, 6, 2, 7,
                                                25), 3, 3, byrow = TRUE))$flow
 t37_null <- RDS2:::hcg_transition_ml(t37_fs, t18_rg, t18_cg, t18_dep,
                                      t18_md, 5000)
@@ -1169,11 +1129,8 @@ t38_sim <- simulate_hcg_m(round(2000 * (5:3) / sum(5:3)),
                           list(4:12, 3:9, 2:7), 0.5, 700L, 60L)
 t38_d <- t38_sim$data
 t38_sw <- ifelse(t38_d$recruiter_id == "seed", 1, NA)
-t38_f0 <- hcg_dual_estimate(t38_d$id, t38_d$recruiter_id, t38_d$degree,
-                            t38_d$outcome, 2000, small_fraction = FALSE)
-t38_f1 <- hcg_dual_estimate(t38_d$id, t38_d$recruiter_id, t38_d$degree,
-                            t38_d$outcome, 2000, small_fraction = FALSE,
-                            seed_weights = t38_sw)
+t38_f0 <- hcg(outcome = t38_d$outcome, id = t38_d$id, recruiter_id = t38_d$recruiter_id, degree = t38_d$degree, population_size = 2000, small_fraction = FALSE)
+t38_f1 <- hcg(outcome = t38_d$outcome, id = t38_d$id, recruiter_id = t38_d$recruiter_id, degree = t38_d$degree, population_size = 2000, small_fraction = FALSE, seed_weights = t38_sw)
 # T39: the PARAMETRIC seed redraw (SEED_WEIGHTS.md section 6.2; plan
 # Step 4). Replicate seed groups are drawn iid from fit$y_hat, degrees
 # come from the drawn group's fitted degree table, and slot weights stay
@@ -1189,16 +1146,12 @@ t39_d <- local({
 t39_sp <- t39_d$recruiter_id == "seed"
 t39_sw <- rep(NA_real_, nrow(t39_d)); t39_sw[t39_sp] <- t39_w_vals
 t39_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t39_d$id, t39_d$recruiter_id, t39_d$degree,
-                              t39_d$outcome, seed_weights = t39_sw),
+  hcg_small_fraction(outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, seed_weights = t39_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 t39_fit$weights <- rep(1, nrow(t39_d))
 t39_gof <- function(eng) {
   set.seed(392)
-  reps <- hcg_bootstrap(t39_d$id, t39_d$recruiter_id, t39_d$degree,
-                        t39_d$outcome, 1e5, 250L, fit = t39_fit,
-                        small_fraction = TRUE, engine = eng,
-                        seed_weights = t39_sw)
+  reps <- rds_bootstrap(outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, n_samples = 250L, fit = t39_fit, small_fraction = TRUE, engine = eng, seed_weights = t39_sw)
   drawn_groups <- unlist(lapply(reps, function(b)
     as.integer(b$outcome[t39_sp])))
   observed <- tabulate(drawn_groups, 2L)
@@ -1227,15 +1180,11 @@ check("T39 parametric seed redraw: groups ~ y_hat (GOF both engines)",
               t39_r$degree_ok, t39_cpp$degree_ok,
               t39_r$col_ok, t39_cpp$col_ok))
 t39_e1 <- tryCatch({
-  hcg_bootstrap(t39_d$id, t39_d$recruiter_id, t39_d$degree, t39_d$outcome,
-                1e5, 2L, fit = t39_fit, small_fraction = TRUE,
-                seed_groups = "yhat", seed_weights = t39_sw)
+  rds_bootstrap(outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, n_samples = 2L, fit = t39_fit, small_fraction = TRUE, seed_groups = "yhat", seed_weights = t39_sw)
   ""
 }, error = function(e) conditionMessage(e))
 t39_e2 <- tryCatch({
-  hcg_bootstrap(t39_d$id, t39_d$recruiter_id, t39_d$degree, t39_d$outcome,
-                1e5, 2L, fit = t39_fit, small_fraction = TRUE,
-                seed_weights = t39_w_vals)  # wrong length
+  rds_bootstrap(outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, n_samples = 2L, fit = t39_fit, small_fraction = TRUE, seed_weights = t39_w_vals)  # wrong length
   ""
 }, error = function(e) conditionMessage(e))
 check("T39 parametric seed redraw validation: yhat mode and length error",
@@ -1260,28 +1209,22 @@ t40_sp <- t40_d$recruiter_id == "seed"
 t40_sw <- rep(NA_real_, nrow(t40_d))
 t40_sw[t40_sp] <- rep(c(1, 2, 4), length.out = sum(t40_sp))  # heterogeneous
 t40_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t40_d$id, t40_d$recruiter_id, t40_d$degree,
-                              t40_d$outcome, seed_weights = t40_sw),
+  hcg_small_fraction(outcome = t40_d$outcome, id = t40_d$id, recruiter_id = t40_d$recruiter_id, degree = t40_d$degree, seed_weights = t40_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 # Everything is derived from the fit: an unseeded fit gives the standard
 # construction, a seeded fit the (S10) construction, and a fit with
 # population_size carries group_size (hence N) into the weights.
-t40_fit0 <- hcg_small_fraction_estimate(t40_d$id, t40_d$recruiter_id,
-                                        t40_d$degree, t40_d$outcome)
+t40_fit0 <- hcg_small_fraction(outcome = t40_d$outcome, id = t40_d$id, recruiter_id = t40_d$recruiter_id, degree = t40_d$degree)
 t40_fitN1 <- withCallingHandlers(
-  hcg_small_fraction_estimate(t40_d$id, t40_d$recruiter_id, t40_d$degree,
-                              t40_d$outcome, population_size = 1e5,
-                              seed_weights = t40_sw),
+  hcg_small_fraction(outcome = t40_d$outcome, id = t40_d$id, recruiter_id = t40_d$recruiter_id, degree = t40_d$degree, population_size = 1e5, seed_weights = t40_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 t40_fitN2 <- withCallingHandlers(
-  hcg_small_fraction_estimate(t40_d$id, t40_d$recruiter_id, t40_d$degree,
-                              t40_d$outcome, population_size = 1e6,
-                              seed_weights = t40_sw),
+  hcg_small_fraction(outcome = t40_d$outcome, id = t40_d$id, recruiter_id = t40_d$recruiter_id, degree = t40_d$degree, population_size = 1e6, seed_weights = t40_sw),
   warning = function(w) invokeRestart("muffleWarning"))
-t40_w0 <- hcg_sample_weights(t40_fit0)
-t40_w1 <- hcg_sample_weights(t40_fit)
-t40_wN1 <- hcg_sample_weights(t40_fitN1)
-t40_wN2 <- hcg_sample_weights(t40_fitN2)
+t40_w0 <- rds_weights(t40_fit0)
+t40_w1 <- rds_weights(t40_fit)
+t40_wN1 <- rds_weights(t40_fitN1)
+t40_wN2 <- rds_weights(t40_fitN2)
 t40_rel <- function(w) w$weights / sum(w$weights)
 t40_shares <- tapply(t40_w1$weights, t40_d$outcome, sum) /
   sum(t40_w1$weights)
@@ -1302,10 +1245,9 @@ check("T40 weights: N-free form matches N-form (Decision 1b cancellation)",
               max(abs(t40_rel(t40_w1) - t40_rel(t40_wN2)))))
 # invariance to w -> c*w (only relative seed weights matter)
 t40_fitc <- withCallingHandlers(
-  hcg_small_fraction_estimate(t40_d$id, t40_d$recruiter_id, t40_d$degree,
-                              t40_d$outcome, seed_weights = t40_sw * 37),
+  hcg_small_fraction(outcome = t40_d$outcome, id = t40_d$id, recruiter_id = t40_d$recruiter_id, degree = t40_d$degree, seed_weights = t40_sw * 37),
   warning = function(w) invokeRestart("muffleWarning"))
-t40_w1c <- hcg_sample_weights(t40_fitc)
+t40_w1c <- rds_weights(t40_fitc)
 check("T40 weights: invariant to seed-weight rescaling",
       max(abs(t40_rel(t40_w1c) - t40_rel(t40_w1))) < 1e-12)
 # multiplicity + design ordering, on a hand-built micro-example where the
@@ -1323,11 +1265,9 @@ t40_mi <- data.frame(
   stringsAsFactors = FALSE)
 t40_mi_sw <- c(1, 4, 2, NA, NA, NA, NA, NA)
 t40_mi_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t40_mi$id, t40_mi$recruiter_id,
-                              t40_mi$degree, t40_mi$outcome,
-                              seed_weights = t40_mi_sw),
+  hcg_small_fraction(outcome = t40_mi$outcome, id = t40_mi$id, recruiter_id = t40_mi$recruiter_id, degree = t40_mi$degree, seed_weights = t40_mi_sw),
   warning = function(w) invokeRestart("muffleWarning"))
-t40_mi_w <- hcg_sample_weights(t40_mi_fit)$weights
+t40_mi_w <- rds_weights(t40_mi_fit)$weights
 # rows: 1 = seed(g1,d5,w=1), 2 = seed(g1,d5,w=4), 4 = recruit(g1,d5);
 # seed mean w = 7/3, so w=1 < mean < w=4.
 check("T40 weights: seed weight monotone in w; brackets same-degree recruit",
@@ -1336,11 +1276,11 @@ check("T40 weights: seed weight monotone in w; brackets same-degree recruit",
       sprintf("seed w=1: %.3g < recruit: %.3g < seed w=4: %.3g",
               t40_mi_w[1], t40_mi_w[4], t40_mi_w[2]))
 # coverage sweep shrinks the seed stratum's mass share
-t40_wp <- hcg_sample_weights(t40_fit, coverage = 0.5)
+t40_wp <- rds_weights(t40_fit, coverage = 0.5)
 check("T40 weights: coverage sweep (phi = 0.5) shrinks seed mass share",
       all(t40_wp$seed_mass_share < t40_w1$seed_mass_share))
 # finite-population fit: ss method runs and calibrates
-t40_wss <- hcg_sample_weights(t38_f1)
+t40_wss <- rds_weights(t38_f1)
 t40_ss_shares <- tapply(t40_wss$weights, t38_d$outcome, sum) / 2000
 check("T40 weights: ss method auto-selected for finite fit, calibrates",
       t40_wss$method == "ss" &&
@@ -1350,7 +1290,7 @@ check("T40 weights: ss method auto-selected for finite fit, calibrates",
 
 # ---- T41: rds_seed_weights (ungrouped SS/VH; plan Step 5b) -- the m = 1
 # case of the section 6.4 construction. Keystone check: a single-group HCG
-# fit run through hcg_sample_weights must reproduce it.
+# fit run through rds_weights must reproduce it.
 set.seed(411)
 # hand-rolled single-group RDS (simulate_hcg_m does not support m = 1)
 t41_n <- 260L
@@ -1368,33 +1308,30 @@ t41_sw[t41_sp] <- rep(c(1, 2, 3), length.out = sum(t41_sp))
 t41_rel <- function(w) w / sum(w)
 # VH path vs m=1 small-fraction HCG
 t41_hfit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t41_d$id, t41_d$recruiter_id, t41_d$degree,
-                              t41_d$outcome, seed_weights = t41_sw),
+  hcg_small_fraction(outcome = t41_d$outcome, id = t41_d$id, recruiter_id = t41_d$recruiter_id, degree = t41_d$degree, seed_weights = t41_sw),
   warning = function(w) invokeRestart("muffleWarning"))
-t41_hw <- hcg_sample_weights(t41_hfit)$weights
-t41_rw <- rds_seed_weights(t41_d$degree, t41_sw)$weights
+t41_hw <- rds_weights(t41_hfit)$weights
+t41_rw <- rds_weights(t41_d$degree, t41_sw)$weights
 check("T41 VH path == m=1 HCG small-fraction weights",
       max(abs(t41_rel(t41_hw) - t41_rel(t41_rw))) < 1e-10,
       sprintf("max rel gap %.1e",
               max(abs(t41_rel(t41_hw) - t41_rel(t41_rw)))))
 # SS path vs m=1 finite-population HCG
 t41_hfit2 <- withCallingHandlers(
-  hcg_dual_estimate(t41_d$id, t41_d$recruiter_id, t41_d$degree,
-                    t41_d$outcome, 3000, small_fraction = FALSE,
-                    seed_weights = t41_sw),
+  hcg(outcome = t41_d$outcome, id = t41_d$id, recruiter_id = t41_d$recruiter_id, degree = t41_d$degree, population_size = 3000, small_fraction = FALSE, seed_weights = t41_sw),
   warning = function(w) invokeRestart("muffleWarning"))
-t41_hw2 <- hcg_sample_weights(t41_hfit2)$weights
-t41_rw2 <- rds_seed_weights(t41_d$degree, t41_sw,
+t41_hw2 <- rds_weights(t41_hfit2)$weights
+t41_rw2 <- rds_weights(t41_d$degree, t41_sw,
                             population_size = 3000)$weights
 check("T41 SS path == m=1 HCG finite-population weights",
       max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2))) < 1e-5,
       sprintf("max rel gap %.1e",
               max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2)))))
-t41_s1 <- rds_seed_weights(t41_d$degree, t41_sw)$seed_mass_share
-t41_cov <- rds_seed_weights(t41_d$degree, t41_sw,
+t41_s1 <- rds_weights(t41_d$degree, t41_sw)$seed_mass_share
+t41_cov <- rds_weights(t41_d$degree, t41_sw,
                             coverage = 0.5)$seed_mass_share
 t41_e1 <- tryCatch({
-  rds_seed_weights(t41_d$degree, rep(NA_real_, nrow(t41_d))); ""
+  rds_weights(t41_d$degree, rep(NA_real_, nrow(t41_d))); ""
 }, error = function(e) conditionMessage(e))
 check("T41 coverage knob and validation",
       t41_cov < t41_s1 && grepl("no seeds", t41_e1),
@@ -1415,8 +1352,7 @@ t42_d <- data.frame(
   stringsAsFactors = FALSE)
 t42_sw <- c(10, 10, .2, .2, .2, .2, .2, .2, NA)
 t42_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t42_d$id, t42_d$recruiter_id, t42_d$degree,
-                              t42_d$outcome, seed_weights = t42_sw),
+  hcg_small_fraction(outcome = t42_d$outcome, id = t42_d$id, recruiter_id = t42_d$recruiter_id, degree = t42_d$degree, seed_weights = t42_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 # direct numerical optimization of the augmented objective over the SAME
 # widened support (F15, F11, D22, D33, D44), independent implementation
@@ -1497,9 +1433,7 @@ t43_d1 <- t43_mk(t43_tab_ns, c(10, 10, 10))
 t43_sw1 <- rep(NA_real_, nrow(t43_d1))
 t43_sw1[t43_d1$recruiter_id == "s"] <- 1
 t43_f1 <- withCallingHandlers(
-  hcg_dual_estimate(t43_d1$id, t43_d1$recruiter_id, t43_d1$degree,
-                    t43_d1$outcome, 4000, small_fraction = FALSE,
-                    seed_weights = t43_sw1),
+  hcg(outcome = t43_d1$outcome, id = t43_d1$id, recruiter_id = t43_d1$recruiter_id, degree = t43_d1$degree, population_size = 4000, small_fraction = FALSE, seed_weights = t43_sw1),
   warning = function(w) invokeRestart("muffleWarning"))
 t43_tab_s <- matrix(c(0, 3, 1, 40, 120, 30, 20, 35, 80), 3, 3,
                     byrow = TRUE)                 # t_1. = 4 < 20 seeds
@@ -1507,9 +1441,7 @@ t43_d2 <- t43_mk(t43_tab_s, c(20, 5, 5))
 t43_sw2 <- rep(NA_real_, nrow(t43_d2))
 t43_sw2[t43_d2$recruiter_id == "s"] <- 1
 t43_f2 <- withCallingHandlers(
-  hcg_dual_estimate(t43_d2$id, t43_d2$recruiter_id, t43_d2$degree,
-                    t43_d2$outcome, 4000, small_fraction = FALSE,
-                    seed_weights = t43_sw2),
+  hcg(outcome = t43_d2$outcome, id = t43_d2$id, recruiter_id = t43_d2$recruiter_id, degree = t43_d2$degree, population_size = 4000, small_fraction = FALSE, seed_weights = t43_sw2),
   warning = function(w) invokeRestart("muffleWarning"))
 check("T43 finite branch: no-surplus diagonal collapses, surplus interior",
       t43_f1$converged &&
@@ -1609,7 +1541,7 @@ check("T44 unseeded path is bit-identical",
                                                c(5, 6, 7))$flow),
       "flow matrices identical")
 
-# ---- T45: hcg_bootstrap(parallel = , ncores = ). The serial default must
+# ---- T45: rds_bootstrap(parallel = , ncores = ). The serial default must
 # be untouched (every bit-identity contract above depends on it), and the
 # forked path must be reproducible under L'Ecuyer-CMRG, accumulate retries,
 # and re-raise a replicate's error as the original condition rather than
@@ -1619,12 +1551,12 @@ set.seed(4501)
 t45_sim <- simulate_hcg_m(c(700, 500), list(3:9, 3:9), 0.4, 260L, 40L)
 t45_d <- t45_sim$data
 t45_fit <- withCallingHandlers(
-  hcg_small_fraction_estimate(t45_d$id, t45_d$recruiter_id, t45_d$degree,
-                              t45_d$outcome),
+  hcg_small_fraction(outcome = t45_d$outcome, id = t45_d$id, recruiter_id = t45_d$recruiter_id, degree = t45_d$degree),
   warning = function(w) invokeRestart("muffleWarning"))
 t45_fit$weights <- rep(1, nrow(t45_d))
-t45_boot <- function(fun = function(b) mean(b$degree), ...) hcg_bootstrap(
-  t45_d$id, t45_d$recruiter_id, t45_d$degree, t45_d$outcome, 1200, 24L,
+t45_boot <- function(fun = function(b) mean(b$degree), ...) rds_bootstrap(
+  outcome = t45_d$outcome, id = t45_d$id, recruiter_id = t45_d$recruiter_id,
+  degree = t45_d$degree, population_size = 1200, n_samples = 24L,
   fit = t45_fit, fun = fun, small_fraction = TRUE, ...)
 
 set.seed(451); t45_default <- t45_boot()

@@ -34,14 +34,8 @@
 
 #' Per-subject sample weights from an HCG fit
 #'
-#' @param fit The HCG fit (from `hcg_small_fraction_estimate` or
-#'   `hcg_dual_estimate`). Self-contained: supplies the data it was run
-#'   on (`fit$data`), `y_hat` and `mean_degree`, `group_size` (fixes the
-#'   population size when present), and -- for fits that used
-#'   design-weighted seeds -- `seed_weights`, which switches on the
-#'   combined-inclusion construction. Finite-population fits
-#'   (`degree_fits` present) use the exact successive-sampling
-#'   recruitment channel; small-fraction fits the closed-form PPS limit.
+#' @param x The fitted model.
+#' @param ... Unused.
 #' @param coverage The assumed frame coverage phi = N_frame / N in
 #'   (0, 1]. The shipped assumption is 1 (full coverage); sweeping it
 #'   down scales the seeds' TLS inclusion up by 1/phi, shrinking the seed
@@ -55,7 +49,15 @@
 #'   `pi_seed_channel` (on the N-scaled relative scale when N is absent),
 #'   `is_seed`, and `seed_mass_share` -- each group's fraction of weight
 #'   mass on the seed stratum (a section 6.4 diagnostic).
-hcg_sample_weights <- function(fit, coverage = 1) {
+#' @examples
+#' data(rdsmadrona)
+#' fit <- hcg(disease, data = rdsmadrona, population_size = 1000)
+#' w <- rds_weights(fit)
+#' sum(w$weights)                        # calibrated to N
+#' tapply(w$weights, fit$data$outcome, sum)   # group mass = N * y_hat
+#' @export
+rds_weights.rds_fit <- function(x, coverage = 1, ...) {
+  fit <- x
   stopifnot(
     is.list(fit),
     all(c("y_hat", "mean_degree") %in% names(fit)),
@@ -125,7 +127,7 @@ hcg_sample_weights <- function(fit, coverage = 1) {
                                    levels = df$degree_value))
           counts <- pmax(counts - as.numeric(seed_tab), 1e-9)
         }
-        incl <- ss_weights(degree[members], df$degree_value, counts,
+        incl <- ss_inclusion_weights(degree[members], df$degree_value, counts,
                            n = n_recruit_by_group[g])
         pi_recruit_scaled[members] <- population_size / incl$weights
         next
