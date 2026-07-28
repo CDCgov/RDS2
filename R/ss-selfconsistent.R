@@ -23,7 +23,8 @@
 #' \code{RDS::gile.ss.weights}, solved as a damped fixed point instead of by
 #' a fixed odd number of undamped, simulation-noisy passes.
 #'
-#' Compared to \code{ss_degree_mle}: this estimator is design-based
+#' Compared to the retired per-group successive-sampling NPMLE: this
+#' estimator is design-based
 #' (per-class Hajek), not likelihood-based. It is the recommended choice for
 #' heavy-tailed degree distributions at small sampling fraction, where the
 #' NPMLE is downward-biased on mean degree because a large share of edge-end

@@ -100,54 +100,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// gile_incl
-List gile_incl(IntegerVector nbyclass, NumericVector size, NumericVector props2, int offby, int N, int K, int n, int samplesize, IntegerVector Nk);
-RcppExport SEXP _RDS2_gile_incl(SEXP nbyclassSEXP, SEXP sizeSEXP, SEXP props2SEXP, SEXP offbySEXP, SEXP NSEXP, SEXP KSEXP, SEXP nSEXP, SEXP samplesizeSEXP, SEXP NkSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< IntegerVector >::type nbyclass(nbyclassSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type size(sizeSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type props2(props2SEXP);
-    Rcpp::traits::input_parameter< int >::type offby(offbySEXP);
-    Rcpp::traits::input_parameter< int >::type N(NSEXP);
-    Rcpp::traits::input_parameter< int >::type K(KSEXP);
-    Rcpp::traits::input_parameter< int >::type n(nSEXP);
-    Rcpp::traits::input_parameter< int >::type samplesize(samplesizeSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type Nk(NkSEXP);
-    rcpp_result_gen = Rcpp::wrap(gile_incl(nbyclass, size, props2, offby, N, K, n, samplesize, Nk));
-    return rcpp_result_gen;
-END_RCPP
-}
-// rev_mle
-NumericMatrix rev_mle(NumericMatrix t, double tol, int maxit);
-RcppExport SEXP _RDS2_rev_mle(SEXP tSEXP, SEXP tolSEXP, SEXP maxitSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< NumericMatrix >::type t(tSEXP);
-    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
-    Rcpp::traits::input_parameter< int >::type maxit(maxitSEXP);
-    rcpp_result_gen = Rcpp::wrap(rev_mle(t, tol, maxit));
-    return rcpp_result_gen;
-END_RCPP
-}
-// ss_selection_loglik_cpp
-double ss_selection_loglik_cpp(const Rcpp::NumericVector& population_count, const Rcpp::NumericVector& degree_value, const Rcpp::NumericVector& sampled_count, const Rcpp::NumericVector& depletion_before, const Rcpp::NumericVector& offsets_flat, const Rcpp::IntegerVector& offsets_lengths);
-RcppExport SEXP _RDS2_ss_selection_loglik_cpp(SEXP population_countSEXP, SEXP degree_valueSEXP, SEXP sampled_countSEXP, SEXP depletion_beforeSEXP, SEXP offsets_flatSEXP, SEXP offsets_lengthsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type population_count(population_countSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type degree_value(degree_valueSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type sampled_count(sampled_countSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type depletion_before(depletion_beforeSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type offsets_flat(offsets_flatSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type offsets_lengths(offsets_lengthsSEXP);
-    rcpp_result_gen = Rcpp::wrap(ss_selection_loglik_cpp(population_count, degree_value, sampled_count, depletion_before, offsets_flat, offsets_lengths));
-    return rcpp_result_gen;
-END_RCPP
-}
 // ss_inclusion_mc
 NumericVector ss_inclusion_mc(NumericVector degree, IntegerVector count, int n, int replicates);
 RcppExport SEXP _RDS2_ss_inclusion_mc(SEXP degreeSEXP, SEXP countSEXP, SEXP nSEXP, SEXP replicatesSEXP) {
@@ -201,18 +153,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RDS2_hcg_boot_draw_cpp", (DL_FUNC) &_RDS2_hcg_boot_draw_cpp, 14},
     {"_RDS2_reversible_theta_mle_cpp", (DL_FUNC) &_RDS2_reversible_theta_mle_cpp, 3},
     {"_RDS2_reversible_theta_seeded_cpp", (DL_FUNC) &_RDS2_reversible_theta_seeded_cpp, 6},
-    {"_RDS2_gile_incl", (DL_FUNC) &_RDS2_gile_incl, 9},
-    {"_RDS2_rev_mle", (DL_FUNC) &_RDS2_rev_mle, 3},
-    {"_RDS2_ss_selection_loglik_cpp", (DL_FUNC) &_RDS2_ss_selection_loglik_cpp, 6},
     {"_RDS2_ss_inclusion_mc", (DL_FUNC) &_RDS2_ss_inclusion_mc, 4},
     {"_RDS2_ss_inclusion_normal", (DL_FUNC) &_RDS2_ss_inclusion_normal, 6},
     {"_RDS2_ss_inclusion_exact", (DL_FUNC) &_RDS2_ss_inclusion_exact, 6},
     {NULL, NULL, 0}
 };
 
-void register_legacy_c(DllInfo *dll);
 RcppExport void R_init_RDS2(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
-    register_legacy_c(dll);
 }

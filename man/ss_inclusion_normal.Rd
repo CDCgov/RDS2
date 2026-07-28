@@ -52,3 +52,4 @@ microseconds -- suitable inside a bootstrap. The count-below is a sum of ~N
 independent Bernoullis, so the approximation is excellent for populations
 of more than a few hundred.
 }
+\keyword{internal}

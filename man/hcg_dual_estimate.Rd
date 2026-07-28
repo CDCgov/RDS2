@@ -13,7 +13,6 @@ hcg_dual_estimate(
   small_fraction = NULL,
   tol = 1e-04,
   max_iterations = 100L,
-  degree_engine = c("selfconsistent", "mle"),
   start = NULL,
   verbose = FALSE,
   nodes = NULL,
@@ -40,19 +39,6 @@ prevalence estimate \code{y_hat} between successive outer iterations.}
 
 \item{max_iterations}{Cap on block alternations.}
 
-\item{degree_engine}{Block-B degree estimator. \code{"selfconsistent"}
-(default) solves Gile's estimating equation per group
-(\code{ss_selfconsistent}) -- design-based, never catastrophic in the
-contra_gile study (FINDINGS2.md), robust to heavy-tailed group degree
-distributions where the NPMLE is biased at small sampling fractions.
-\code{"mle"} uses the per-group successive-sampling NPMLE
-(\code{ss_degree_mle}, logslack solver), the previous engine. Differences
-between the two: the NPMLE models seed degrees as depleting-but-
-uninformative, while the self-consistent engine (like
-\code{RDS::gile.ss.weights}) treats all group members as the sample; and
-the NPMLE guarantees fitted edge-ends cover the sampled depletion,
-which the self-consistent engine restores via an explicit floor.}
-
 \item{start}{Optional warm start: a previous \code{hcg_dual_estimate} fit (its
 return value). Seeds the outer alternation with the fit's \code{y_hat},
 \code{mean_degree}, flow matrix (block A), and per-group degree counts
@@ -65,6 +51,11 @@ incompatible (e.g. different groups) are skipped individually and fall
 back to the cold defaults. Ignored on the small-fraction path (closed
 form).
 @param nodes integration nodes for ss_weights}
+
+\item{verbose}{If \code{TRUE}, report block-alternation progress.}
+
+\item{nodes}{Quadrature nodes passed through to the block-B degree fit
+(\code{ss_selfconsistent}); \code{NULL} uses its default.}
 
 \item{seed_weights}{Optional design weights for randomly selected seeds
 (see \code{hcg_small_fraction_estimate} for the contract and warnings).

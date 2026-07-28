@@ -10,7 +10,7 @@
 #' @param sample_degree Degrees of the sampled units (one per unit).
 #' @param population_degree Distinct degree values of the population classes.
 #' @param population_count Population count in each class (e.g. the `K` from
-#'   `ss_degree_mle` or `ss_selfconsistent`). May be real-valued: passed
+#'   `ss_selfconsistent`). May be real-valued: passed
 #'   through unrounded for `method = "normal"` (whose Normal/Edgeworth
 #'   cumulants are smooth in the counts); rounded to integers only for
 #'   `"exact"` (binomial convolution needs integer trials) and `"mc"`

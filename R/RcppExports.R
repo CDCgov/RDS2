@@ -21,26 +21,6 @@ reversible_theta_seeded_cpp <- function(counts, seed_tally_in, mean_degree, tol,
     .Call(`_RDS2_reversible_theta_seeded_cpp`, counts, seed_tally_in, mean_degree, tol, max_iterations, start)
 }
 
-#' Gile's SS inclusion probabilities (wrapper over the ported C routine)
-#'
-#' Calls the unmodified C implementation via .Call rather than .C, so the
-#' routine is registered by Rcpp along with everything else.
-gile_incl <- function(nbyclass, size, props2, offby, N, K, n, samplesize, Nk) {
-    .Call(`_RDS2_gile_incl`, nbyclass, size, props2, offby, N, K, n, samplesize, Nk)
-}
-
-#' Reversible (balance-constrained) MLE of the HCG flow matrix
-#'
-#' Fixed point (R2):  `F[k,l] <- (t[k,l]+t[l,k]) / (t[k,.]/f_k + t[l,.]/f_l)`
-#' New C++ code, living in the same package as the ported C above.
-rev_mle <- function(t, tol = 1e-13, maxit = 10000L) {
-    .Call(`_RDS2_rev_mle`, t, tol, maxit)
-}
-
-ss_selection_loglik_cpp <- function(population_count, degree_value, sampled_count, depletion_before, offsets_flat, offsets_lengths) {
-    .Call(`_RDS2_ss_selection_loglik_cpp`, population_count, degree_value, sampled_count, depletion_before, offsets_flat, offsets_lengths)
-}
-
 #' Successive-sampling inclusion probabilities by Monte Carlo
 #'
 #' @param degree Distinct degree (size) values, one per class.

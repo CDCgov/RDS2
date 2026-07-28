@@ -1,12 +1,22 @@
 Package: RDS2
 Type: Package
-Title: Demo -- Ported C (Gile) Alongside New Rcpp Code
+Title: Estimation for Respondent-Driven Sampling
 Version: 0.0.1
 Authors@R: person("Ian", "Fellows", role = c("aut","cre"), email = "ifellows@gmail.com")
-Description: Proof of concept that unmodified C ports and new Rcpp code coexist.
+Description: Prevalence estimation, weighting and variance estimation for
+    respondent-driven sampling (RDS) studies, built on the homophily
+    configuration graph (HCG) model. Provides a finite-population HCG
+    estimator that alternates a reversible transition-matrix fit with a
+    per-group successive-sampling degree fit, its small-sample-fraction
+    closed form, sample weights, and a parametric bootstrap that holds the
+    observed recruitment tree fixed.
 License: GPL-3
+Depends: R (>= 2.10)
 Imports: Rcpp, parallel
 LinkingTo: Rcpp, BH
+Suggests: testthat (>= 3.0.0), numDeriv
+Config/testthat/edition: 3
 Encoding: UTF-8
+LazyData: true
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.2

@@ -1,17 +1,23 @@
 useDynLib(RDS2, .registration = TRUE)
 importFrom(Rcpp, evalCpp)
 importFrom(stats, setNames)
-export(rev_mle, gile_incl)
-export(ss_degree_mle)
+
+# Estimators
+export(hcg_dual_estimate)
+export(hcg_small_fraction_estimate)
 export(ss_selfconsistent)
 export(reversible_theta_mle)
-export(hcg_small_fraction_estimate)
-export(hcg_dual_estimate)
-export(hcg_dual_estimate_joint)
-export(ss_inclusion_mc)
-export(ss_inclusion_exact)
-export(ss_inclusion_normal)
-export(ss_weights)
-export(hcg_bootstrap)
+
+# Weights
 export(hcg_sample_weights)
 export(rds_seed_weights)
+export(ss_weights)
+
+# Variance
+export(hcg_bootstrap)
+
+# Phase 0 removed: rev_mle and gile_incl (unused demo leftovers), ss_degree_mle
+# (the successive-sampling NPMLE) and hcg_dual_estimate_joint (which depended
+# on it). The inclusion-probability kernels ss_inclusion_normal / _exact / _mc
+# are retained but are now INTERNAL -- implementation detail of
+# ss_selfconsistent and ss_weights. Tests reach them via RDS2:::.

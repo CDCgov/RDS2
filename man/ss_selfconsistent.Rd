@@ -39,6 +39,9 @@ iterations; the default is far below statistical error.}
 \item{damping}{Initial damping factor in (0, 1]; adapted automatically
 (reduced when the residual grows, grown when it contracts).}
 
+\item{nodes}{Number of quadrature nodes for the \code{"normal"} inclusion
+kernel; \code{NULL} uses the kernel's default.}
+
 \item{start}{Optional warm start: per-class population counts aligned to
 \code{sort(unique(degrees))} (e.g. \code{population_count} from a previous fit of
 the same sample at a nearby population size — the block-B outer loop of
