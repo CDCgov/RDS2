@@ -140,8 +140,19 @@ test_that("summary reports deff and effective n", {
 test_that("summary works on an estimate with no bootstrap", {
   s <- summary(bs_est())
   expect_null(s$se)
-  expect_true(grepl("no confidence interval",
-                    paste(capture.output(print(s)), collapse = " ")))
+  # Prints the estimate and stops there: no se, no interval, and no nag
+  # telling the user to go and bootstrap.
+  out <- paste(capture.output(print(s)), collapse = " ")
+  expect_true(grepl("Estimate", out))
+  expect_false(grepl("confidence interval", out))
+  expect_false(grepl("deff", out))
+})
+
+test_that("print on an un-bootstrapped estimate does not nag", {
+  out <- paste(capture.output(print(bs_est())), collapse = " ")
+  expect_true(grepl("Prevalence", out))
+  expect_false(grepl("confidence interval", out))
+  expect_false(grepl("rds_bootstrap", out))
 })
 
 # ---- reproducibility (gap J) -----------------------------------------------

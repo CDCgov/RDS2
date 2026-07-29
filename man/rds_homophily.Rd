@@ -49,7 +49,7 @@ statistically meaningful one and the reason it is the default.
 }
 \examples{
 data(rdscascade100k)
-fit <- rds_estimate(factor(hiv), data = rdscascade100k,
+fit <- rds_estimate(hiv, data = rdscascade100k,
                     population_size = 1e5)$fit
 rds_homophily(fit)
 rds_homophily(fit, basis = "recruitment")

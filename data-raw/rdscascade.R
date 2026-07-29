@@ -247,12 +247,36 @@ build <- function(N, n_sample, activity, homophily, seed, span_days = 270) {
   day <- floor(cumsum(gaps))
   time <- as.Date("2024-03-04") + day
 
-  na_unless <- function(value, keep) ifelse(keep, value, NA_integer_)
-  hiv <- as.integer(is_positive[g])
-  diagnosed <- na_unless(as.integer(g >= 3L), hiv == 1L)
-  on_art <- na_unless(as.integer(g >= 4L), !is.na(diagnosed) & diagnosed == 1L)
-  suppressed <- na_unless(as.integer(g == 5L),
-                          !is.na(on_art) & on_art == 1L)
+  # Each indicator is NA exactly where the question does not apply, and the
+  # applicability rules are not all the same:
+  #
+  #   diagnosed  -- asked of everyone HIV+.
+  #   on_art     -- asked of the DIAGNOSED. You cannot be on treatment for a
+  #                 diagnosis you do not have.
+  #   suppressed -- measured on everyone HIV+, not only the treated. A viral
+  #                 load is drawn from every diagnosed patient in a real
+  #                 survey, and an untreated person is essentially never
+  #                 suppressed, so the answer is "No" rather than missing.
+  #                 (This also makes the third 95 report the way UNAIDS does:
+  #                 suppression among ALL people living with HIV, 0.9^3 =
+  #                 0.729 here, rather than among the treated subset.)
+  #
+  # Factors with labels, not 0/1 integers: rds_estimate() decides the estimand
+  # from the DECLARED TYPE, so a labelled factor asks for prevalences without
+  # a factor() wrapper at the call site, and prints as words. Affirmative level
+  # LAST in each pair -- that keeps the 0/1 semantics these replace, makes the
+  # binary diagnostic plots show the affirmative rather than its complement,
+  # and gives glm() the negative level as its reference.
+  yesno <- function(value, keep) {
+    factor(ifelse(keep, ifelse(value, "Yes", "No"), NA_character_),
+           levels = c("No", "Yes"))
+  }
+  is_pos <- is_positive[g]
+  hiv <- factor(ifelse(is_pos, "Positive", "Negative"),
+                levels = c("Negative", "Positive"))
+  diagnosed <- yesno(g >= 3L, is_pos)
+  on_art <- yesno(g >= 4L, g >= 3L)
+  suppressed <- yesno(g == 5L, is_pos)
 
   dat <- data.frame(
     id = as.character(idx),
@@ -356,12 +380,12 @@ pick_seed <- function(N, activity, homophily, sd, naive_mean, naive_sd,
   truth <- sum(shares[2:5])
   for (s in candidates) {
     built <- build(N, n_sample, activity, homophily, s)
-    if (abs(mean(built$data$hiv) - naive_mean) > naive_sd) next
+    if (abs(mean(built$data$hiv == "Positive") - naive_mean) > naive_sd) next
     est <- try(suppressMessages(suppressWarnings(
-      rds_estimate(factor(hiv), data = built$data, population_size = N))),
+      rds_estimate(hiv, data = built$data, population_size = N))),
       silent = TRUE)
     if (inherits(est, "try-error")) next
-    if (abs(est$estimate[["1"]] - truth) <= sd) return(s)
+    if (abs(est$estimate[["Positive"]] - truth) <= sd) return(s)
   }
   stop("no typical seed found for N = ", N)
 }

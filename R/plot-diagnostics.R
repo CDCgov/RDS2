@@ -148,7 +148,7 @@
 #' @seealso [rds_bottleneck_plot()], which asks the same question per seed.
 #' @examples
 #' data(rdscascade5000)
-#' rds_convergence_plot(factor(hiv), data = rdscascade5000,
+#' rds_convergence_plot(hiv, data = rdscascade5000,
 #'                      population_size = 5000, est_fun = "vh")
 #' @export
 rds_convergence_plot <- function(outcome, id, recruiter_id, degree, time,
@@ -205,7 +205,7 @@ rds_convergence_plot <- function(outcome, id, recruiter_id, degree, time,
 #' @seealso [rds_convergence_plot()] for the pooled version.
 #' @examples
 #' data(rdscascade5000)
-#' rds_bottleneck_plot(factor(hiv), data = rdscascade5000,
+#' rds_bottleneck_plot(hiv, data = rdscascade5000,
 #'                     population_size = 5000, est_fun = "vh")
 #' @export
 rds_bottleneck_plot <- function(outcome, id, recruiter_id, degree, time,
@@ -285,7 +285,7 @@ rds_bottleneck_plot <- function(outcome, id, recruiter_id, degree, time,
 #' below the nominal one, whatever the design effect says.
 #' @examples
 #' data(rdscascade5000)
-#' fit <- rds_estimate(factor(hiv), data = rdscascade5000,
+#' fit <- rds_estimate(hiv, data = rdscascade5000,
 #'                     population_size = 5000)$fit
 #' plot(fit)
 #' @export

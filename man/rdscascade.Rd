@@ -21,10 +21,15 @@ timestamps tie heavily -- the case where recruitment order needs the
 wave tiebreak, which \code{\link[=rds_estimate]{rds_estimate()}} applies automatically.}
 \item{age}{age in years, 18--70, negatively correlated with network
 size}
-\item{hiv}{1 if HIV positive (population share 0.4)}
-\item{diagnosed}{1 if diagnosed; \strong{\code{NA} for HIV-negative subjects}}
-\item{on_art}{1 if on antiretroviral therapy; \code{NA} unless diagnosed}
-\item{suppressed}{1 if virally suppressed; \code{NA} unless on ART}
+\item{hiv}{factor, \code{Negative}/\code{Positive} (population share 0.4
+positive)}
+\item{diagnosed}{factor, \code{No}/\code{Yes}; \strong{\code{NA} for HIV-negative subjects}}
+\item{on_art}{factor, \code{No}/\code{Yes}; \code{NA} unless diagnosed -- you cannot be
+on treatment for a diagnosis you do not have}
+\item{suppressed}{factor, \code{No}/\code{Yes}; \code{NA} only for HIV-negative
+subjects. Measured on everyone HIV+, treated or not: a viral load is
+drawn from every diagnosed patient in a real survey, and an untreated
+person is essentially never suppressed}
 \item{cascade}{all of the above as one five-level factor: \verb{HIV-},
 \code{HIV+ undiagnosed}, \verb{HIV+ diagnosed, no ART},
 \verb{HIV+ on ART, unsuppressed}, \verb{HIV+ on ART, suppressed}}
@@ -107,11 +112,22 @@ sampling standard deviation.
 0.9 conditional on the one before, giving population shares 0.6000 /
 0.0400 / 0.0360 / 0.0324 / 0.2916 across the five states.
 
-\strong{The conditional coding is deliberate.} \code{diagnosed}, \code{on_art} and
-\code{suppressed} are \code{NA} wherever the question does not apply, so each 95
-is a direct estimate: \code{rds_estimate(factor(suppressed), ...)} reports
-suppression \emph{among those on ART}, with the excluded-level machinery
-keeping the recruitment chains intact through the \code{NA} subjects.
+\strong{The conditional coding is deliberate, and the three rules differ.} Each
+indicator is \code{NA} exactly where the question does not apply, so each step
+of the cascade is a direct estimate with no subsetting:
+\code{rds_estimate(suppressed, data = d, population_size = N)} reports viral
+suppression among \strong{all} people living with HIV -- the UNAIDS reading,
+truth \code{0.9^3 = 0.729} here -- while \code{rds_estimate(on_art, ...)} conditions
+on the diagnosed and so uses fewer subjects. The excluded-level machinery
+keeps the recruitment chains intact through the \code{NA} subjects either way.
+
+\strong{The indicators are labelled factors}, so \code{rds_estimate()} reads them as
+categorical from the declared type with no \code{factor()} wrapper, and prints
+as words. The affirmative level is \strong{last} in each pair
+(\code{Negative}/\code{Positive}, \code{No}/\code{Yes}): that preserves the 0/1 semantics these
+replaced, makes the binary diagnostic plots show the affirmative rather
+than its complement, and gives \code{glm()} the negative level as its
+reference.
 
 \strong{Differential activity} makes the undiagnosed the best-connected group
 and the suppressed the least (among HIV+), so at the higher levels the
@@ -140,13 +156,16 @@ data(rdscascade10000)
 
 # The confound, and the correction: at high differential activity the
 # unweighted sample over-represents HIV+ subjects.
-mean(rdscascade10000$hiv)                       # naive, inflated
-rds_estimate(factor(hiv), data = rdscascade10000,
+mean(rdscascade10000$hiv == "Positive")         # naive, inflated
+rds_estimate(hiv, data = rdscascade10000,
              population_size = 10000)           # corrected (truth 0.40)
 
-# Each 95 estimated among exactly those it applies to (truth 0.90 each).
-rds_estimate(factor(suppressed), data = rdscascade10000,
-             population_size = 10000)
+# Each step of the cascade, among exactly those it applies to. No factor()
+# wrapper: the columns are already labelled factors.
+rds_estimate(diagnosed, data = rdscascade10000,
+             population_size = 10000)           # truth 0.90
+rds_estimate(suppressed, data = rdscascade10000,
+             population_size = 10000)           # truth 0.9^3 = 0.729
 }
 \seealso{
 \link{rdscascade_truth} for the exact population values.

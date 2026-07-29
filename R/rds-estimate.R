@@ -421,7 +421,6 @@ print.rds_estimate <- function(x, ...) {
     } else {
       cat("\nPrevalence:\n"); print(round(x$estimate, 4))
     }
-    cat("\n(no confidence interval; rds_bootstrap() adds one)\n")
   } else {
     cat(sprintf("  %d bootstrap replicates\n", x$n_samples))
     tab <- cbind(estimate = x$estimate, se = x$se,

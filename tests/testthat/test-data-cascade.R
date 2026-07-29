@@ -65,14 +65,37 @@ test_that("degrees are positive integers and age is in range", {
 
 # ---- the conditional coding --------------------------------------------------
 
-test_that("each cascade indicator is NA exactly where it does not apply", {
+test_that("the indicators are labelled factors with the affirmative last", {
+  # Affirmative level LAST: keeps the 0/1 semantics these replaced, makes the
+  # binary diagnostic plots show the affirmative rather than its complement,
+  # and gives glm() the negative level as reference.
   for (nm in cascade_names) {
     d <- get(nm)
-    expect_identical(is.na(d$diagnosed), d$hiv == 0L, info = nm)
-    expect_identical(is.na(d$on_art), is.na(d$diagnosed) | d$diagnosed == 0L,
-                     info = nm)
-    expect_identical(is.na(d$suppressed), is.na(d$on_art) | d$on_art == 0L,
-                     info = nm)
+    expect_identical(levels(d$hiv), c("Negative", "Positive"), info = nm)
+    for (v in c("diagnosed", "on_art", "suppressed")) {
+      expect_s3_class(d[[v]], "factor")
+      expect_identical(levels(d[[v]]), c("No", "Yes"), info = paste(nm, v))
+    }
+  }
+})
+
+test_that("each cascade indicator is NA exactly where it does not apply", {
+  # The three applicability rules are deliberately NOT the same:
+  #   diagnosed  -- asked of everyone HIV+
+  #   on_art     -- asked of the DIAGNOSED only
+  #   suppressed -- measured on everyone HIV+, treated or not, because a viral
+  #                 load is drawn from every diagnosed patient and an
+  #                 untreated person is essentially never suppressed
+  for (nm in cascade_names) {
+    d <- get(nm)
+    neg <- d$hiv == "Negative"
+    expect_identical(is.na(d$diagnosed), neg, info = nm)
+    expect_identical(is.na(d$on_art),
+                     is.na(d$diagnosed) | d$diagnosed == "No", info = nm)
+    expect_identical(is.na(d$suppressed), neg, info = nm)
+    # nobody untreated is suppressed
+    on <- !is.na(d$on_art) & d$on_art == "Yes"
+    expect_true(all(d$suppressed[!neg & !on] == "No"), info = nm)
   }
 })
 
@@ -80,21 +103,30 @@ test_that("the cascade factor and the indicator columns tell one story", {
   for (nm in cascade_names) {
     d <- get(nm)
     g <- as.integer(d$cascade)
-    expect_identical(d$hiv, as.integer(g >= 2L), info = nm)
-    expect_identical(d$diagnosed == 1L, ifelse(d$hiv == 1L, g >= 3L, NA),
-                     info = nm)
-    expect_identical(d$suppressed == 1L,
-                     ifelse(!is.na(d$on_art) & d$on_art == 1L, g == 5L, NA),
-                     info = nm)
+    expect_identical(d$hiv == "Positive", g >= 2L, info = nm)
+    expect_identical(d$diagnosed == "Yes",
+                     ifelse(g >= 2L, g >= 3L, NA), info = nm)
+    expect_identical(d$on_art == "Yes",
+                     ifelse(g >= 3L, g >= 4L, NA), info = nm)
+    expect_identical(d$suppressed == "Yes",
+                     ifelse(g >= 2L, g == 5L, NA), info = nm)
   }
 })
 
 test_that("estimating a conditional 95 excludes exactly the NA subjects", {
   d <- rdscascade10000
-  e <- suppressMessages(rds_estimate(factor(suppressed), data = d, time = seq_len(nrow(d)),
+  # No factor() wrapper: the column is already a labelled factor, so
+  # rds_estimate() reads it as categorical from the declared type.
+  e <- suppressMessages(rds_estimate(suppressed, data = d,
                                      population_size = 10000))
   expect_equal(e$n_excluded, sum(is.na(d$suppressed)))
   expect_identical(e$excluded, is.na(d$suppressed))
+  # suppression among ALL people living with HIV -- the UNAIDS reading, 0.9^3
+  expect_lt(abs(e$estimate[["Yes"]] - 0.9^3), 0.06)
+  # on_art conditions on the diagnosed, so it uses fewer subjects
+  e2 <- suppressMessages(rds_estimate(on_art, data = d,
+                                      population_size = 10000))
+  expect_lt(e2$n - e2$n_excluded, e$n - e$n_excluded)
 })
 
 # ---- the truth table ---------------------------------------------------------
@@ -169,10 +201,10 @@ test_that("the size-bias confound is visible where activity is high", {
   # The whole point of the family: at high differential activity the
   # unweighted sample is wrong by a wide margin, and the correction is worth
   # having. These are pinned generously -- the shipped draws sit near 0.55.
-  expect_gt(mean(rdscascade10000$hiv), truth + 0.10)
-  expect_gt(mean(rdscascade100k$hiv), truth + 0.10)
+  expect_gt(mean(rdscascade10000$hiv == "Positive"), truth + 0.10)
+  expect_gt(mean(rdscascade100k$hiv == "Positive"), truth + 0.10)
   # and absent by construction where activity is off
-  expect_lt(abs(mean(rdscascade1000$hiv) - truth), 0.05)
+  expect_lt(abs(mean(rdscascade1000$hiv == "Positive") - truth), 0.05)
 })
 
 test_that("homophily raises the design effect without touching the estimate", {
@@ -180,11 +212,11 @@ test_that("homophily raises the design effect without touching the estimate", {
   # is a variance property: it must show in deff and NOT in the point
   # estimate, which is why the scenario table needs both columns.
   fit_deff <- function(nm, N) {
-    e <- suppressMessages(rds_estimate(factor(hiv), data = get(nm), time = seq_len(nrow(get(nm))),
+    e <- suppressMessages(rds_estimate(hiv, data = get(nm), time = seq_len(nrow(get(nm))),
                                        population_size = N))
     set.seed(4); b <- suppressWarnings(rds_bootstrap(e, n_samples = 120))
     c(lam2 = sort(abs(eigen(e$fit$theta)$values), decreasing = TRUE)[2],
-      deff = b$deff[["1"]], est = e$estimate[["1"]])
+      deff = b$deff[["Positive"]], est = e$estimate[["Positive"]])
   }
   none <- fit_deff("rdscascade2500", 2500)      # homophily none
   mod  <- fit_deff("rdscascade100k", 1e5)       # homophily moderate
@@ -204,10 +236,10 @@ test_that("the HCG estimate recovers HIV prevalence on every dataset", {
            rdscascade100k = 0.0385)
   for (nm in cascade_names) {
     d <- get(nm)
-    e <- suppressMessages(rds_estimate(factor(hiv), data = d, time = seq_len(nrow(d)),
+    e <- suppressMessages(rds_estimate(hiv, data = d, time = seq_len(nrow(d)),
                                        population_size = cascade_N[[nm]]))
     truth <- sum(rdscascade_truth$share[rdscascade_truth$dataset == nm][-1])
-    expect_lt(abs(e$estimate[["1"]] - truth), sds[[nm]] + 1e-6, label = nm)
+    expect_lt(abs(e$estimate[["Positive"]] - truth), sds[[nm]] + 1e-6, label = nm)
   }
 })
 

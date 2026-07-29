@@ -55,7 +55,7 @@ answers is how early the series reaches it and whether it stays.
 }
 \examples{
 data(rdscascade5000)
-rds_convergence_plot(factor(hiv), data = rdscascade5000,
+rds_convergence_plot(hiv, data = rdscascade5000,
                      population_size = 5000, est_fun = "vh")
 }
 \references{

@@ -73,7 +73,7 @@ test_that("the tree plot renders, bare and with aesthetics", {
   renders(rds_tree_plot(id, recruiter_id, data = rdscascade5000))
   renders(rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
                         data = rdscascade5000))
-  renders(rds_tree_plot(id, recruiter_id, color = factor(hiv),
+  renders(rds_tree_plot(id, recruiter_id, color = hiv,
                         data = rdscascade5000))
 })
 
@@ -98,11 +98,11 @@ test_that("aesthetic labels come from the expression as written", {
 
 test_that("the sweep returns one row per level per evaluation point", {
   d <- rdscascade1000
-  sw <- RDS2:::.prefix_sweep(factor(d$hiv), d$id, d$recruiter_id, d$degree,
+  sw <- RDS2:::.prefix_sweep(d$hiv, d$id, d$recruiter_id, d$degree,
                              d$time, 1000, RDS2:::.sweep_estimator("vh"),
                              n_eval_points = 10)
   expect_true(all(c("n", "level", "value") %in% names(sw)))
-  expect_setequal(unique(sw$level), c("0", "1"))
+  expect_setequal(unique(sw$level), c("Negative", "Positive"))
   expect_lte(length(unique(sw$n)), 10L)
   expect_equal(max(sw$n), nrow(d))
 })
@@ -122,13 +122,14 @@ test_that("every prefix of the ordered sample is itself a valid forest", {
 
 test_that("the final sweep point equals the full-sample estimate", {
   d <- rdscascade1000
-  sw <- RDS2:::.prefix_sweep(factor(d$hiv), d$id, d$recruiter_id, d$degree,
+  sw <- RDS2:::.prefix_sweep(d$hiv, d$id, d$recruiter_id, d$degree,
                              d$time, 1000, RDS2:::.sweep_estimator("hcg"),
                              n_eval_points = 3)
-  full <- suppressMessages(rds_estimate(factor(hiv), data = d, time = time,
+  full <- suppressMessages(rds_estimate(hiv, data = d, time = time,
                                         population_size = 1000))$estimate
   last <- sw[sw$n == max(sw$n), ]
-  expect_equal(last$value[last$level == "1"], unname(full[["1"]]))
+  expect_equal(last$value[last$level == "Positive"],
+               unname(full[["Positive"]]))
 })
 
 test_that("a custom est_fun is accepted", {
@@ -136,7 +137,7 @@ test_that("a custom est_fun is accepted", {
   fn <- function(outcome, id, recruiter_id, degree, time, population_size) {
     c(mean_degree = mean(degree))
   }
-  sw <- RDS2:::.prefix_sweep(factor(d$hiv), d$id, d$recruiter_id, d$degree,
+  sw <- RDS2:::.prefix_sweep(d$hiv, d$id, d$recruiter_id, d$degree,
                              d$time, 1000, fn, n_eval_points = 5)
   expect_setequal(unique(sw$level), "mean_degree")
 })
@@ -159,9 +160,9 @@ test_that("three or more levels are kept whole", {
 # ---- convergence and bottleneck --------------------------------------------
 
 test_that("the convergence plot renders for both estimators", {
-  renders(rds_convergence_plot(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+  renders(rds_convergence_plot(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                population_size = 5000, est_fun = "vh"))
-  renders(rds_convergence_plot(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+  renders(rds_convergence_plot(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                population_size = 5000, est_fun = "hcg",
                                n_eval_points = 5))
 })
@@ -169,7 +170,7 @@ test_that("the convergence plot renders for both estimators", {
 test_that("a multi-level outcome facets, a binary one does not", {
   p_many <- rds_convergence_plot(cascade, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                  population_size = 5000, est_fun = "vh")
-  p_two <- rds_convergence_plot(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+  p_two <- rds_convergence_plot(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                 population_size = 5000, est_fun = "vh")
   renders(p_many); renders(p_two)
   expect_s3_class(p_many$facet, "FacetWrap")
@@ -183,7 +184,7 @@ test_that("a continuous outcome renders", {
 
 test_that("the bottleneck plot renders and colours by seed", {
   p <- suppressMessages(rds_bottleneck_plot(
-    factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)), population_size = 5000,
+    hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)), population_size = 5000,
     est_fun = "vh"))
   renders(p)
   expect_true("colour" %in% names(p$mapping))
@@ -191,11 +192,11 @@ test_that("the bottleneck plot renders and colours by seed", {
 
 test_that("both plots require time rather than falling back to wave", {
   d <- rdscascade5000
-  expect_error(rds_convergence_plot(factor(d$hiv), id = d$id,
+  expect_error(rds_convergence_plot(d$hiv, id = d$id,
                                     recruiter_id = d$recruiter_id,
                                     degree = d$degree),
                "requires `time`")
-  expect_error(rds_bottleneck_plot(factor(d$hiv), id = d$id,
+  expect_error(rds_bottleneck_plot(d$hiv, id = d$id,
                                    recruiter_id = d$recruiter_id,
                                    degree = d$degree),
                "requires `time`")
@@ -203,14 +204,14 @@ test_that("both plots require time rather than falling back to wave", {
 
 test_that("the bottleneck plot refuses when no chain is long enough", {
   expect_error(
-    suppressMessages(rds_bottleneck_plot(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+    suppressMessages(rds_bottleneck_plot(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                          population_size = 5000,
                                          est_fun = "vh", min_chain = 10000)),
     "no chain has at least")
 })
 
 test_that("short chains are dropped with a message naming how many", {
-  expect_message(rds_bottleneck_plot(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+  expect_message(rds_bottleneck_plot(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                      population_size = 5000, est_fun = "vh",
                                      min_chain = 60),
                  "seed\\(s\\) dropped")
@@ -219,7 +220,7 @@ test_that("short chains are dropped with a message naming how many", {
 # ---- plot.rds_fit ----------------------------------------------------------
 
 test_that("plot.rds_fit renders four panels", {
-  fit <- suppressMessages(rds_estimate(factor(hiv), data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
+  fit <- suppressMessages(rds_estimate(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
                                        population_size = 5000))$fit
   p <- plot(fit)
   renders(p)

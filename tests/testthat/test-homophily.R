@@ -70,7 +70,7 @@ test_that("a group that recruited nobody gets NA, not a divide-by-zero", {
 
 hom_fit <- function(nm) {
   N <- rdscascade_truth$N[rdscascade_truth$dataset == nm][1]
-  suppressMessages(rds_estimate(factor(hiv), data = get(nm), time = seq_len(nrow(get(nm))),
+  suppressMessages(rds_estimate(hiv, data = get(nm), time = seq_len(nrow(get(nm))),
                                 population_size = N))$fit
 }
 
@@ -158,9 +158,9 @@ test_that("the observed ordering matches the generating gradient", {
 })
 
 test_that("the model bases correct the sample's size bias downward", {
-  obs <- rds_differential_activity(degree, factor(hiv),
+  obs <- rds_differential_activity(degree, hiv,
                                    data = rdscascade10000)
-  hcg <- rds_differential_activity(degree, factor(hiv),
+  hcg <- rds_differential_activity(degree, hiv,
                                    data = rdscascade10000, method = "hcg",
                                    population_size = 10000)
   # RDS samples proportional to degree, so the raw sample mean degree is
@@ -171,12 +171,12 @@ test_that("the model bases correct the sample's size bias downward", {
 })
 
 test_that("the ss basis works and needs a population size", {
-  ss <- rds_differential_activity(degree, factor(hiv), data = rdscascade10000,
+  ss <- rds_differential_activity(degree, hiv, data = rdscascade10000,
                                   method = "ss", population_size = 10000)
   expect_equal(ss$method, "ss")
   expect_length(ss$mean_degree, 2L)
   expect_true(all(ss$mean_degree > 0))
-  expect_error(rds_differential_activity(degree, factor(hiv),
+  expect_error(rds_differential_activity(degree, hiv,
                                          data = rdscascade10000,
                                          method = "ss"),
                "needs a `population_size`")

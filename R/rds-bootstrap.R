@@ -455,7 +455,6 @@ print.summary.rds_estimate <- function(x, ...) {
   cat("\n")
   if (is.null(x$se)) {
     cat("\nEstimate:\n"); print(round(x$estimate, 4))
-    cat("\n(no confidence interval; rds_bootstrap() adds one)\n")
     return(invisible(x))
   }
   tab <- cbind(estimate = x$estimate, se = x$se, lower = x$ci[, 1],

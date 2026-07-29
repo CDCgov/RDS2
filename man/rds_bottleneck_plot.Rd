@@ -51,7 +51,7 @@ has not mixed, whatever the pooled estimate looks like.
 }
 \examples{
 data(rdscascade5000)
-rds_bottleneck_plot(factor(hiv), data = rdscascade5000,
+rds_bottleneck_plot(hiv, data = rdscascade5000,
                     population_size = 5000, est_fun = "vh")
 }
 \references{

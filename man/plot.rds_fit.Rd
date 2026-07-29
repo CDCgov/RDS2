@@ -28,7 +28,7 @@ below the nominal one, whatever the design effect says.
 }
 \examples{
 data(rdscascade5000)
-fit <- rds_estimate(factor(hiv), data = rdscascade5000,
+fit <- rds_estimate(hiv, data = rdscascade5000,
                     population_size = 5000)$fit
 plot(fit)
 }
