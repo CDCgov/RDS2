@@ -11,12 +11,11 @@ dat <- data.frame(id = as.character(1:4),
 
 # A stand-in with the same shape as the real entry points.
 f <- function(outcome, id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
   m <- c(id = missing(id), recruiter_id = missing(recruiter_id))
-  list(outcome = RDS2:::.getvar(substitute(outcome), data, .e, "outcome"),
-       id = RDS2:::.getvar(if (m[["id"]]) NULL else substitute(id), data, .e, "id"),
+  list(outcome = RDS2:::.getvar(rlang::enquo(outcome), data, "outcome"),
+       id = RDS2:::.getvar(if (m[["id"]]) NULL else rlang::enquo(id), data, "id"),
        rid = RDS2:::.getvar(if (m[["recruiter_id"]]) NULL else
-                            substitute(recruiter_id), data, .e, "recruiter_id"))
+                            rlang::enquo(recruiter_id), data, "recruiter_id"))
 }
 
 test_that("bare names resolve against data", {
@@ -81,17 +80,83 @@ test_that("a missing argument with no data at all errors", {
 
 test_that("a non-list data is rejected with a diagnosis, not a frame error", {
   # 3000 landing in `data` is what happens when a caller passes arguments
-  # positionally against a changed signature; eval() would otherwise read it
-  # as a frame index and report "not that many frames on the stack".
-  expect_error(RDS2:::.getvar(quote(x), 3000, parent.frame(), "x"),
-               "must be a data frame or list")
-  expect_error(RDS2:::.getvar(quote(x), 3000, parent.frame(), "x"),
-               "positionally")
+  # positionally against a changed signature; the mask builder would otherwise
+  # report a subsetting failure that names neither the argument nor the cause.
+  q <- rlang::new_quosure(quote(x), environment())
+  expect_error(RDS2:::.getvar(q, 3000, "x"), "must be a data frame or list")
+  expect_error(RDS2:::.getvar(q, 3000, "x"), "positionally")
 })
 
 test_that("a list works as data, not only a data frame", {
-  out <- RDS2:::.getvar(quote(a), list(a = 1:3), parent.frame(), "a")
+  out <- RDS2:::.getvar(rlang::new_quosure(quote(a), environment()),
+                        list(a = 1:3), "a")
   expect_equal(out, 1:3)
+})
+
+# ---- tidy evaluation -------------------------------------------------------
+#
+# Column arguments are captured with enquo() and resolved with eval_tidy(), so
+# the package speaks the same NSE dialect as dplyr and ggplot2. Masking is the
+# default -- a column shadows a caller variable, as tested above -- and these
+# are the spellings that override it when that is not what was meant.
+
+test_that(".data$col forces the data mask", {
+  gender <- c("SHOULD", "NOT", "BE", "USED")
+  expect_equal(f(.data$gender, data = dat)$outcome, dat$gender)
+})
+
+test_that(".data$ errors on a column that does not exist", {
+  # A bare misspelling silently falls through to the caller and can pick up an
+  # unrelated object; .data$ cannot, which is the point of using it.
+  expect_error(f(.data$gendre, data = dat), "not found in")
+})
+
+test_that(".env$x forces the calling environment past a shadowing column", {
+  d2 <- dat
+  d2$x <- 1                                  # would mask a caller `x`
+  x <- dat$gender
+  expect_equal(f(.env$x, data = d2)$outcome, dat$gender)
+})
+
+test_that("a bare name IS masked by a shadowing column (the documented default)", {
+  # The hazard .env$ exists to answer: this is not a bug, it is data masking,
+  # and it is why the remedy above is documented.
+  d2 <- dat
+  d2$x <- rep(1, 4)
+  x <- dat$gender
+  expect_equal(f(x, data = d2)$outcome, rep(1, 4))
+})
+
+test_that(".data[[v]] is immune to a column named v; dat[[v]] is not", {
+  d2 <- dat
+  d2$v <- rep(1, 4)                          # collides with the index variable
+  v <- "gender"
+  expect_equal(f(.data[[v]], data = d2)$outcome, dat$gender)
+  # The unguarded spelling resolves `v` to the column and fails. Loudly, at
+  # least: any column is length nrow, so `[[` cannot silently succeed.
+  expect_error(f(d2[[v]], data = d2), "recursive indexing")
+})
+
+test_that("!!x injects the value rather than double-negating it", {
+  # The trap that makes enquo() mandatory: new_quosure(substitute(x)) never
+  # sees `!!`, so it would read this as !(!x) and return a logical vector.
+  x <- dat$degree
+  out <- f(!!x, data = dat)$outcome
+  expect_equal(out, dat$degree)
+  expect_false(is.logical(out))
+})
+
+test_that("a quosure carries its environment through a wrapper", {
+  # substitute() loses the caller's frame one level up; a quosure does not.
+  wrap <- function(dd, val) f(!!val, dd$id, dd$recruiter_id)$outcome
+  expect_equal(wrap(dat, dat$gender), dat$gender)
+})
+
+test_that("the excluded reserved level survives .data$ resolution", {
+  # The pronoun must not change what the outcome IS -- only where it is found.
+  d2 <- dat
+  d2$gender[2] <- NA
+  expect_identical(f(.data$gender, data = d2)$outcome, d2$gender)
 })
 
 # ---- .check_dots / .dot ---------------------------------------------------

@@ -57,11 +57,10 @@
 #' @export
 rid_from_coupons <- function(subject_id, subject_coupon, coupons,
                              data = NULL, seed_id = "seed") {
-  .e <- parent.frame()
-  subject_id <- .getvar(substitute(subject_id), data, .e, "id", "subject_id")
-  subject_coupon <- .getvar(substitute(subject_coupon), data, .e,
+  subject_id <- .getvar(enquo(subject_id), data, "id", "subject_id")
+  subject_coupon <- .getvar(enquo(subject_coupon), data,
                             "subject_coupon")
-  coupon_cols <- .coupon_columns(substitute(coupons), data, .e)
+  coupon_cols <- .coupon_columns(enquo(coupons), data)
 
   ids <- as.character(subject_id)
   n <- length(ids)
@@ -134,9 +133,15 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
 # before any of the branches below were reached. And evaluating it whole in
 # `data` would succeed but concatenate the columns into one long vector,
 # destroying exactly the structure this function exists to recover.
-.coupon_columns <- function(sym, data, env) {
+.coupon_columns <- function(quo, data) {
+  # Re-splitting an already-captured expression, so the parts are rewrapped
+  # with new_quosure() rather than enquo(): enquo() expanded any `!!` at the
+  # call site, so what is left here is unquote-free by construction.
+  sym <- rlang::quo_get_expr(quo)
+  env <- rlang::quo_get_env(quo)
+  part <- function(p) .mask_eval(rlang::new_quosure(p, env), data)
   if (is.call(sym) && identical(sym[[1]], as.name("c"))) {
-    vals <- lapply(as.list(sym)[-1], function(p) eval(p, data, env))
+    vals <- lapply(as.list(sym)[-1], part)
     # Every element a single string: this is c("coupon1", "coupon2") naming
     # columns, which is distinguishable from c(coupon1, coupon2) only here,
     # since both are calls to `c`. A study with one subject per coupon column
@@ -159,7 +164,7 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
     return(vals)
   }
 
-  value <- eval(sym, data, env)
+  value <- .mask_eval(quo, data)
   if (is.matrix(value)) {
     return(lapply(seq_len(ncol(value)), function(j) value[, j]))
   }

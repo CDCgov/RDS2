@@ -28,9 +28,8 @@
 #' rds_validate_tree(id, recruiter_id, data = rdsmadrona)
 #' @export
 rds_validate_tree <- function(id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
-  id <- .getvar(substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(substitute(recruiter_id), data, .e, "recruiter_id")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
   .validate_tree(id, recruiter_id)
 }
 
@@ -99,9 +98,8 @@ rds_validate_tree <- function(id, recruiter_id, data = NULL) {
 #' table(rds_wave(id, recruiter_id, data = rdsmadrona))
 #' @export
 rds_wave <- function(id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
-  id <- .getvar(substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(substitute(recruiter_id), data, .e, "recruiter_id")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
   .tree_wave(id, recruiter_id)
 }
 
@@ -132,9 +130,8 @@ rds_wave <- function(id, recruiter_id, data = NULL) {
 #' table(rds_n_recruits(id, recruiter_id, data = rdsmadrona))
 #' @export
 rds_n_recruits <- function(id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
-  id <- .getvar(substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(substitute(recruiter_id), data, .e, "recruiter_id")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
   .tree_n_recruits(id, recruiter_id)
 }
 
@@ -153,9 +150,8 @@ rds_n_recruits <- function(id, recruiter_id, data = NULL) {
 #' length(unique(rds_seed_id(id, recruiter_id, data = rdsmadrona)))
 #' @export
 rds_seed_id <- function(id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
-  id <- .getvar(substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(substitute(recruiter_id), data, .e, "recruiter_id")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
   .tree_seed_id(id, recruiter_id)
 }
 
@@ -194,10 +190,9 @@ rds_seed_id <- function(id, recruiter_id, data = NULL) {
 #' attr(d, "n_raised")
 #' @export
 condition_degree <- function(degree, id, recruiter_id, data = NULL) {
-  .e <- parent.frame()
-  degree <- .getvar(substitute(degree), data, .e, "degree")
-  id <- .getvar(substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(substitute(recruiter_id), data, .e, "recruiter_id")
+  degree <- .getvar(enquo(degree), data, "degree")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
   .validate_tree(id, recruiter_id)
   floor_deg <- .tree_n_recruits(id, recruiter_id) +
     as.integer(!is.na(.parent_index(id, recruiter_id)))

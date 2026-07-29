@@ -3,5 +3,5 @@
 #' @importFrom Rcpp evalCpp
 #' @importFrom stats setNames coef weights var median quantile approx
 #' @importFrom stats confint sd qnorm
-#' @importFrom rlang .data
+#' @importFrom rlang .data .env enquo
 "_PACKAGE"

@@ -1,14 +1,14 @@
 # Argument resolution.
 #
-# Every argument that names a per-subject column is resolved as
-#   eval(substitute(arg), data, parent.frame())
-# so a bare column name, an extracted vector, and a computed expression are
-# all the same call:
+# Every argument that names a per-subject column is captured with
+# rlang::enquo() and resolved with rlang::eval_tidy() against `data`, so a bare
+# column name, an extracted vector, and a computed expression are all the same
+# call:
 #
 #   hcg(gender, data = dat, population_size = 5000)      # conventional columns
 #   hcg(gender, id = SER, degree = NETWORK, data = dat)  # names differ
 #   hcg(dat$gender, dat$id, dat$recruiter_id, dat$degree)  # no data= at all
-#   hcg(dat[[v]], data = dat)                            # programmatic
+#   hcg(.data[[v]], data = dat)                          # programmatic
 #
 # This is one rule, not two APIs: when `data` is absent, or the name is not a
 # column of it, evaluation falls through to the caller, which is exactly the
@@ -16,25 +16,64 @@
 # respondent columns (hcg_transition, ss_inclusion_weights, the inclusion
 # kernels) get no `data` argument at all.
 #
+# WHY TIDY EVALUATION RATHER THAN base eval(expr, data, env)
+#
+# Data masking searches `data` FIRST, so a column shadows a caller variable of
+# the same name. That is deliberate -- the point of `data = dat` is that
+# `gender` means the column -- and it is what dplyr and ggplot2 do. The problem
+# is not the default, it is that base eval() gives the user no way to override
+# it, so a collision had no remedy at all:
+#
+#   dat$v <- 1; v <- "gender"; hcg(dat[[v]], data = dat)   # cryptic error
+#   x <- dat$gender; dat$x <- 1; hcg(x, data = dat)        # SILENTLY wrong
+#
+# Tidy evaluation supplies the spellings that say which one was meant, and they
+# are the ones a tidyverse user already knows:
+#
+#   .data$gender   the column, always; errors if there is no such column
+#   .env$gender    the caller's variable, always
+#   .data[[v]]     the column named by the caller's `v` -- immune, because
+#                  rlang evaluates a pronoun subscript outside the mask
+#   !!gender       inject the caller's value before evaluation
+#
+# Capture must be enquo(), never substitute(). `!!` is expanded when an
+# expression is CAPTURED, so new_quosure(substitute(x), env) has already lost
+# it and reads `!!x` as double negation -- silently returning a logical vector
+# rather than the injected value. (rlang::expr_interp() would expand it after
+# the fact, but is deprecated in favour of inject().) Quosures also carry their
+# own environment, which is why the helpers below need no `env` argument and
+# why passing one down through a wrapper is safe.
+#
 # Required-but-inferrable arguments carry NO default -- writing `= NULL` would
 # advertise them as optional when they are not. They are detected with
 # missing() and fall back to a same-named column of `data`. (A self-referential
 # default such as `function(id = id)` cannot be used: R raises "recursive
 # default argument reference".)
 
-# Resolve one argument. `sym` is substitute(arg), or NULL when the caller did
-# not supply it; `col` is the conventional column name to fall back to.
-.getvar <- function(sym, data, env, col, arg = col) {
-  # `data` sitting where a vector was meant is the failure mode when a caller
-  # passes arguments positionally against a changed signature. Left to eval(),
-  # a numeric `data` is read as a frame index and the error is the useless
-  # "not that many frames on the stack".
+# Evaluate one captured column expression against `data`. Centralized so the
+# NSE dialect is defined in exactly one place.
+.mask_eval <- function(quo, data) {
+  rlang::eval_tidy(quo, data = data)
+}
+
+# `data` sitting where a vector was meant is the failure mode when a caller
+# passes arguments positionally against a changed signature. Left to the mask
+# builder, a numeric `data` reports "Must subset the data pronoun" or similar,
+# which names neither the argument nor the cause.
+.check_data <- function(data) {
   if (!is.null(data) && !is.data.frame(data) && !is.list(data)) {
     stop(sprintf(
       "`data` must be a data frame or list, not %s. Did an argument get passed positionally into `data`?",
       class(data)[1]), call. = FALSE)
   }
-  if (is.null(sym)) {
+  invisible(TRUE)
+}
+
+# Resolve one argument. `quo` is enquo(arg), or NULL when the caller did not
+# supply it; `col` is the conventional column name to fall back to.
+.getvar <- function(quo, data, col, arg = col) {
+  .check_data(data)
+  if (is.null(quo)) {
     if (is.null(data) || !col %in% names(data)) {
       stop(sprintf(
         "`%s` was not supplied and `data` %s. Pass it directly (%s = <vector>), name the column (%s = <column>), or supply a `data` with a '%s' column.",
@@ -45,7 +84,7 @@
     }
     return(data[[col]])
   }
-  eval(sym, data, env)
+  .mask_eval(quo, data)
 }
 
 # The optional counterpart of .getvar(): resolve a same-named column of `data`
@@ -56,12 +95,12 @@
 # -- where absence has a defined meaning (fall back to wave) rather than being
 # a mistake. Keeping it separate from .getvar() keeps that distinction
 # explicit: .getvar() is for things whose absence is an error.
-.optvar <- function(sym, data, env, col, supplied) {
+.optvar <- function(quo, data, col, supplied) {
   if (!supplied) {
     if (!is.null(data) && col %in% names(data)) return(data[[col]])
     return(NULL)
   }
-  eval(sym, data, env)
+  .mask_eval(quo, data)
 }
 
 # Guard for functions carrying `...` for internal/testing options. A bare

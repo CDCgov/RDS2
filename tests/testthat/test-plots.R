@@ -88,10 +88,18 @@ test_that("the tree plot validates the tree", {
 })
 
 test_that("aesthetic labels come from the expression as written", {
-  expect_equal(RDS2:::.arg_label(quote(cascade)), "cascade")
-  expect_equal(RDS2:::.arg_label(quote(factor(hiv))), "factor(hiv)")
+  q <- function(e) rlang::new_quosure(e, environment())
+  expect_equal(RDS2:::.arg_label(q(quote(cascade))), "cascade")
+  expect_equal(RDS2:::.arg_label(q(quote(factor(hiv)))), "factor(hiv)")
   expect_null(RDS2:::.arg_label(NULL))
-  expect_null(RDS2:::.arg_label(quote(NULL)))
+  expect_null(RDS2:::.arg_label(q(quote(NULL))))
+  # rlang::as_label() strips the `.data` pronoun, so a legend reads "hiv"
+  # rather than ".data$hiv". That is why the label goes through as_label()
+  # instead of deparse(), which would print the plumbing into the plot.
+  expect_equal(RDS2:::.arg_label(q(quote(.data$hiv))), "hiv")
+  expect_equal(RDS2:::.arg_label(q(quote(.data[["hiv"]]))), "hiv")
+  # `.env$` is not stripped -- it names a caller variable, not a column.
+  expect_equal(RDS2:::.arg_label(q(quote(.env$x))), ".env$x")
 })
 
 # ---- the prefix sweep ------------------------------------------------------

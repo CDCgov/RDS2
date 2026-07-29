@@ -144,6 +144,9 @@ shorter forms possible: each column argument is evaluated **inside `data`
 first, then in the calling environment**. So a bare column name, an extracted
 vector, and a computed expression are all the same call.
 
+This is *tidy evaluation* — the same scheme `dplyr` and `ggplot2` use — so if
+you know `.data` and `.env` from there, they work here too. More on that below.
+
 Give it a `data` and you can name the columns bare:
 
 ```{r}
@@ -178,12 +181,50 @@ wrapping it in `factor()` asks for proportions instead. The estimand follows
 the declared type of what you pass, never the data inside it. (`hiv` needed no
 wrapper because it is already a labelled factor.)
 
-For programmatic use, the same rule means `d[[v]]` works:
+### When a name means two things
+
+Because `data` is searched first, a column **shadows** anything of the same
+name in your own environment. That is what makes `hiv` mean the column, and it
+is the behaviour you want almost always. Occasionally it is not:
+
+```{r}
+x <- d$hiv          # the vector you want
+d2 <- d
+d2$x <- 1           # an unrelated column that happens to be called x
+rds_estimate(x, data = d2, population_size = 10000)$estimate
+```
+
+That is `1` — the mean of `d$x` — not a prevalence at all. Nothing errored,
+because nothing was wrong: `x` resolved to a column, exactly as documented.
+
+Four spellings let you say which one you meant. Tidyverse users already know
+them:
 
 ```{r}
 v <- "hiv"
-rds_estimate(d[[v]], data = d, population_size = 10000)$estimate
+
+c(pronoun  = rds_estimate(.data$hiv,  data = d2, population_size = 10000)$estimate[["Positive"]],
+  by_name  = rds_estimate(.data[[v]], data = d2, population_size = 10000)$estimate[["Positive"]],
+  from_env = rds_estimate(.env$x,     data = d2, population_size = 10000)$estimate[["Positive"]],
+  injected = rds_estimate(!!x,        data = d2, population_size = 10000)$estimate[["Positive"]])
 ```
+
+- **`.data$hiv`** — the column, always. It also *errors* if there is no such
+  column, so it catches a typo that a bare name would quietly resolve against
+  some leftover object in your workspace.
+- **`.data[[v]]`** — the column named by your `v`. This is the programmatic
+  form. Prefer it to `d[[v]]`, which breaks if `data` has a column called `v`.
+- **`.env$x`** — your variable, always.
+- **`!!x`** — inject the value before evaluation.
+
+```{r error = TRUE}
+rds_estimate(.data$hvi, data = d, population_size = 10000)   # typo
+```
+
+For scripts and package code, `.data[[v]]` and `.env$x` are the forms that
+cannot be captured by a column name. Passing plain vectors with no `data` at
+all — the very first call in this section — is equally safe, because then there
+is no mask to capture anything.
 
 ### What else that call decided
 

@@ -18,7 +18,8 @@
 #'   substituted for a missing time (see Details). Not needed when
 #'   `population_size` is `NULL` or `small_fraction = TRUE`, since that
 #'   estimator is order-free. Missing values are imputed from the tree.
-#' @param data Optional data frame the variables are resolved against.
+#' @param data Optional data frame the variables are resolved against. See
+#'   the section on column arguments for how resolution works.
 #' @param method Which estimator. `"hcg"` (default) is the homophily
 #'   configuration graph model; `"ss"` is the successive-sampling
 #'   (Gile) estimator, whose small-fraction limit is Volz-Heckathorn.
@@ -117,6 +118,48 @@
 #' when the order-free one will. If your rows are already in recruitment
 #' order, say so explicitly with `time = seq_along(id)`; if you genuinely want
 #' wave ordering, pass `time = rds_wave(id, recruiter_id)` and own the choice.
+#'
+#' @section Column arguments:
+#'
+#' Column arguments use **tidy evaluation**, the same scheme as `dplyr` and
+#' `ggplot2`. There is one rule: each is evaluated inside `data` first, then in
+#' the calling environment. That makes a bare column name, an extracted vector
+#' and a computed expression all the same call:
+#'
+#' ```
+#' rds_estimate(hiv, data = d, population_size = 10000)          # bare name
+#' rds_estimate(d$hiv, d$id, d$recruiter_id, d$degree, d$time)   # no data=
+#' rds_estimate(factor(var1), data = d, population_size = 3000)  # computed
+#' ```
+#'
+#' Because `data` is searched first, a column **shadows** a variable of the
+#' same name in your environment. That is deliberate -- the point of
+#' `data = d` is that `hiv` means the column -- but it can surprise you when
+#' the collision is accidental:
+#'
+#' ```
+#' x <- d$hiv; d$x <- 1
+#' rds_estimate(x, data = d)     # uses the COLUMN x, not your vector
+#' ```
+#'
+#' Four spellings say which one you meant:
+#'
+#' \describe{
+#'   \item{`.data$hiv`}{the column, always. Errors if there is no such
+#'     column, so it catches typos that a bare name would resolve silently
+#'     against some unrelated object in your workspace.}
+#'   \item{`.env$x`}{your variable, always, whatever `data` contains.}
+#'   \item{`.data[[v]]`}{the column *named by* your `v`. This is the
+#'     programmatic form; prefer it to `d[[v]]`, which breaks if `data`
+#'     happens to have a column called `v`.}
+#'   \item{`!!x`}{inject the value of `x` before evaluation.}
+#' }
+#'
+#' For non-interactive or programmatic use, `.data[[v]]` and `.env$x` are the
+#' forms that cannot be captured by a column name. Passing plain vectors with
+#' no `data` at all is equally safe, since then there is no mask to capture
+#' anything.
+#'
 #' @examples
 #' data(rdsmadrona)
 #' est <- rds_estimate(disease, data = rdsmadrona,
@@ -151,24 +194,23 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                          population_size = NULL, small_fraction = NULL,
                          subset = NULL, weights = TRUE, impute_degree = TRUE,
                          ...) {
-  .e <- parent.frame()
   method <- match.arg(method)
   dots <- list(...)
   .check_estimator_dots(dots, method)
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), time = missing(time))
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
-  id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+  outcome <- .getvar(enquo(outcome), data, "outcome")
+  id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
+                          enquo(recruiter_id), data, "recruiter_id")
   # `degree` may ride on an ss `fit` instead of being supplied; only then is
   # its absence not an error.
   degree <- if (!.m[["degree"]]) {
-    .getvar(substitute(degree), data, .e, "degree")
+    .getvar(enquo(degree), data, "degree")
   } else if (method == "ss" && !is.null(dots$fit)) {
-    .optvar(NULL, data, .e, "degree", supplied = FALSE)
+    .optvar(NULL, data, "degree", supplied = FALSE)
   } else {
-    .getvar(NULL, data, .e, "degree")
+    .getvar(NULL, data, "degree")
   }
   # `time` follows the same convention as id / recruiter_id / degree: not
   # supplied means "look for a same-named column of `data`". Without this it
@@ -176,9 +218,9 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # silently ordered by WAVE instead -- a different quantity, a different
   # answer, and no indication. (Measured on rdscascade1000: 0.3933 by wave
   # against 0.4000 by time.) Passing `time = NULL` explicitly still opts out.
-  time <- .optvar(if (.m[["time"]]) NULL else substitute(time), data, .e,
+  time <- .optvar(if (.m[["time"]]) NULL else enquo(time), data,
                   "time", supplied = !.m[["time"]])
-  subset <- eval(substitute(subset), data, .e)
+  subset <- .mask_eval(enquo(subset), data)
 
   if (method == "ss") {
     return(.estimate_ss(
@@ -251,9 +293,8 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 # invisible -- both numbers look plausible. Routing both through one function
 # makes "the bootstrap recomputes the point estimate" true by construction.
 #
-# It also keeps the bootstrap clear of the NSE-through-a-wrapper trap: calling
-# rds_estimate() from inside a closure would have the inner substitute()
-# resolve in the closure's frame rather than the user's.
+# It also keeps the bootstrap clear of NSE entirely: replicates arrive as plain
+# vectors, so no argument is resolved against a `data` a second time.
 #
 # `hcg_args` is the shell's `...`, carried so a replicate is fitted under the
 # same estimator options as the data was.

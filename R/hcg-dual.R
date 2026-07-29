@@ -555,18 +555,17 @@ hcg_small_fraction <- function(outcome,
                                population_size = NULL,
                                seed_weights = NULL,
                                weights = FALSE) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights))
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
-  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e,
+  outcome <- .getvar(enquo(outcome), data, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data,
                         "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
-  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                          enquo(recruiter_id), data, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else enquo(degree), data,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
-    eval(substitute(seed_weights), data, .e)
+    .mask_eval(enquo(seed_weights), data)
 
   stopifnot(
     length(subject_id) == length(recruiter_id),
@@ -755,19 +754,18 @@ hcg_exact <- function(outcome,
                       nodes = NULL,
                       seed_weights = NULL,
                       weights = FALSE) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights),
           time = missing(time))
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
-  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e,
+  outcome <- .getvar(enquo(outcome), data, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data,
                         "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
-  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                          enquo(recruiter_id), data, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else enquo(degree), data,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
-    eval(substitute(seed_weights), data, .e)
+    .mask_eval(enquo(seed_weights), data)
 
   # `time` is required here and used ONLY to verify that the rows are in
   # recruitment order -- the estimator never otherwise reads it. It is an
@@ -778,7 +776,7 @@ hcg_exact <- function(outcome,
     stop("hcg_exact() requires `time`: the finite-population estimator reads the sample as a sequence, so it needs to know what defines that order. Pass the recruitment time; if the rows are already in recruitment order, say so with time = seq_along(id). rds_estimate() handles the sorting for you. (The small-fraction estimator is order-free and needs no time.)",
          call. = FALSE)
   }
-  time <- .getvar(substitute(time), data, .e, "time")
+  time <- .getvar(enquo(time), data, "time")
   .assert_recruitment_order(time, subject_id, recruiter_id, "hcg_exact()")
 
   stopifnot(

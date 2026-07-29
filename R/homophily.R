@@ -215,12 +215,11 @@ rds_differential_activity <- function(degree, outcome, id, recruiter_id, time,
                                       data = NULL,
                                       method = c("observed", "hcg", "ss"),
                                       population_size = NULL, ...) {
-  .e <- parent.frame()
   method <- match.arg(method)
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           time = missing(time))
-  degree <- .getvar(substitute(degree), data, .e, "degree")
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
+  degree <- .getvar(enquo(degree), data, "degree")
+  outcome <- .getvar(enquo(outcome), data, "outcome")
   if (length(degree) != length(outcome)) {
     stop(sprintf("degree has %d element(s) but outcome has %d",
                  length(degree), length(outcome)), call. = FALSE)
@@ -236,14 +235,14 @@ rds_differential_activity <- function(degree, outcome, id, recruiter_id, time,
       stats::setNames(as.numeric(m), names(m))
     },
     hcg = {
-      id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+      id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
       recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                              substitute(recruiter_id), data, .e, "recruiter_id")
+                              enquo(recruiter_id), data, "recruiter_id")
       # `time` follows the same convention as everywhere else and is passed
       # through: the finite-population estimator requires it and will refuse
       # rather than fall back to wave, so swallowing it here would make this
       # function unusable on exactly the data that needs it.
-      tm <- .optvar(if (.m[["time"]]) NULL else substitute(time), data, .e,
+      tm <- .optvar(if (.m[["time"]]) NULL else enquo(time), data,
                     "time", supplied = !.m[["time"]])
       fit <- .rds_estimate_fit(outcome = outcome, id = id,
                                recruiter_id = recruiter_id, degree = degree,

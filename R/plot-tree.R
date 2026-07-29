@@ -125,15 +125,18 @@
 rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
                           data = NULL, point_size = c(1, 4),
                           edge_color = "grey70", edge_width = 0.3) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id))
-  id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+  id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
-  color_val <- eval(substitute(color), data, .e)
-  size_val <- eval(substitute(size), data, .e)
-  color_lab <- .arg_label(substitute(color))
-  size_lab <- .arg_label(substitute(size))
+                          enquo(recruiter_id), data, "recruiter_id")
+  # Captured once each: the quosure supplies both the value and the axis label,
+  # and enquo() twice on one argument would deparse the same promise twice.
+  q_color <- rlang::enquo(color)
+  q_size <- rlang::enquo(size)
+  color_val <- .mask_eval(q_color, data)
+  size_val <- .mask_eval(q_size, data)
+  color_lab <- .arg_label(q_color)
+  size_lab <- .arg_label(q_size)
 
   .validate_tree(id, recruiter_id)
   lay <- .tree_layout(id, recruiter_id)
@@ -181,9 +184,10 @@ rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
 }
 
 # Label for an optional NSE argument: the expression as written, or NULL when
-# it was not supplied.
-.arg_label <- function(sym) {
-  if (is.null(sym)) return(NULL)
-  lab <- paste(deparse(sym), collapse = "")
+# it was not supplied. Takes the quosure, so `.data$hiv` labels as written
+# rather than as the value it resolved to.
+.arg_label <- function(quo) {
+  if (is.null(quo)) return(NULL)
+  lab <- rlang::as_label(rlang::quo_get_expr(quo))
   if (identical(lab, "NULL")) NULL else lab
 }

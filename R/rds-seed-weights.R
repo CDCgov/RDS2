@@ -72,9 +72,8 @@ rds_weights.default <- function(x,
                                 population_size = NULL,
                                 coverage = 1,
                                 ...) {
-  .e <- parent.frame()
-  degree <- .getvar(substitute(x), data, .e, "degree", "x")
-  seed_weights <- eval(substitute(seed_weights), data, .e)
+  degree <- .getvar(enquo(x), data, "degree", "x")
+  seed_weights <- .mask_eval(enquo(seed_weights), data)
   n <- length(degree)
   stopifnot(
     length(seed_weights) == n,

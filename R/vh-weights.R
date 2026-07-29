@@ -28,8 +28,7 @@
 #' sum(w)
 #' @export
 vh_weights <- function(degree, data = NULL, population_size = NULL) {
-  .e <- parent.frame()          # eager: see ss_fixed_point
-  degree <- .getvar(substitute(degree), data, .e, "degree")
+  degree <- .getvar(enquo(degree), data, "degree")
   if (anyNA(degree)) {
     stop(sprintf("%d of %d degrees are missing. Impute them first (RDS2 does ",
                  sum(is.na(degree)), length(degree)),

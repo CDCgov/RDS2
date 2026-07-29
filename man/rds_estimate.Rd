@@ -36,7 +36,8 @@ substituted for a missing time (see Details). Not needed when
 \code{population_size} is \code{NULL} or \code{small_fraction = TRUE}, since that
 estimator is order-free. Missing values are imputed from the tree.}
 
-\item{data}{Optional data frame the variables are resolved against.}
+\item{data}{Optional data frame the variables are resolved against. See
+the section on column arguments for how resolution works.}
 
 \item{method}{Which estimator. \code{"hcg"} (default) is the homophily
 configuration graph model; \code{"ss"} is the successive-sampling
@@ -153,6 +154,47 @@ when the order-free one will. If your rows are already in recruitment
 order, say so explicitly with \code{time = seq_along(id)}; if you genuinely want
 wave ordering, pass \code{time = rds_wave(id, recruiter_id)} and own the choice.
 }
+\section{Column arguments}{
+
+
+Column arguments use \strong{tidy evaluation}, the same scheme as \code{dplyr} and
+\code{ggplot2}. There is one rule: each is evaluated inside \code{data} first, then in
+the calling environment. That makes a bare column name, an extracted vector
+and a computed expression all the same call:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{rds_estimate(hiv, data = d, population_size = 10000)          # bare name
+rds_estimate(d$hiv, d$id, d$recruiter_id, d$degree, d$time)   # no data=
+rds_estimate(factor(var1), data = d, population_size = 3000)  # computed
+}\if{html}{\out{</div>}}
+
+Because \code{data} is searched first, a column \strong{shadows} a variable of the
+same name in your environment. That is deliberate -- the point of
+\code{data = d} is that \code{hiv} means the column -- but it can surprise you when
+the collision is accidental:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{x <- d$hiv; d$x <- 1
+rds_estimate(x, data = d)     # uses the COLUMN x, not your vector
+}\if{html}{\out{</div>}}
+
+Four spellings say which one you meant:
+
+\describe{
+\item{\code{.data$hiv}}{the column, always. Errors if there is no such
+column, so it catches typos that a bare name would resolve silently
+against some unrelated object in your workspace.}
+\item{\code{.env$x}}{your variable, always, whatever \code{data} contains.}
+\item{\code{.data[[v]]}}{the column \emph{named by} your \code{v}. This is the
+programmatic form; prefer it to \code{d[[v]]}, which breaks if \code{data}
+happens to have a column called \code{v}.}
+\item{\code{!!x}}{inject the value of \code{x} before evaluation.}
+}
+
+For non-interactive or programmatic use, \code{.data[[v]]} and \code{.env$x} are the
+forms that cannot be captured by a column name. Passing plain vectors with
+no \code{data} at all is equally safe, since then there is no mask to capture
+anything.
+}
+
 \examples{
 data(rdsmadrona)
 est <- rds_estimate(disease, data = rdsmadrona,

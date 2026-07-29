@@ -93,17 +93,17 @@
 }
 
 # Shared argument resolution for both plots.
-.sweep_args <- function(outcome, id, recruiter_id, degree, time, data, .m, .e) {
+.sweep_args <- function(outcome, id, recruiter_id, degree, time, data, .m) {
   list(
-    outcome = .getvar(outcome, data, .e, "outcome"),
-    id = .getvar(if (.m[["id"]]) NULL else id, data, .e, "id"),
+    outcome = .getvar(outcome, data, "outcome"),
+    id = .getvar(if (.m[["id"]]) NULL else id, data, "id"),
     recruiter_id = .getvar(if (.m[["recruiter_id"]]) NULL else recruiter_id,
-                           data, .e, "recruiter_id"),
-    degree = .getvar(if (.m[["degree"]]) NULL else degree, data, .e, "degree"),
+                           data, "recruiter_id"),
+    degree = .getvar(if (.m[["degree"]]) NULL else degree, data, "degree"),
     # .optvar, not .getvar: absence must reach .check_time() so it can explain
     # why wave is not substituted, rather than being cut off by the generic
     # "was not supplied" message.
-    time = .optvar(if (.m[["time"]]) NULL else time, data, .e, "time",
+    time = .optvar(if (.m[["time"]]) NULL else time, data, "time",
                    supplied = !.m[["time"]]))
 }
 
@@ -154,12 +154,11 @@
 rds_convergence_plot <- function(outcome, id, recruiter_id, degree, time,
                                  data = NULL, population_size = NULL,
                                  est_fun = "hcg", n_eval_points = 25) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), time = missing(time))
-  a <- .sweep_args(substitute(outcome), substitute(id),
-                   substitute(recruiter_id), substitute(degree),
-                   substitute(time), data, .m, .e)
+  a <- .sweep_args(enquo(outcome), enquo(id),
+                   enquo(recruiter_id), enquo(degree),
+                   enquo(time), data, .m)
   .check_time(a$time, "rds_convergence_plot")
   .validate_tree(a$id, a$recruiter_id)
 
@@ -212,12 +211,11 @@ rds_bottleneck_plot <- function(outcome, id, recruiter_id, degree, time,
                                 data = NULL, population_size = NULL,
                                 est_fun = "hcg", n_eval_points = 15,
                                 min_chain = 25) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), time = missing(time))
-  a <- .sweep_args(substitute(outcome), substitute(id),
-                   substitute(recruiter_id), substitute(degree),
-                   substitute(time), data, .m, .e)
+  a <- .sweep_args(enquo(outcome), enquo(id),
+                   enquo(recruiter_id), enquo(degree),
+                   enquo(time), data, .m)
   .check_time(a$time, "rds_bottleneck_plot")
   .validate_tree(a$id, a$recruiter_id)
 

@@ -118,8 +118,7 @@ ss_fixed_point <- function(degrees,
                            damping = 0.5,
                            start = NULL,
                            nodes = NULL) {
-  .e <- parent.frame()          # eager: parent.frame() forced inside .getvar
-  degrees <- .getvar(substitute(degrees), data, .e, "degree", "degrees")
+  degrees <- .getvar(enquo(degrees), data, "degree", "degrees")
   # Named `inclusion`, not `method`: rds_estimate(method = c("hcg", "ss"))
   # owns the word "method" for estimator choice, and this option must remain
   # reachable through its `...`.

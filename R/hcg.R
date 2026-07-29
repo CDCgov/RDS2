@@ -78,29 +78,27 @@
 hcg <- function(outcome, id, recruiter_id, degree, time, data = NULL,
                 population_size = NULL, small_fraction = NULL,
                 seed_weights = NULL, ..., weights = FALSE) {
-  .e <- parent.frame()
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights),
           time = missing(time))
   # The dispatcher resolves EVERY data column itself and hands the estimators
-  # plain vectors with data = NULL. Passing the promises down instead would
-  # make the inner substitute() resolve in hcg()'s frame rather than the
-  # user's -- the standard NSE-through-a-wrapper trap, and the reason any
-  # future wrapper around these functions must resolve before delegating.
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
-  subject_id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+  # plain vectors with data = NULL. Quosures would survive being passed down
+  # (they carry their own environment, unlike a substitute()d expression), but
+  # resolving once here keeps the estimators on a plain-vector contract and
+  # means a column is never masked twice against two different `data`s.
+  outcome <- .getvar(enquo(outcome), data, "outcome")
+  subject_id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
-  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
+                          enquo(recruiter_id), data, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else enquo(degree), data,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
-    eval(substitute(seed_weights), data, .e)
-  # Resolve here, not in hcg_exact: passing the promise down would make the
-  # inner substitute() evaluate it in hcg()'s frame rather than the user's.
+    .mask_eval(enquo(seed_weights), data)
+  # Resolve here, not in hcg_exact, for the same reason as the block above.
   # Same convention as the other columns: not supplied means look for a
   # same-named column of `data`. See rds_estimate() for why `time` may not be
   # the one argument that skips this.
-  time <- .optvar(if (.m[["time"]]) NULL else substitute(time), data, .e,
+  time <- .optvar(if (.m[["time"]]) NULL else enquo(time), data,
                   "time", supplied = !.m[["time"]])
 
   small_fraction <- .use_small_fraction(length(subject_id), population_size,

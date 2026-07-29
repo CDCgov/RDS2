@@ -133,17 +133,25 @@ test_that(".blank_to_na treats whitespace as missing", {
 })
 
 test_that(".coupon_columns keeps columns separate for every input form", {
-  e <- environment()
-  got <- RDS2:::.coupon_columns(quote(c(cp1, cp2)), cp, e)
+  q <- function(e) rlang::new_quosure(e, environment())
+  got <- RDS2:::.coupon_columns(q(quote(c(cp1, cp2))), cp)
   expect_length(got, 2L)
   expect_equal(got[[1]], cp$cp1)
-  got2 <- RDS2:::.coupon_columns(quote(c("cp1", "cp2")), cp, e)
+  got2 <- RDS2:::.coupon_columns(q(quote(c("cp1", "cp2"))), cp)
   expect_equal(got2, got)
 })
 
 test_that(".coupon_columns handles a single column", {
-  e <- environment()
-  got <- RDS2:::.coupon_columns(quote(cp1), cp, e)
+  got <- RDS2:::.coupon_columns(
+    rlang::new_quosure(quote(cp1), environment()), cp)
   expect_length(got, 1L)
   expect_equal(got[[1]], cp$cp1)
+})
+
+test_that("coupons accept the tidy pronouns like any other column argument", {
+  # `c(.data$cp1, .data$cp2)` must still be split into two columns rather than
+  # concatenated, so the pronoun has to survive the expression surgery in
+  # .coupon_columns() rather than be evaluated whole.
+  got <- rid_from_coupons(id, own, c(.data$cp1, .data$cp2), data = cp)
+  expect_equal(got, rid_from_coupons(id, own, c(cp1, cp2), data = cp))
 })
