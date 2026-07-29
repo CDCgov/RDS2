@@ -25,6 +25,8 @@ usual \code{n - 1} denominator when the weights are equal.
 }
 \examples{
 data(rdsmadrona)
-fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+fit <- rds_estimate(disease, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)$fit
 wtd_sd(rdsmadrona$todiseased, weights(fit))
 }

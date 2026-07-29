@@ -24,10 +24,12 @@ hcg(
 \item{id, recruiter_id, degree}{Per-subject columns. Required, but resolved
 from a same-named column of \code{data} when not supplied.}
 
-\item{time}{Recruitment time. Required on the finite-population path,
-where it is used only to verify that the rows are in recruitment order;
-ignored on the small-fraction path, which is order-free. Pass
-\code{time = seq_along(id)} if the rows are already ordered.}
+\item{time}{Recruitment time, resolved from a \code{time} column of \code{data} when
+not supplied. Required on the finite-population path, where it verifies
+that the rows are in recruitment order; not needed on the small-fraction
+path, which is order-free. Wave is never substituted for it -- wave is
+topological depth, not elapsed time. Pass \code{time = seq_along(id)} if the
+rows are already ordered.}
 
 \item{data}{Optional data frame the variables are resolved against.}
 
@@ -62,7 +64,9 @@ small-sample-fraction closed form \code{\link[=hcg_small_fraction]{hcg_small_fra
 data(rdsmadrona)
 
 # Columns named by convention are found in `data`.
-fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+fit <- rds_estimate(disease, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)$fit
 fit
 
 # Name them explicitly when they differ (rdstime uses SER / NETWORK).
@@ -73,10 +77,12 @@ hcg(var1, id = SER, recruiter_id = recruiter.id, degree = NETWORK,
 # Or pass vectors directly -- the same call, with no `data`.
 hcg(rdsmadrona$disease, rdsmadrona$id, rdsmadrona$recruiter_id,
     rdsmadrona$degree, time = seq_len(nrow(rdsmadrona)),
-    population_size = 1000)
+  population_size = 1000)
 
 # Weights are extra work, so ask for them.
-fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+fit <- rds_estimate(disease, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)$fit
 sum(weights(fit))          # calibrated to the population size
 summary(fit)
 }

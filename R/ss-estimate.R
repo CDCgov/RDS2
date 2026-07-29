@@ -1,135 +1,146 @@
-# The successive-sampling estimator as an estimate object.
+# The degree-weighted estimators -- successive sampling and its N = Inf limit,
+# Volz-Heckathorn -- as the `method = "ss"` branch of rds_estimate().
 #
-# Why this is a two-step call -- ss_fixed_point() then ss_estimate() -- rather
-# than an `estimator = "ss"` argument on rds_estimate():
+# There USED to be a separate public entry point, ss_estimate(). It was folded
+# into rds_estimate(method = ) once three facts lined up: the internal
+# architecture was already an estimator switch (every estimate carries
+# recipe$estimator and the bootstrap dispatches on it); the package already
+# selects estimators by string everywhere else (rds_differential_activity's
+# method=, the plots' est_fun=); and the fit-reuse asymmetry that justified the
+# split had become an optional `fit` argument, which works identically either
+# way. The merge also makes the two families share one preparation pipeline,
+# so missing data, subset, degree imputation and tree validation cannot drift
+# between them -- they are the same code, not two copies under a treaty.
 #
-#   SS WEIGHTS DO NOT DEPEND ON THE OUTCOME. They are a function of the degree
-#   distribution alone, so one degree fit serves every outcome in the study,
-#   and refitting it per outcome would be pure waste. HCG weights are the
-#   opposite: the transition matrix is estimated on the outcome's own groups,
-#   so an HCG fit cannot be reused across outcomes at all.
-#
-# That asymmetry is real and worth exposing. An `estimator =` switch would
-# hide it behind a single call shape and quietly refit the degree distribution
-# once per outcome.
-#
-# The outcome handling routes through .prepare_outcome(), the same helper
-# rds_estimate() uses, so missing outcomes and `subset` mean exactly the same
-# thing on both paths. Nothing else in the preparation layer applies here:
-# there is no binning (the estimator never forms outcome groups), no rare-group
-# pooling (there is no transition matrix to destabilise), and no sorting (the
-# estimator is order-free -- it reads per-degree tallies, not a sequence).
+# WHY VH LIVES HERE. The SS fixed point solves K_d prop n_d/pi_d(K); as
+# n/N -> 0 the inclusion probability becomes proportional to degree and the
+# weight K_d/n_d collapses to 1/d, which is the VH weight exactly. VH is
+# therefore the boundary case of this estimator, not a sibling of it, and it
+# is selected the way every limit in this package is selected: by
+# `population_size` being absent, or `small_fraction = TRUE` when N is known
+# but the correction is to be switched off. Representing it as a fit of the
+# same SHAPE (see .vh_fit) means the bootstrap, the replicate weights and the
+# pooling code need no VH branch.
 
-#' Successive-sampling (Gile) estimate of a population quantity
-#'
-#' Applies the successive-sampling weights from [ss_fixed_point()] to an
-#' outcome, giving a Hajek estimate. A **factor or character** outcome gives
-#' prevalences; a **numeric** gives a weighted mean, exactly as in
-#' [rds_estimate()].
-#'
-#' @param outcome The trait of interest. Resolved against `data` when given.
-#' @param fit A fit from [ss_fixed_point()]. Its `weights` must be aligned
-#'   row-for-row with `outcome` -- pass the same data frame to both.
-#' @param id,recruiter_id The recruitment tree. Required, but resolved from
-#'   same-named columns of `data` when not supplied. The point estimate does
-#'   not use them; they are what lets [rds_bootstrap()] build a recruitment
-#'   model for this estimate, and they are validated here so a broken tree is
-#'   reported at estimation time rather than at bootstrap time.
-#' @param data Optional data frame the variables are resolved against.
-#' @param subset Logical vector; subjects outside it are held out of the
-#'   estimate, exactly as missing outcomes are.
-#' @return An `ss_estimate` object, which is an [rds_estimate()] with a
-#'   different `$fit`. Carries the estimate, the per-subject `weights`, and a
-#'   recipe recording how it was produced.
-#' @details
-#' **The weights come from the whole sample, the estimate from part of it.**
-#' A subject with a missing outcome still contributes their degree to the
-#' successive-sampling fit -- the degree distribution is a property of the
-#' sample, not of the outcome -- and is then dropped from the Hajek average,
-#' which renormalises over the rest. This is the same excluded-level logic
-#' [rds_estimate()] applies to the recruitment tree, applied to the quantity
-#' this estimator actually reads.
-#'
-#' **Bootstrapping needs a recruitment model.** The SS estimator has none: it
-#' is a design-based weighting with no model of who recruited whom, so its
-#' sampling distribution cannot be simulated from the fit alone.
-#' `rds_bootstrap()` on an `ss_estimate` therefore fits an HCG to supply the
-#' generator, and recomputes *this* estimator on each replicate. See
-#' [rds_bootstrap()].
-#' @seealso [ss_fixed_point()] for the degree fit, [rds_estimate()] for the
-#'   HCG estimator, [rds_bootstrap()] for standard errors.
-#' @examples
-#' data(rdsmadrona)
-#'
-#' # One degree fit serves every outcome in the study.
-#' ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
-#' ss_estimate(disease, ss, data = rdsmadrona)
-#' ss_estimate(todiseased, ss, data = rdsmadrona)
-#' @export
-ss_estimate <- function(outcome, fit, id, recruiter_id, data = NULL,
-                        subset = NULL) {
-  .e <- parent.frame()
-  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id))
-  outcome <- .getvar(substitute(outcome), data, .e, "outcome")
-  id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
-  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
-                          substitute(recruiter_id), data, .e, "recruiter_id")
-  subset <- eval(substitute(subset), data, .e)
-
-  .ss_estimate_fit(outcome, fit, id, recruiter_id, subset = subset)
-}
-
-# The estimator proper, on plain vectors. Same shell/internal split as
-# rds_estimate(): rds_bootstrap() recomputes through this, so the bootstrap
-# and the point estimate are the same code by construction.
-.ss_estimate_fit <- function(outcome, fit, id, recruiter_id, subset = NULL) {
-  if (!is.list(fit) || is.null(fit$weights) || is.null(fit$degree_value)) {
-    stop("`fit` must come from ss_fixed_point(). (For an HCG fit, the estimator is rds_estimate().)",
-         call. = FALSE)
+# The estimator proper, on plain vectors. rds_estimate() resolves columns and
+# validates `...` before calling this; rds_bootstrap()'s replicate refit calls
+# it directly with a rebuilt fit, so the bootstrap and the point estimate are
+# the same code by construction.
+#
+# `fit` is a prior ss_fixed_point() result (or a .vh_fit()); NULL means build
+# one here from the (imputed) degrees. `ss_opts` are pass-through options for
+# that internal ss_fixed_point() call, already validated by the shell.
+.estimate_ss <- function(outcome, id, recruiter_id, degree = NULL,
+                         time = NULL, population_size = NULL,
+                         small_fraction = NULL, subset = NULL,
+                         weights = TRUE, impute_degree = TRUE,
+                         fit = NULL, ss_opts = list()) {
+  if (!is.null(population_size)) {
+    if (!is.numeric(population_size) || length(population_size) != 1 ||
+        is.na(population_size) || population_size <= 0) {
+      stop("`population_size` must be a single positive number.", call. = FALSE)
+    }
   }
-  n <- length(outcome)
-  if (length(fit$weights) != n) {
-    stop(sprintf("`fit` was built on %d subject(s) but `outcome` has %d. The successive-sampling weights are aligned row-for-row with the degrees ss_fixed_point() was given, so both calls need the same data in the same order.",
-                 length(fit$weights), n), call. = FALSE)
-  }
-  if (length(id) != n || length(recruiter_id) != n) {
-    stop(sprintf("length mismatch: outcome has %d element(s), id has %d, recruiter_id has %d",
-                 n, length(id), length(recruiter_id)), call. = FALSE)
-  }
-  # Validated here rather than at bootstrap time: a duplicate id or a missing
-  # recruiter is a data problem the user wants told about now, even though the
-  # point estimate below does not read the tree.
-  .validate_tree(id, recruiter_id)
 
-  # groups = FALSE: no binning, no pooling. See the file header.
-  po <- .prepare_outcome(outcome, subset = subset, groups = FALSE)
+  if (!is.null(fit)) {
+    if (!is.list(fit) || is.null(fit$weights) || is.null(fit$degree_value)) {
+      stop("`fit` must come from ss_fixed_point(). (For an HCG fit, the estimator is rds_estimate(method = \"hcg\").)",
+           call. = FALSE)
+    }
+    if (length(ss_opts)) {
+      stop(sprintf("%s configure ss_fixed_point(), but a `fit` was supplied and is used as given. Set them on the ss_fixed_point() call instead.",
+                   paste0("`", names(ss_opts), "`", collapse = ", ")),
+           call. = FALSE)
+    }
+    if (length(fit$weights) != length(outcome)) {
+      stop(sprintf("`fit` was built on %d subject(s) but `outcome` has %d. The successive-sampling weights are aligned row-for-row with the degrees ss_fixed_point() was given, so both calls need the same data in the same order.",
+                   length(fit$weights), length(outcome)), call. = FALSE)
+    }
+    # Both supplied: check they describe the same sample rather than silently
+    # preferring one -- a mismatch is a plausible number from the wrong
+    # weights. Omitted, the fit's own degrees are the degrees.
+    if (!is.null(degree)) {
+      if (!isTRUE(all.equal(as.numeric(fit$degrees), as.numeric(degree)))) {
+        stop("`fit` was built on different degrees from the `degree` supplied here. Pass one or the other, or make them agree -- weighting one sample by another's degree fit produces a plausible number from the wrong weights.",
+             call. = FALSE)
+      }
+    } else {
+      degree <- as.numeric(fit$degrees)
+    }
+    if (!is.null(population_size) && !is.null(fit$population_size) &&
+        !isTRUE(all.equal(population_size, fit$population_size))) {
+      stop(sprintf("`population_size` is %s but `fit` was built at %s. The successive-sampling weights are a function of N, so the two cannot disagree; drop one.",
+                   format(population_size), format(fit$population_size)),
+           call. = FALSE)
+    }
+    if (!is.null(small_fraction)) {
+      stop("`small_fraction` selects which fit to BUILD, but a `fit` was supplied and defines the weights as given.",
+           call. = FALSE)
+    }
+  }
+
+  # THE SAME preparation pipeline as method = "hcg": tree validation, missing
+  # outcomes and `subset` to the reserved level, within-group-median degree
+  # imputation, time imputation. Identical semantics by shared code, not by
+  # policy. Differences: no time requirement (this estimator is order-free)
+  # and no rare-group pooling (there is no transition matrix to destabilise).
+  # For a continuous outcome the imputation groups are the same default
+  # quantile bins the HCG path would form; that is `breaks`' only trace here.
+  prep <- .rds_prepare(
+    outcome, id, recruiter_id, degree, time = time, subset = subset,
+    impute_degree = impute_degree, require_time = FALSE,
+    transition_combine_rare_groups = FALSE)
+
+  # Everything below runs in the USER's row order: the estimator reads
+  # per-degree tallies, not a sequence, so prep's sorting is undone here and
+  # `restore` never needs to be applied by anything downstream.
+  r <- prep$restore
+  deg <- prep$degree[r]
+  excl <- prep$excluded[r]
+  raw <- prep$raw_outcome[r]
+  ids <- prep$id[r]
+  rids <- prep$recruiter_id[r]
+  tm <- if (identical(prep$time_source, "supplied")) prep$time[r] else NULL
+  n <- prep$n
+
+  if (is.null(fit)) {
+    vh <- if (is.null(small_fraction)) is.null(population_size) else
+      isTRUE(small_fraction)
+    fit <- if (vh) {
+      .vh_fit(deg, population_size)
+    } else {
+      do.call(ss_fixed_point, c(list(degrees = deg, data = NULL,
+                                     population_size = population_size),
+                                ss_opts))
+    }
+  }
 
   w <- as.numeric(fit$weights)
-  w[po$mask] <- 0
-  keep <- !po$mask
-  if (po$is_continuous) {
-    estimate <- wtd_mean(outcome[keep], w[keep])
-    spread <- c(sd = wtd_sd(outcome[keep], w[keep]))
-    quantiles <- wtd_quantile(outcome[keep], w[keep])
+  w[excl] <- 0
+  keep <- !excl
+  if (prep$is_continuous) {
+    estimate <- wtd_mean(raw[keep], w[keep])
+    spread <- c(sd = wtd_sd(raw[keep], w[keep]))
+    quantiles <- wtd_quantile(raw[keep], w[keep])
   } else {
-    estimate <- wtd_mean(droplevels(factor(outcome[keep])), w[keep])
+    estimate <- wtd_mean(droplevels(factor(raw[keep])), w[keep])
     spread <- NULL
     quantiles <- NULL
   }
 
   out <- list(
     estimate = estimate,
-    outcome_type = if (po$is_continuous) "continuous" else "categorical",
+    outcome_type = if (prep$is_continuous) "continuous" else "categorical",
     sd = spread, quantiles = quantiles,
     weights = w,
-    excluded = po$mask,
-    ids = as.character(id),
-    # Same contract as rds_estimate(): the estimand and the degree in the
+    excluded = excl,
+    ids = ids,
+    # Same contract as the hcg branch: the estimand and the degree in the
     # user's row order, with exclusion folded into the VALUE exactly as a
     # replicate carries it (NA for continuous, the reserved level otherwise).
-    estimand = .estimand_with_exclusion(outcome, po$mask, po$is_continuous),
-    degrees = as.numeric(fit$degrees),
-    n = n, n_excluded = sum(po$mask),
+    estimand = .estimand_with_exclusion(raw, excl, prep$is_continuous),
+    degrees = deg,
+    n = n, n_excluded = sum(excl),
     population_size = fit$population_size,
     # NULL, not a string: this estimator never sorts. It reads per-degree
     # tallies, so there is no recruitment order for print() to report.
@@ -143,14 +154,38 @@ ss_estimate <- function(outcome, fit, id, recruiter_id, data = NULL,
     # distribution has to be generated from one that does. Keeping the inputs
     # here is what lets rds_bootstrap() build that generator without asking
     # the user to supply the data a second time.
-    data = data.frame(id = as.character(id),
-                      recruiter_id = as.character(recruiter_id),
-                      degree = as.numeric(fit$degrees),
+    data = data.frame(id = ids, recruiter_id = rids, degree = deg,
                       stringsAsFactors = FALSE),
-    raw_outcome = outcome,
-    recipe = list(estimator = "ss", population_size = fit$population_size,
+    times = tm,
+    raw_outcome = raw,
+    # "vh" and "ss" differ only in how the degree fit was arrived at, so the
+    # label is for reporting; every downstream branch keys on "ss".
+    recipe = list(estimator = "ss",
+                  weights = if (identical(fit$recipe$kind, "vh")) "vh" else "ss",
+                  population_size = fit$population_size,
                   ss = fit$recipe)
   )
+  if (!isTRUE(weights)) out$weights <- NULL
   class(out) <- c("ss_estimate", "rds_estimate", "list")
   out
+}
+
+# The Volz-Heckathorn limit, shaped as an ss_fixed_point() result.
+#
+# Only the fields anything downstream reads are populated. `population_count`
+# and `inclusion` are deliberately absent rather than faked: at N = Inf there
+# is no finite population to count and no inclusion probability to report, and
+# inventing numbers for them would make a limit look like a fit.
+.vh_fit <- function(degrees, population_size = NULL) {
+  degrees <- as.numeric(degrees)
+  w <- vh_weights(degrees, population_size = population_size)
+  list(
+    degree_value = sort(unique(degrees)),
+    weights = w,
+    degrees = degrees,
+    mean_degree = length(degrees) / sum(1 / degrees),   # the harmonic mean
+    population_size = population_size,
+    converged = TRUE,
+    recipe = list(kind = "vh", population_size = population_size)
+  )
 }

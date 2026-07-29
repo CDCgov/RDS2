@@ -91,7 +91,7 @@ test_that("the cascade factor and the indicator columns tell one story", {
 
 test_that("estimating a conditional 95 excludes exactly the NA subjects", {
   d <- rdscascade10000
-  e <- suppressMessages(rds_estimate(factor(suppressed), data = d,
+  e <- suppressMessages(rds_estimate(factor(suppressed), data = d, time = seq_len(nrow(d)),
                                      population_size = 10000))
   expect_equal(e$n_excluded, sum(is.na(d$suppressed)))
   expect_identical(e$excluded, is.na(d$suppressed))
@@ -180,7 +180,7 @@ test_that("homophily raises the design effect without touching the estimate", {
   # is a variance property: it must show in deff and NOT in the point
   # estimate, which is why the scenario table needs both columns.
   fit_deff <- function(nm, N) {
-    e <- suppressMessages(rds_estimate(factor(hiv), data = get(nm),
+    e <- suppressMessages(rds_estimate(factor(hiv), data = get(nm), time = seq_len(nrow(get(nm))),
                                        population_size = N))
     set.seed(4); b <- suppressWarnings(rds_bootstrap(e, n_samples = 120))
     c(lam2 = sort(abs(eigen(e$fit$theta)$values), decreasing = TRUE)[2],
@@ -199,12 +199,12 @@ test_that("homophily raises the design effect without touching the estimate", {
 test_that("the HCG estimate recovers HIV prevalence on every dataset", {
   # The shipped draws were selected to be typical (see data-raw/rdscascade.R),
   # so one sampling SD is the pinned property, not a hopeful tolerance.
-  sds <- c(rdscascade1000 = 0.0186, rdscascade2500 = 0.0252,
-           rdscascade5000 = 0.0314, rdscascade10000 = 0.0315,
+  sds <- c(rdscascade1000 = 0.0192, rdscascade2500 = 0.0251,
+           rdscascade5000 = 0.0314, rdscascade10000 = 0.0314,
            rdscascade100k = 0.0385)
   for (nm in cascade_names) {
     d <- get(nm)
-    e <- suppressMessages(rds_estimate(factor(hiv), data = d,
+    e <- suppressMessages(rds_estimate(factor(hiv), data = d, time = seq_len(nrow(d)),
                                        population_size = cascade_N[[nm]]))
     truth <- sum(rdscascade_truth$share[rdscascade_truth$dataset == nm][-1])
     expect_lt(abs(e$estimate[["1"]] - truth), sds[[nm]] + 1e-6, label = nm)
@@ -212,9 +212,9 @@ test_that("the HCG estimate recovers HIV prevalence on every dataset", {
 })
 
 test_that("the small-fraction branch engages only for rdscascade100k", {
-  e_big <- suppressMessages(rds_estimate(factor(hiv), data = rdscascade100k,
+  e_big <- suppressMessages(rds_estimate(factor(hiv), data = rdscascade100k, time = seq_len(nrow(rdscascade100k)),
                                          population_size = 1e5))
-  e_small <- suppressMessages(rds_estimate(factor(hiv), data = rdscascade1000,
+  e_small <- suppressMessages(rds_estimate(factor(hiv), data = rdscascade1000, time = seq_len(nrow(rdscascade1000)),
                                            population_size = 1000))
   expect_equal(e_big$fit$estimation_mode, "small_fraction")
   expect_equal(e_small$fit$estimation_mode, "finite_population")

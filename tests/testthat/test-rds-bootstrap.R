@@ -8,7 +8,7 @@
 
 data(rdsmadrona, package = "RDS2")
 
-bs_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona,
+bs_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                                      population_size = 1000, ...)
 
 # One shared bootstrap; the individual tests are cheap, the fitting is not.
@@ -104,7 +104,7 @@ test_that("at f = 0.5 the bootstrap se matches the SRSWOR se, not the SRSWR one"
 
 test_that("deff rises as the sampling fraction falls", {
   set.seed(12); small <- rds_bootstrap(
-    rds_estimate(factor(disease), data = rdsmadrona, population_size = 1e6),
+    rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1e6),
     n_samples = 30)
   expect_gt(small$deff[["1"]], bs_e$deff[["1"]])
 })
@@ -183,7 +183,8 @@ test_that("an HCG estimate bootstraps from its own fit, not a refit", {
 
 test_that("hcg_params configures the fit the SS path constructs", {
   ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
-  e <- ss_estimate(todiseased, ss, data = rdsmadrona)
+  e <- rds_estimate(method = "ss", todiseased, fit = ss, data = rdsmadrona,
+                   time = seq_len(nrow(rdsmadrona)))
   a <- RDS2:::.bootstrap_generator(e)
   b <- RDS2:::.bootstrap_generator(e, list(breaks = 4))
   # A continuous estimand is binned to fit; 4 bins is a different model from 2.
@@ -201,7 +202,8 @@ test_that("hcg_params is inert where the fit is inherited rather than built", {
 
 test_that("hcg_params rejects unknown or unnamed entries", {
   ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
-  e <- ss_estimate(todiseased, ss, data = rdsmadrona)
+  e <- rds_estimate(method = "ss", todiseased, fit = ss, data = rdsmadrona,
+                   time = seq_len(nrow(rdsmadrona)))
   expect_error(RDS2:::.bootstrap_generator(e, list(brekas = 4)),
                "unrecognized name")
   expect_error(RDS2:::.bootstrap_generator(e, list(4)), "named list")
@@ -232,7 +234,7 @@ test_that("misspelled pass-through options are still caught", {
 # ---- continuous outcomes ---------------------------------------------------
 
 test_that("a continuous outcome bootstraps to a scalar interval", {
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   set.seed(31); e <- rds_bootstrap(e, n_samples = 20)
   expect_equal(dim(e$replicates), c(20L, 1L))
   expect_length(e$se, 1L)
@@ -248,7 +250,7 @@ test_that("excluded subjects stay excluded when the estimator is recomputed", {
   d <- rdsmadrona
   set.seed(41)
   d$disease[sample.int(nrow(d), 50)] <- NA
-  e <- rds_estimate(factor(disease), data = d, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
   expect_equal(e$n_excluded, 50L)
   set.seed(42); e <- rds_bootstrap(e, n_samples = 10)
   # The reserved level must never reach the reported estimate, in the point
@@ -258,7 +260,7 @@ test_that("excluded subjects stay excluded when the estimator is recomputed", {
 })
 
 test_that("subset exclusions survive into the replicates too", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona,
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                     population_size = 1000, subset = rdsmadrona$degree > 2)
   expect_gt(e$n_excluded, 0)
   set.seed(43); e <- rds_bootstrap(e, n_samples = 10)
@@ -269,7 +271,7 @@ test_that("subset exclusions survive into the replicates too", {
 # ---- internals -------------------------------------------------------------
 
 test_that(".replicate_estimator rebuilds the configured estimator", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   f <- RDS2:::.replicate_estimator(e)
   # Feed it the observed data back, shaped as a replicate: it must reproduce
   # the point estimate exactly.
@@ -281,7 +283,7 @@ test_that(".replicate_estimator rebuilds the configured estimator", {
 })
 
 test_that("the estimate carries estimand and degrees in the user's row order", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_equal(as.character(e$estimand), as.character(rdsmadrona$disease))
   expect_equal(e$degrees, rdsmadrona$degree)
   expect_equal(e$ids, as.character(rdsmadrona$id))
@@ -290,7 +292,7 @@ test_that("the estimate carries estimand and degrees in the user's row order", {
 test_that("a permuted input carries the same estimand on the same subjects", {
   set.seed(5); perm <- sample.int(nrow(rdsmadrona))
   d2 <- rdsmadrona[perm, ]
-  e2 <- rds_estimate(factor(disease), data = d2, population_size = 1000)
+  e2 <- rds_estimate(factor(disease), data = d2, time = seq_len(nrow(d2)), population_size = 1000)
   expect_equal(as.character(e2$estimand), as.character(d2$disease))
   expect_equal(e2$degrees, d2$degree)
 })
@@ -298,14 +300,14 @@ test_that("a permuted input carries the same estimand on the same subjects", {
 test_that("exclusion is folded into the estimand's VALUE, not kept beside it", {
   d <- rdsmadrona
   set.seed(6); miss <- sample.int(nrow(d), 30); d$todiseased[miss] <- NA
-  cont <- rds_estimate(todiseased, data = d, population_size = 1000)
+  cont <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   expect_true(all(is.na(cont$estimand[miss])))
   # subset exclusions too, though those have a non-NA raw value
-  sub <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000,
+  sub <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                       subset = rdsmadrona$degree > 2)
   expect_true(all(is.na(sub$estimand[rdsmadrona$degree <= 2])))
   # categorical: the reserved level rather than NA
-  cat_e <- rds_estimate(factor(disease), data = rdsmadrona,
+  cat_e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                         population_size = 1000,
                         subset = rdsmadrona$degree > 2)
   expect_true(all(as.character(cat_e$estimand)[rdsmadrona$degree <= 2] ==
@@ -315,13 +317,13 @@ test_that("exclusion is folded into the estimand's VALUE, not kept beside it", {
 test_that(".estimand_with_exclusion is what the fit records for replicates", {
   # The two must agree or replicate weights would attribute against a
   # different key from the one replicates carry.
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   recorded <- e$fit$data$outcome_original          # sorted order
   expect_equal(recorded, e$estimand[e$order])
 })
 
 test_that(".attach_bootstrap fills unsampled groups with zero, not NA", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   reps <- list(list(est = c("0" = 0.8, "1" = 0.2), converged = TRUE),
                list(est = c("0" = 1.0), converged = TRUE))
   out <- RDS2:::.attach_bootstrap(e, reps, 2L)
@@ -330,14 +332,14 @@ test_that(".attach_bootstrap fills unsampled groups with zero, not NA", {
 })
 
 test_that(".attach_bootstrap rejects a group the estimate does not have", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   reps <- list(list(est = c("0" = 0.5, "9" = 0.5), converged = TRUE),
                list(est = c("0" = 1.0), converged = TRUE))
   expect_error(RDS2:::.attach_bootstrap(e, reps, 2L), "should be impossible")
 })
 
 test_that(".attach_bootstrap warns once when replicates did not converge", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   reps <- list(list(est = c("0" = 0.8, "1" = 0.2), converged = FALSE),
                list(est = c("0" = 0.8, "1" = 0.2), converged = TRUE))
   expect_warning(out <- RDS2:::.attach_bootstrap(e, reps, 2L),

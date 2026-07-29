@@ -140,14 +140,14 @@
 # can fit: what counts as excluded, what the estimand is, how a continuous
 # variable becomes groups, and which groups are too thin to fit on.
 #
-# This is a separate function because it has TWO callers -- .rds_prepare()
-# below, and ss_estimate(). Those are the package's two estimation entry
-# points, and the single thing most worth preventing is the two of them
-# drifting apart on missing data and `subset`, which is exactly the
-# inconsistency being unpicked from RDS (three different missing-degree rules
-# there, and which one fires depends on which function you called). Sharing
-# the code makes the semantics identical by construction rather than by
-# vigilance.
+# Separate from .rds_prepare() because it has a second caller: the plots'
+# fast VH sweep (.sweep_estimator), which needs the mask and the
+# declared-type rule but no tree work. Both estimation methods reach it
+# through .rds_prepare(), so missing data and `subset` mean the same thing
+# under method = "hcg" and method = "ss" by shared code, not by vigilance --
+# the inconsistency being unpicked from RDS is exactly this (three different
+# missing-degree rules there, and which one fires depends on which function
+# you called).
 #
 # `groups = FALSE` skips binning and pooling, which the successive-sampling
 # estimator has no use for: its weights are a function of degree alone, so it
@@ -225,6 +225,7 @@
 .rds_prepare <- function(outcome, id, recruiter_id, degree, time = NULL,
                          subset = NULL, breaks = 2,
                          impute_degree = TRUE, sort = TRUE,
+                         require_time = TRUE,
                          transition_combine_rare_groups = TRUE,
                          transition_rare_group_count_limit = 10,
                          transition_pooling_min_groups = 5) {
@@ -243,7 +244,7 @@
   wave <- .tree_wave(id, recruiter_id)
 
   # outcome: continuous -> bins; missing/subset -> reserved level. Shared with
-  # ss_estimate() so the two entry points cannot diverge -- see
+  # the method = "ss" branch so the two cannot diverge -- see
   # .prepare_outcome().
   po <- .prepare_outcome(
     outcome, subset = subset, breaks = breaks, groups = TRUE,
@@ -260,9 +261,32 @@
   if (anyNA(degree)) stop("degree is still missing after imputation", call. = FALSE)
 
   # time
+  #
+  # WAVE IS NEVER SUBSTITUTED FOR TIME. Wave is topological depth and time is
+  # elapsed recruitment; quietly using the first where the second was meant
+  # produces a different number under the same call, which is the failure mode
+  # this package exists to remove. So when `time` is absent there are exactly
+  # two outcomes, and which one applies is a property of the ESTIMATOR:
+  #
+  #   * the finite-population estimator reads the sample as a sequence (its
+  #     depletion prefix-scan), so it needs to know what defines that
+  #     sequence -- absent time is an error;
+  #   * the small-fraction estimator is order-free (tallies and harmonic
+  #     means, no sequence anywhere), so it neither needs nor gets a time, and
+  #     `time_source` stays NULL rather than naming a substitute.
+  #
+  # The rows are still SORTED in the order-free case -- by (wave, id), which
+  # is a deterministic topological order -- because the bootstrap walks the
+  # tree and needs recruiters before recruits. That is an ordering of
+  # convenience, not a claim about when anyone was interviewed, and nothing
+  # downstream reads it as one.
   if (is.null(time)) {
-    time <- wave
-    time_source <- "wave"
+    if (require_time) {
+      stop("`time` is required here: the finite-population estimator reads the sample as a sequence, so it needs to know what defines that order. Wave is NOT substituted -- it is topological depth, not elapsed time, and using it silently would change the estimate without saying so. Pass the recruitment time; if the rows are already in recruitment order, say so with time = seq_along(id). (No time is needed when population_size is NULL or small_fraction = TRUE, since that estimator is order-free.)",
+           call. = FALSE)
+    }
+    time_source <- NULL
+    ord <- if (sort) order(wave, as.character(id)) else seq_len(n)
   } else {
     if (length(time) != n) {
       stop(sprintf("time has %d element(s) but there are %d subjects",
@@ -270,16 +294,16 @@
     }
     time <- .impute_time(time, id, recruiter_id, wave)
     time_source <- "supplied"
+    ord <- if (sort) .rds_order(time, wave, id) else seq_len(n)
   }
-
-  ord <- if (sort) .rds_order(time, wave, id) else seq_len(n)
   restore <- order(ord)
 
   out <- list(
     outcome = fit_group[ord], reported_group = group[ord],
     raw_outcome = raw_outcome[ord], pooled_groups = po$pooled_groups,
     id = as.character(id)[ord], recruiter_id = as.character(recruiter_id)[ord],
-    degree = degree[ord], time = time[ord], wave = wave[ord],
+    degree = degree[ord], time = if (is.null(time)) NULL else time[ord],
+    wave = wave[ord],
     excluded = mask[ord], is_continuous = is_continuous,
     time_source = time_source, order = ord, restore = restore, n = n
   )

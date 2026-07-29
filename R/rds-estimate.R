@@ -1,9 +1,10 @@
 #' Estimate a population quantity from an RDS study
 #'
 #' The user-facing entry point. Validates the recruitment tree, handles
-#' missing outcomes, degrees and recruitment times, bins a continuous outcome,
-#' sorts into recruitment order, fits the homophily configuration graph model,
-#' and returns results aligned to the rows you passed in.
+#' missing outcomes, degrees and recruitment times, fits the chosen estimator
+#' -- the homophily configuration graph model by default, or the
+#' successive-sampling / Volz-Heckathorn family via `method = "ss"` -- and
+#' returns results aligned to the rows you passed in.
 #'
 #' @param outcome The trait of interest. A **factor or character** gives
 #'   prevalences; a **numeric** gives a weighted mean. The choice depends only
@@ -11,31 +12,53 @@
 #'   to get proportions instead.
 #' @param id,recruiter_id,degree Per-subject columns. Required, but resolved
 #'   from a same-named column of `data` when not supplied.
-#' @param time Recruitment time. Optional but strongly recommended: without it
-#'   the recruitment order is taken from the tree (wave), which is a coarser
-#'   proxy. Missing values are imputed from the tree.
+#' @param time Recruitment time, resolved from a `time` column of `data` when
+#'   not supplied. **Required whenever the finite-population estimator will
+#'   run** -- that one reads the sample as a sequence, and wave is never
+#'   substituted for a missing time (see Details). Not needed when
+#'   `population_size` is `NULL` or `small_fraction = TRUE`, since that
+#'   estimator is order-free. Missing values are imputed from the tree.
 #' @param data Optional data frame the variables are resolved against.
-#' @param population_size Population size N. `NULL` uses the small-fraction
-#'   estimator.
+#' @param method Which estimator. `"hcg"` (default) is the homophily
+#'   configuration graph model; `"ss"` is the successive-sampling
+#'   (Gile) estimator, whose small-fraction limit is Volz-Heckathorn.
+#'   See Details for how the two families and their limits fit together.
+#' @param population_size Population size N. `NULL` selects the estimator's
+#'   small-fraction limit: the closed-form HCG for `method = "hcg"`,
+#'   Volz-Heckathorn for `method = "ss"`.
+#' @param small_fraction Force the small-fraction limit while still recording
+#'   a known `population_size` (used by the bootstrap generator and the
+#'   design-effect reference). `NULL` (default) selects automatically --
+#'   for `"hcg"` on `n / N < 0.01`, for `"ss"` on whether `population_size`
+#'   was given.
 #' @param subset Logical vector; subjects outside it are held out of the
 #'   estimate but kept in the recruitment tree, exactly as missing outcomes are.
-#' @param breaks Number of quantile bins for a continuous outcome.
 #' @param weights If `TRUE` (default) compute per-subject sample weights.
 #' @param impute_degree Impute missing degrees with the within-group median.
-#' @param transition_combine_rare_groups Combine groups smaller than
-#'   `transition_rare_group_count_limit` into a single group **for fitting the
-#'   transition matrix only**. The original groups are what is reported. A
-#'   transition matrix estimated on thin groups is a large variance liability
-#'   (measured: a 16-fold design effect at 40 groups on n = 300, against 3-fold
-#'   with pooling) and an occasional pathological cost in fit time.
-#' @param transition_rare_group_count_limit Groups with fewer subjects than
-#'   this are candidates for pooling.
-#' @param transition_pooling_min_groups Pooling is not attempted unless the
-#'   outcome has at least this many groups. The guard matters: a test coded
-#'   negative / positive / indeterminate should never have positive and
-#'   indeterminate merged merely because both are rare in a low-prevalence
-#'   sample, because there the individual levels are the question being asked.
-#' @param ... Passed to [hcg()].
+#'   Applies identically under both methods -- they share one preparation
+#'   pipeline.
+#' @param ... Estimator-specific options, validated against the selected
+#'   method's known set and **never silently ignored** -- an option belonging
+#'   to the other method errors, naming which method it applies to.
+#'
+#'   For `method = "hcg"`: `breaks` (quantile bins for a continuous outcome,
+#'   default 2), `transition_combine_rare_groups` (default `TRUE`; pool groups
+#'   smaller than `transition_rare_group_count_limit`, default 10, for fitting
+#'   the transition matrix only -- a matrix estimated on thin groups is a
+#'   large variance liability, measured at a 16-fold design effect at 40
+#'   groups on n = 300 against 3-fold with pooling),
+#'   `transition_pooling_min_groups` (default 5; pooling is not attempted
+#'   below this many groups, so a negative/positive/indeterminate coding is
+#'   never collapsed merely because two levels are rare), `seed_weights`
+#'   (design weights for randomly selected seeds; HCG-only -- the seeded
+#'   estimator and its bootstrap are HCG machinery), and [hcg()]'s fitting
+#'   options (`tol`, `max_iterations`, `start`, `verbose`, `nodes`).
+#'
+#'   For `method = "ss"`: `fit` (a prior [ss_fixed_point()] result, so one
+#'   degree fit can serve several outcomes; the fit's degrees are checked
+#'   against `degree` when both are given) and [ss_fixed_point()]'s fitting
+#'   options (`inclusion`, `nodes`, `tol`, `damping`, `max_iterations`,
+#'   `start`).
 #' @return An `rds_estimate` object: the estimate, per-subject `weights` and
 #'   `excluded` flags in the **original row order**, and the underlying fit.
 #' @details
@@ -63,17 +86,58 @@
 #' prevalence of 1, so use `factor(x)` if you would rather see it labelled
 #' that way.
 #'
+#' **Both families have a finite-population form and a small-fraction
+#' limit, selected the same way.** `method` picks the family;
+#' `population_size` / `small_fraction` pick the regime within it:
+#'
+#' | | finite population | small-fraction limit |
+#' |---|---|---|
+#' | `method = "hcg"` | finite-population HCG | closed-form HCG |
+#' | `method = "ss"`  | Gile's successive sampling | Volz-Heckathorn |
+#'
+#' Volz-Heckathorn is not a separate estimator: the successive-sampling fixed
+#' point's weights collapse to `1/degree` exactly as `n/N -> 0`, so leaving
+#' `population_size` unset (or forcing `small_fraction = TRUE`) *is* VH.
+#'
+#' **`method = "ss"` never sorts.** The successive-sampling estimator reads
+#' per-degree tallies, not a sequence, so it needs no `time` and reports no
+#' recruitment order. The tree is still validated -- and used by
+#' [rds_bootstrap()], which generates replicates from an HCG fitted to this
+#' outcome, the SS estimator having no recruitment model of its own.
+#'
 #' **Row order.** The estimator requires recruitment order internally; this
 #' function sorts by `(time, wave, id)` and restores your original order on the
 #' way out. The `wave` tiebreak matters: on data with tied timestamps, sorting
 #' on time alone can leave recruits above their recruiters.
+#'
+#' **Wave is never substituted for a missing `time`.** Wave is topological
+#' depth and time is elapsed recruitment; using the first where the second was
+#' meant changes the answer under an unchanged call. So a missing `time` is an
+#' error when the finite-population estimator will run, and simply not needed
+#' when the order-free one will. If your rows are already in recruitment
+#' order, say so explicitly with `time = seq_along(id)`; if you genuinely want
+#' wave ordering, pass `time = rds_wave(id, recruiter_id)` and own the choice.
 #' @examples
 #' data(rdsmadrona)
-#' est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+#' est <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)
 #' est
 #'
 #' # A continuous outcome: binned to fit, but estimated on the raw values.
-#' rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+#' rds_estimate(todiseased, data = rdsmadrona,
+#'              time = seq_len(nrow(rdsmadrona)),
+#'              population_size = 1000)
+#'
+#' # The successive-sampling estimator, and its Volz-Heckathorn limit.
+#' rds_estimate(factor(disease), data = rdsmadrona, method = "ss",
+#'              population_size = 1000)
+#' rds_estimate(factor(disease), data = rdsmadrona, method = "ss")
+#'
+#' # One degree fit reused across outcomes (SS weights ignore the outcome).
+#' f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+#' rds_estimate(factor(disease), data = rdsmadrona, method = "ss", fit = f)
+#' rds_estimate(todiseased, data = rdsmadrona, method = "ss", fit = f)
 #'
 #' # With recruitment times, and results aligned to the input rows.
 #' data(rdstime)
@@ -83,32 +147,98 @@
 #' length(e2$weights) == nrow(rdstime)
 #' @export
 rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
-                         data = NULL, population_size = NULL, subset = NULL,
-                         breaks = 2, weights = TRUE, impute_degree = TRUE,
-                         transition_combine_rare_groups = TRUE,
-                         transition_rare_group_count_limit = 10,
-                         transition_pooling_min_groups = 5,
+                         data = NULL, method = c("hcg", "ss"),
+                         population_size = NULL, small_fraction = NULL,
+                         subset = NULL, weights = TRUE, impute_degree = TRUE,
                          ...) {
   .e <- parent.frame()
+  method <- match.arg(method)
+  dots <- list(...)
+  .check_estimator_dots(dots, method)
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
-          degree = missing(degree))
+          degree = missing(degree), time = missing(time))
   outcome <- .getvar(substitute(outcome), data, .e, "outcome")
   id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
                           substitute(recruiter_id), data, .e, "recruiter_id")
-  degree <- .getvar(if (.m[["degree"]]) NULL else substitute(degree), data, .e,
-                    "degree")
-  time <- eval(substitute(time), data, .e)
+  # `degree` may ride on an ss `fit` instead of being supplied; only then is
+  # its absence not an error.
+  degree <- if (!.m[["degree"]]) {
+    .getvar(substitute(degree), data, .e, "degree")
+  } else if (method == "ss" && !is.null(dots$fit)) {
+    .optvar(NULL, data, .e, "degree", supplied = FALSE)
+  } else {
+    .getvar(NULL, data, .e, "degree")
+  }
+  # `time` follows the same convention as id / recruiter_id / degree: not
+  # supplied means "look for a same-named column of `data`". Without this it
+  # was the one column that did not, so a data frame carrying `time` was
+  # silently ordered by WAVE instead -- a different quantity, a different
+  # answer, and no indication. (Measured on rdscascade1000: 0.3933 by wave
+  # against 0.4000 by time.) Passing `time = NULL` explicitly still opts out.
+  time <- .optvar(if (.m[["time"]]) NULL else substitute(time), data, .e,
+                  "time", supplied = !.m[["time"]])
   subset <- eval(substitute(subset), data, .e)
+
+  if (method == "ss") {
+    return(.estimate_ss(
+      outcome = outcome, id = id, recruiter_id = recruiter_id,
+      degree = degree, time = time, population_size = population_size,
+      small_fraction = small_fraction, subset = subset, weights = weights,
+      impute_degree = impute_degree, fit = dots$fit,
+      ss_opts = dots[setdiff(names(dots), "fit")]))
+  }
 
   .rds_estimate_fit(
     outcome = outcome, id = id, recruiter_id = recruiter_id, degree = degree,
-    time = time, population_size = population_size, subset = subset,
-    breaks = breaks, weights = weights, impute_degree = impute_degree,
-    transition_combine_rare_groups = transition_combine_rare_groups,
-    transition_rare_group_count_limit = transition_rare_group_count_limit,
-    transition_pooling_min_groups = transition_pooling_min_groups,
-    hcg_args = list(...))
+    time = time, population_size = population_size,
+    small_fraction = small_fraction, subset = subset,
+    breaks = .dot(dots, "breaks", 2), weights = weights,
+    impute_degree = impute_degree,
+    transition_combine_rare_groups =
+      .dot(dots, "transition_combine_rare_groups", TRUE),
+    transition_rare_group_count_limit =
+      .dot(dots, "transition_rare_group_count_limit", 10),
+    transition_pooling_min_groups =
+      .dot(dots, "transition_pooling_min_groups", 5),
+    hcg_args = dots[setdiff(names(dots),
+                            c("breaks", "transition_combine_rare_groups",
+                              "transition_rare_group_count_limit",
+                              "transition_pooling_min_groups"))])
+}
+
+# Validate `...` against the selected method's known set. The point of doing
+# this by hand rather than letting R's argument matching sort it out: an
+# option that belongs to the OTHER method gets an error saying so, which is
+# the difference between "unrecognized argument `breaks`" and an answer.
+.estimator_dots <- list(
+  hcg = c("breaks", "transition_combine_rare_groups",
+          "transition_rare_group_count_limit",
+          "transition_pooling_min_groups", "seed_weights",
+          "tol", "max_iterations", "start", "verbose", "nodes"),
+  ss = c("fit", "inclusion", "nodes", "tol", "damping", "max_iterations",
+         "start")
+)
+
+.check_estimator_dots <- function(dots, method) {
+  nms <- names(dots)
+  if (length(dots) && (is.null(nms) || any(!nzchar(nms)))) {
+    stop("rds_estimate(): unnamed arguments passed through `...`",
+         call. = FALSE)
+  }
+  known <- .estimator_dots[[method]]
+  other <- setdiff(names(.estimator_dots), method)
+  bad <- setdiff(nms, known)
+  if (!length(bad)) return(invisible(TRUE))
+  elsewhere <- bad[bad %in% .estimator_dots[[other]]]
+  if (length(elsewhere)) {
+    stop(sprintf("rds_estimate(): %s applies only to method = \"%s\".",
+                 paste0("`", elsewhere, "`", collapse = ", "), other),
+         call. = FALSE)
+  }
+  stop(sprintf("rds_estimate(): unrecognized argument(s) %s for method = \"%s\". Known options: %s.",
+               paste0("`", bad, "`", collapse = ", "), method,
+               paste0("`", known, "`", collapse = ", ")), call. = FALSE)
 }
 
 # The estimator proper, on plain vectors.
@@ -128,7 +258,8 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 # `hcg_args` is the shell's `...`, carried so a replicate is fitted under the
 # same estimator options as the data was.
 .rds_estimate_fit <- function(outcome, id, recruiter_id, degree, time = NULL,
-                              population_size = NULL, subset = NULL,
+                              population_size = NULL, small_fraction = NULL,
+                              subset = NULL,
                               breaks = 2, weights = TRUE, impute_degree = TRUE,
                               transition_combine_rare_groups = TRUE,
                               transition_rare_group_count_limit = 10,
@@ -140,9 +271,16 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
       stop("`population_size` must be a single positive number.", call. = FALSE)
     }
   }
+  # `time` is required exactly when the estimator will read the sample as a
+  # sequence. Same rule hcg() dispatches on, from the same helper, so the two
+  # cannot drift into demanding a time that is never used or failing to demand
+  # one that is.
+  require_time <- !.use_small_fraction(length(id), population_size,
+                                       small_fraction)
   prep <- .rds_prepare(
     outcome, id, recruiter_id, degree, time = time, subset = subset,
     breaks = breaks, impute_degree = impute_degree,
+    require_time = require_time,
     transition_combine_rare_groups = transition_combine_rare_groups,
     transition_rare_group_count_limit = transition_rare_group_count_limit,
     transition_pooling_min_groups = transition_pooling_min_groups)
@@ -153,7 +291,8 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   fit <- do.call(hcg, c(list(
     outcome = prep$outcome, id = prep$id, recruiter_id = prep$recruiter_id,
     degree = prep$degree, time = prep$time,
-    population_size = population_size, weights = TRUE), hcg_args))
+    population_size = population_size, small_fraction = small_fraction,
+    weights = TRUE), hcg_args))
 
   # Record what the outcome was before recoding, so a bootstrap of this fit
   # can put original values back into its replicates (see R/reconstruct.R).
@@ -225,6 +364,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     recipe = list(
       estimator = "hcg",
       population_size = population_size,
+      small_fraction = small_fraction,
       breaks = breaks,
       impute_degree = impute_degree,
       transition_combine_rare_groups = transition_combine_rare_groups,
@@ -242,7 +382,8 @@ print.rds_estimate <- function(x, ...) {
   cat(sprintf("RDS estimate (%s)\n",
               switch(x$recipe$estimator %||% "hcg",
                      hcg = "homophily configuration graph",
-                     ss = "successive sampling",
+                     ss = if (identical(x$recipe$weights, "vh"))
+                       "Volz-Heckathorn" else "successive sampling",
                      x$recipe$estimator)))
   cat(sprintf("  n = %d", x$n))
   if (x$n_excluded) {

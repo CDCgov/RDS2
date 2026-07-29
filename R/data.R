@@ -111,11 +111,11 @@
 #'
 #' | dataset | HIV+/HIV- degree | naive | HCG | lambda2 | deff |
 #' |---|---|---|---|---|---|
-#' | `rdscascade1000`  | 0.98 | 0.396 | 0.400 | 0.00 | 1.63 |
+#' | `rdscascade1000`  | 0.98 | 0.396 | 0.400 | 0.00 | 1.61 |
 #' | `rdscascade2500`  | 1.23 | 0.444 | 0.401 | 0.00 | 1.53 |
 #' | `rdscascade5000`  | 1.55 | 0.494 | 0.395 | 0.20 | 1.98 |
-#' | `rdscascade10000` | 2.03 | 0.558 | 0.401 | 0.20 | 2.00 |
-#' | `rdscascade100k`  | 2.02 | 0.578 | 0.398 | 0.36 | 2.66 |
+#' | `rdscascade10000` | 2.03 | 0.558 | 0.401 | 0.20 | 2.01 |
+#' | `rdscascade100k`  | 2.02 | 0.578 | 0.398 | 0.36 | 2.64 |
 #'
 #' The truth is 0.400 throughout. Read the *naive* column against the degree
 #' ratio -- that is differential activity, and it moves the unweighted
@@ -128,7 +128,7 @@
 #'
 #' Those are scenario averages, not properties of the shipped draw. A single
 #' dataset's bootstrap design effect carries a standard deviation of about
-#' 0.25, so `rdscascade100k` reads nearer 3.0 than its scenario's 2.66; the
+#' 0.25, so `rdscascade100k` reads nearer 3.0 than its scenario's 2.64; the
 #' shipped `naive` and `HCG` values likewise differ from the table by up to a
 #' sampling standard deviation.
 #'

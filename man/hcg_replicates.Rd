@@ -99,7 +99,9 @@ fitted groups and only statistics of \code{degree} are meaningful.
 }
 \examples{
 data(rdsmadrona)
-fit <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)$fit
+fit <- rds_estimate(todiseased, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)$fit
 
 # Replicates carry raw values, not the two bins the model was fitted on.
 rep1 <- hcg_replicates(fit, n_samples = 1, fun = identity)[[1]]

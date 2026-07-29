@@ -92,14 +92,14 @@ test_that("hcg_replicates checks the topological order of a hand-built fit", {
   # A fit from rds_estimate() is ordered by construction, so the only way to
   # reach this check is a fit assembled by hand -- which is exactly the path
   # that needs guarding, since nothing else validates it.
-  fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+  fit <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)$fit
   bad <- fit
   bad$data <- fit$data[rev(seq_len(nrow(fit$data))), ]
   expect_error(hcg_replicates(bad, n_samples = 2), "before their recruiter")
 })
 
 test_that("hcg_replicates needs no time, only a valid order", {
-  fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+  fit <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)$fit
   reps <- hcg_replicates(fit, n_samples = 2, fun = function(b) mean(b$degree))
   expect_length(reps, 2)
 })
@@ -108,7 +108,7 @@ test_that("hcg_replicates needs no time, only a valid order", {
 
 test_that("rds_estimate accepts data the kernels would reject", {
   # shuffled rows, and rdstime's heavily tied timestamps
-  expect_s3_class(rds_estimate(disease, data = shuffled, population_size = 1000),
+  expect_s3_class(rds_estimate(disease, data = shuffled, time = seq_len(nrow(shuffled)), population_size = 1000),
                   "rds_estimate")
   data(rdstime, package = "RDS2")
   scrambled <- rdstime[sample(nrow(rdstime)), ]

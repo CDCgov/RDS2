@@ -8,7 +8,7 @@ ss_fixed_point(
   degrees,
   data = NULL,
   population_size,
-  method = c("normal", "exact"),
+  inclusion = c("normal", "exact"),
   tol = 1e-04,
   max_iterations = 2000L,
   damping = 0.5,
@@ -26,7 +26,7 @@ which is the raw-vector call style.}
 
 \item{population_size}{Known (or currently assumed) population size N.}
 
-\item{method}{How to compute the inclusion probabilities:
+\item{inclusion}{How to compute the inclusion probabilities:
 \code{"normal"} (fast Normal/Edgeworth approximation, default;
 sub-millisecond and accurate to ~1e-6 relative, see
 SS_WEIGHTS_ACCURACY.md) or \code{"exact"} (exact binomial convolution;
@@ -82,7 +82,7 @@ a check on the inclusion-probability computation, not on the fit.}
 floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
 nonzero only near census).}
 \item{degrees, population_size, recipe}{the inputs and settings this fit
-was produced under. \code{\link[=ss_estimate]{ss_estimate()}} reads them, so that bootstrapping
+was produced under. \code{rds_estimate(method = "ss")} reads them, so that bootstrapping
 refits the same estimator on each replicate rather than a
 default-configured one.}
 }

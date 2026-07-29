@@ -11,7 +11,14 @@ n <- nrow(d)
 many <- function(k = 40, seed = 1) {
   set.seed(seed); x <- d; x$g <- factor(sample(seq_len(k), n, replace = TRUE)); x
 }
-est <- function(...) suppressMessages(suppressWarnings(rds_estimate(...)))
+# `data` is bound so that `time` can be resolved HERE. It cannot travel
+# through `...`: rds_estimate() evaluates it in its caller's frame, which for
+# a variadic wrapper is the wrapper, not the test. The OUTCOME must stay in
+# `...` for the opposite reason -- naming it as a formal would make
+# substitute() see `outcome` rather than the column expression, and the
+# resolution against `data` would never happen.
+est <- function(..., data) suppressMessages(suppressWarnings(
+  rds_estimate(..., data = data, time = seq_len(nrow(data)))))
 
 # ---- .pool_rare_groups, directly -------------------------------------------
 
@@ -80,7 +87,7 @@ test_that("the internal pooled level never surfaces", {
 
 test_that("pooling is announced, not silent", {
   x <- many()
-  expect_message(suppressWarnings(rds_estimate(g, data = x,
+  expect_message(suppressWarnings(rds_estimate(g, data = x, time = seq_len(nrow(x)),
                                                population_size = 1000)),
                  "Combining")
 })
@@ -88,16 +95,16 @@ test_that("pooling is announced, not silent", {
 # ---- regression: no change when pooling does not fire ----------------------
 
 test_that("a two-group outcome is bit-identical with pooling on or off", {
-  a <- rds_estimate(factor(disease), data = d, population_size = 1000)
-  b <- rds_estimate(factor(disease), data = d, population_size = 1000,
+  a <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
+  b <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000,
                     transition_combine_rare_groups = FALSE)
   expect_identical(a$estimate, b$estimate)
   expect_identical(a$weights, b$weights)
 })
 
 test_that("a continuous outcome is unaffected by pooling", {
-  a <- rds_estimate(todiseased, data = d, population_size = 1000)
-  b <- rds_estimate(todiseased, data = d, population_size = 1000,
+  a <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
+  b <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000,
                     transition_combine_rare_groups = FALSE)
   expect_identical(a$estimate, b$estimate)
 })
@@ -187,13 +194,13 @@ test_that("the bootstrap cannot be given a mismatched outcome at all", {
 })
 
 test_that("the fit supplies population_size and the data for any fit", {
-  e <- rds_estimate(factor(disease), data = d, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
   reps <- hcg_replicates(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
   expect_length(reps, 3)
 })
 
 test_that("a binned continuous fit also bootstraps from the fit", {
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   reps <- hcg_replicates(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
   expect_length(reps, 3)
 })

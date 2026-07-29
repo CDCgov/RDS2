@@ -17,7 +17,7 @@ rds_bootstrap(estimate, n_samples = 500, ...)
 )
 }
 \arguments{
-\item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}} or \code{\link[=ss_estimate]{ss_estimate()}}.}
+\item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}}, either method.}
 
 \item{n_samples}{Number of bootstrap replicates. A few hundred is enough
 for a standard error; because only the \code{normal} interval is formed, there
@@ -33,7 +33,7 @@ validated against a known set.}
 
 \item{hcg_params}{Named list of settings for the generating HCG fit, e.g.
 \code{list(breaks = 4)}. Only has an effect where that fit is \emph{constructed},
-which means \code{\link[=ss_estimate]{ss_estimate()}}: an \code{\link[=rds_estimate]{rds_estimate()}} already carries the HCG
+which means \code{method = "ss"}: an HCG estimate already carries the fit
 it was computed from, and that is necessarily the fit replicates are drawn
 from, so there is nothing here to configure. Names are checked against
 \code{\link[=rds_estimate]{rds_estimate()}}'s settings.}
@@ -65,7 +65,7 @@ bootstrap does not propagate that shift, which is the conservative choice.
 
 \strong{Where replicates come from.} Always an HCG fitted to this estimate's own
 outcome. An \code{\link[=rds_estimate]{rds_estimate()}} already carries one, so it is used directly; an
-\code{\link[=ss_estimate]{ss_estimate()}} has no recruitment model of its own -- successive sampling
+a \code{method = "ss"} estimate has no recruitment model of its own -- successive sampling
 is a design-based weighting that never says who recruited whom -- so one is
 fitted on its outcome and tree at the same population size.
 
@@ -145,7 +145,9 @@ refuses outright rather than manufacture uncertainty for.
 }
 \examples{
 data(rdsmadrona)
-est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+est <- rds_estimate(disease, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)
 set.seed(1)
 est <- rds_bootstrap(est, n_samples = 50)
 est

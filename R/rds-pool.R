@@ -35,7 +35,7 @@
 #' Combines estimates from several non-overlapping populations (sites, cities,
 #' waves) into one population-weighted estimate with a standard error.
 #'
-#' @param ... Estimates from [rds_estimate()] or [ss_estimate()], or a single
+#' @param ... Estimates from [rds_estimate()], or a single
 #'   list of them. Named arguments (or a named list) label the sites.
 #' @param population_size Per-site population sizes `N_h`. Defaults to each
 #'   estimate's own `population_size`, which is usually what you want.
@@ -72,8 +72,10 @@
 #' north <- rds_seed_id(id, recruiter_id, data = rdsmadrona) %in%
 #'          seeds[c(TRUE, FALSE)]
 #' a <- rds_estimate(factor(disease), data = rdsmadrona[north, ],
+#'                   time = seq_len(nrow(rdsmadrona[north, ])),
 #'                   population_size = 600)
 #' b <- rds_estimate(factor(disease), data = rdsmadrona[!north, ],
+#'                   time = seq_len(nrow(rdsmadrona[!north, ])),
 #'                   population_size = 400)
 #' rds_pool(north = a, south = b)
 #' @seealso [rds_pool_weights()] for the weight-level version, which supports
@@ -209,7 +211,7 @@ rds_pool <- function(..., population_size = NULL, n_draws = 2000) {
   }
   bad <- !vapply(ests, inherits, logical(1), "rds_estimate")
   if (any(bad)) {
-    stop(sprintf("argument(s) %s are not estimates. rds_pool() takes results of rds_estimate() or ss_estimate().",
+    stop(sprintf("argument(s) %s are not estimates. rds_pool() takes results of rds_estimate().",
                  paste(which(bad), collapse = ", ")), call. = FALSE)
   }
   if (is.null(names(ests)) || any(!nzchar(names(ests)))) {
@@ -302,8 +304,10 @@ confint.rds_pool <- function(object, parm, level = 0.95, ...) {
 #' north <- rds_seed_id(id, recruiter_id, data = rdsmadrona) %in%
 #'          seeds[c(TRUE, FALSE)]
 #' a <- rds_estimate(factor(disease), data = rdsmadrona[north, ],
+#'                   time = seq_len(nrow(rdsmadrona[north, ])),
 #'                   population_size = 600)
 #' b <- rds_estimate(factor(disease), data = rdsmadrona[!north, ],
+#'                   time = seq_len(nrow(rdsmadrona[!north, ])),
 #'                   population_size = 400)
 #' set.seed(1)
 #' wa <- rds_replicate_weights(a, n_samples = 10)

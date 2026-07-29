@@ -15,9 +15,13 @@
 #' zero-degree respondent who was nonetheless recruited is a contradiction,
 #' not a missing value, and it almost always means the questionnaire did not
 #' count recruiters. Missing degrees are likewise an error rather than being
-#' silently given weight 0 -- imputation is the caller's decision. The
-#' mean-one normalization of the degrees is kept: it is a no-op for the
-#' Hajek ratio, but it fixes the scale for anyone reading the weights.
+#' silently given weight 0 -- imputation is the caller's decision.
+#'
+#' The scale is fixed on the WEIGHTS, so they sum to `n` (mean weight 1), or
+#' to `population_size` when one is given. This is a no-op for the Hajek
+#' ratio, which is scale-invariant, but it makes `sum(w)` mean what it says
+#' and it is what `rds_estimate(method = "ss")` relies on when it uses these as the
+#' `N = Inf` limit of the successive-sampling weights.
 #' @examples
 #' data(rdsmadrona)
 #' w <- vh_weights(degree, data = rdsmadrona, population_size = 1000)
@@ -37,8 +41,15 @@ vh_weights <- function(degree, data = NULL, population_size = NULL) {
       sum(degree == 0), length(degree)), call. = FALSE)
   }
   if (any(degree < 0)) stop("negative degree", call. = FALSE)
-  d <- length(degree) * degree / sum(degree)     # mean-one scale
-  w <- 1 / d
-  if (!is.null(population_size)) w <- population_size * w / sum(w)
-  w
+  # Scale so the weights sum to n (equivalently, mean weight 1), which is what
+  # this function has always documented. It previously normalised the DEGREES
+  # to mean one and inverted, which fixes the scale of the degrees and leaves
+  # the weights' scale free: by Jensen, mean(1/d) >= 1/mean(d), so the total
+  # came out as n times the arithmetic-over-harmonic mean degree ratio -- 597.5
+  # rather than 500 on rdsmadrona. Hajek estimates are scale-invariant so no
+  # estimate ever moved, but `sum(w)` did not mean what it said, and replicate
+  # weights built on VH had a different total in every column.
+  w <- 1 / degree
+  total <- if (is.null(population_size)) length(degree) else population_size
+  total * w / sum(w)
 }

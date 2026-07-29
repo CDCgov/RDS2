@@ -15,7 +15,7 @@ rds_replicate_weights(
 )
 }
 \arguments{
-\item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}} or \code{\link[=ss_estimate]{ss_estimate()}}. The
+\item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}} (either method). The
 weights are recomputed with \emph{this} estimator on every replicate, so the
 columns describe the design the estimate was actually produced under.}
 
@@ -68,6 +68,7 @@ estimand, and replicate weights when it cannot.
 \examples{
 data(rdsmadrona)
 est <- rds_estimate(factor(disease), data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
                     population_size = 1000)
 set.seed(1)
 rw <- rds_replicate_weights(est, n_samples = 20)

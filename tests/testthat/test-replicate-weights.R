@@ -12,7 +12,7 @@
 
 data(rdsmadrona, package = "RDS2")
 
-rw_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona,
+rw_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                                      population_size = 1000, ...)
 
 set.seed(101)
@@ -69,7 +69,7 @@ test_that("the identity holds for a CONTINUOUS outcome too", {
   # on the fitted group silently loses: with the bin as the key, mass is
   # preserved per quantile bin rather than per value, so the column's weighted
   # MEAN is not the replicate's mean. Only the proportion case would notice.
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   set.seed(404); w <- rds_replicate_weights(e, n_samples = 12,
                                             include_sample_weights = FALSE)
   set.seed(404); b <- rds_bootstrap(e, n_samples = 12)
@@ -81,7 +81,7 @@ test_that("the identity holds for a CONTINUOUS outcome too", {
 test_that("the identity survives excluded subjects", {
   d <- rdsmadrona
   set.seed(7); d$disease[sample.int(nrow(d), 40)] <- NA
-  e <- rds_estimate(factor(disease), data = d, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
   set.seed(505); w <- rds_replicate_weights(e, n_samples = 10,
                                             include_sample_weights = FALSE)
   set.seed(505); b <- rds_bootstrap(e, n_samples = 10)
@@ -116,7 +116,8 @@ test_that("replicate weights follow the estimator, not a default one", {
   # An SS estimate's replicate weights must be SS weights. The two estimators
   # give visibly different weight distributions on the same data.
   ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
-  e <- ss_estimate(factor(disease), ss, data = rdsmadrona)
+  e <- rds_estimate(method = "ss", factor(disease), fit = ss, data = rdsmadrona,
+                   time = seq_len(nrow(rdsmadrona)))
   set.seed(104); w_ss <- rds_replicate_weights(e, n_samples = 5)
   set.seed(104); w_hcg <- rds_replicate_weights(rw_e, n_samples = 5)
   expect_equal(unname(colSums(w_ss)), rep(1000, 6), tolerance = 1e-6)
@@ -129,7 +130,8 @@ test_that("an ss_estimate's columns land on the user's row order", {
   # here would leave the sample weights and the replicate columns describing
   # different people.
   ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
-  e <- ss_estimate(factor(disease), ss, data = rdsmadrona)
+  e <- rds_estimate(method = "ss", factor(disease), fit = ss, data = rdsmadrona,
+                   time = seq_len(nrow(rdsmadrona)))
   set.seed(105); w <- rds_replicate_weights(e, n_samples = 8)
   expect_equal(w$weights, e$weights)
   is_one <- rdsmadrona$disease == 1
@@ -140,13 +142,19 @@ test_that("an ss_estimate's columns land on the user's row order", {
 })
 
 test_that("a permuted input gives the same weights on the same subjects", {
-  set.seed(9); perm <- sample.int(nrow(rdsmadrona))
-  d2 <- rdsmadrona[perm, ]
-  e2 <- rds_estimate(factor(disease), data = d2, population_size = 1000)
-  set.seed(106); w1 <- rds_replicate_weights(rw_e, n_samples = 4)
+  # `rtime` travels with the subject; seq_len(nrow(.)) would be a property of
+  # the row position, so the permuted copy would be ordered differently and
+  # the comparison would be meaningless.
+  md <- rdsmadrona; md$rtime <- seq_len(nrow(md))
+  e1 <- rds_estimate(factor(disease), data = md, time = rtime,
+                     population_size = 1000)
+  set.seed(9); d2 <- md[sample.int(nrow(md)), ]
+  e2 <- rds_estimate(factor(disease), data = d2, time = rtime,
+                     population_size = 1000)
+  set.seed(106); w1 <- rds_replicate_weights(e1, n_samples = 4)
   set.seed(106); w2 <- rds_replicate_weights(e2, n_samples = 4)
   # Row i of w2 describes subject d2$id[i]; line them up by id.
-  back <- match(as.character(rdsmadrona$id), as.character(d2$id))
+  back <- match(as.character(md$id), as.character(d2$id))
   expect_equal(w2$weights[back], w1$weights)
 })
 
@@ -158,7 +166,7 @@ test_that("a fit rather than an estimate is refused", {
 })
 
 test_that("an estimate carrying no weights is refused", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona,
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                     population_size = 1000, weights = FALSE)
   expect_error(rds_replicate_weights(e, n_samples = 2), "no weights")
 })

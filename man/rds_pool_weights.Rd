@@ -44,8 +44,10 @@ seeds <- unique(rds_seed_id(id, recruiter_id, data = rdsmadrona))
 north <- rds_seed_id(id, recruiter_id, data = rdsmadrona) \%in\%
          seeds[c(TRUE, FALSE)]
 a <- rds_estimate(factor(disease), data = rdsmadrona[north, ],
+                  time = seq_len(nrow(rdsmadrona[north, ])),
                   population_size = 600)
 b <- rds_estimate(factor(disease), data = rdsmadrona[!north, ],
+                  time = seq_len(nrow(rdsmadrona[!north, ])),
                   population_size = 400)
 set.seed(1)
 wa <- rds_replicate_weights(a, n_samples = 10)

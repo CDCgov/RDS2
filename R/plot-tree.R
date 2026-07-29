@@ -1,0 +1,189 @@
+# The recruitment tree plot.
+#
+# RDS draws this with igraph's base-graphics plotting plus a hand-rolled
+# spiral packer for seed subtrees (rds.data.frame-plots.R:145-350, ~200
+# lines). Two departures:
+#
+#   * IT RETURNS A ggplot. Every other plot in this package does, and a plot
+#     you cannot facet, theme, or save with ggsave alongside the others is a
+#     poor citizen. The layout is computed here and rendered with
+#     geom_segment + geom_point.
+#   * NO igraph DEPENDENCY. The plan had igraph as a hard Import for
+#     layout.reingold.tilford. The layout below computes the same thing for
+#     trees -- leaves left to right in depth-first order, internal nodes
+#     centred over their children -- in about twenty lines. igraph is a large
+#     compiled dependency and this was its only call site, so taking it on for
+#     one layout of a strictly tree-shaped graph is a poor trade. (Recorded as
+#     a deviation in the plan; easy to reverse.)
+#
+# Iterative, not recursive, for the same reason the rest of R/tree.R is: RDS
+# chains can be long and R's expression-nesting limit is not.
+
+# (x, y) for every subject, plus the seed subtree each belongs to.
+#
+# Leaves are placed left to right in depth-first order and internal nodes are
+# centred over their children, which is the standard tidy-tree layout and is
+# non-overlapping for any tree. Subtrees are then packed into rows, because a
+# study with twenty seeds laid end to end is a strip a thousand units wide and
+# twelve tall.
+.tree_layout <- function(id, recruiter_id, gap = 2) {
+  n <- length(id)
+  parent <- .parent_index(id, recruiter_id)
+  depth <- .tree_wave(id, recruiter_id)
+  kids <- split(seq_len(n), parent)          # names are parent row indices
+  roots <- which(is.na(parent))
+
+  x <- rep(NA_real_, n)
+  subtree <- integer(n)
+  width <- numeric(length(roots))
+
+  for (s in seq_along(roots)) {
+    leaf <- 0
+    stack <- roots[s]
+    seen <- integer(0)
+    while (length(stack)) {
+      v <- stack[length(stack)]
+      stack <- stack[-length(stack)]
+      seen <- c(seen, v)
+      subtree[v] <- s
+      ch <- kids[[as.character(v)]]
+      if (is.null(ch)) {
+        leaf <- leaf + 1
+        x[v] <- leaf
+      } else {
+        stack <- c(stack, rev(ch))           # rev so children pop left first
+      }
+    }
+    # Internal nodes bottom-up: centred over their children. Deepest first, so
+    # a node's children always already have positions.
+    for (d in sort(unique(depth[seen]), decreasing = TRUE)) {
+      for (v in seen[depth[seen] == d & is.na(x[seen])]) {
+        x[v] <- mean(x[kids[[as.character(v)]]])
+      }
+    }
+    width[s] <- max(1, leaf)
+  }
+
+  # Pack subtrees into rows, aiming for a roughly square figure rather than a
+  # strip. Greedy left-to-right with a wrap at `target`.
+  height <- vapply(seq_along(roots), function(s)
+    max(depth[subtree == s]) + 1, numeric(1))
+  target <- max(max(width), sqrt(sum(width) * max(height)))
+  row_of <- integer(length(roots))
+  x_off <- numeric(length(roots))
+  cur <- 0; row <- 1L
+  for (s in seq_along(roots)) {
+    if (cur > 0 && cur + width[s] > target) { row <- row + 1L; cur <- 0 }
+    row_of[s] <- row
+    x_off[s] <- cur
+    cur <- cur + width[s] + gap
+  }
+  row_height <- vapply(seq_len(max(row_of)), function(r)
+    max(height[row_of == r]), numeric(1))
+  y_off <- c(0, cumsum(row_height[-length(row_height)] + gap))
+
+  data.frame(
+    x = x + x_off[subtree],
+    y = -(depth + y_off[row_of[subtree]]),
+    depth = depth,
+    subtree = subtree,
+    parent = parent,
+    stringsAsFactors = FALSE
+  )
+}
+
+#' Plot the recruitment tree
+#'
+#' Draws each seed's recruitment chain as a tree, packed into rows. The single
+#' most useful diagnostic picture of an RDS study: it shows chain length,
+#' branching, which seeds did the work, and how a trait travels along the
+#' chains.
+#'
+#' @param id,recruiter_id The recruitment tree. Resolved from same-named
+#'   columns of `data` when not supplied.
+#' @param color Optional variable to colour nodes by.
+#' @param size Optional variable to size nodes by -- `degree` is the usual
+#'   choice.
+#' @param data Optional data frame the variables are resolved against.
+#' @param point_size Node size, or the range `c(min, max)` when `size` is
+#'   given.
+#' @param edge_color,edge_width Edge appearance.
+#' @return A `ggplot`.
+#' @details
+#' Nodes are laid out with leaves left to right in depth-first order and
+#' internal nodes centred over their children; seeds are packed into rows to
+#' keep the figure roughly square. Depth is recruitment wave, so the vertical
+#' axis reads as time.
+#' @examples
+#' data(rdscascade5000)
+#' rds_tree_plot(id, recruiter_id, data = rdscascade5000)
+#'
+#' # Colour by cascade state and size by network size.
+#' rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
+#'               data = rdscascade5000)
+#' @export
+rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
+                          data = NULL, point_size = c(1, 4),
+                          edge_color = "grey70", edge_width = 0.3) {
+  .e <- parent.frame()
+  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id))
+  id <- .getvar(if (.m[["id"]]) NULL else substitute(id), data, .e, "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          substitute(recruiter_id), data, .e, "recruiter_id")
+  color_val <- eval(substitute(color), data, .e)
+  size_val <- eval(substitute(size), data, .e)
+  color_lab <- .arg_label(substitute(color))
+  size_lab <- .arg_label(substitute(size))
+
+  .validate_tree(id, recruiter_id)
+  lay <- .tree_layout(id, recruiter_id)
+
+  # Edges as segments from parent to child. Seeds have no incoming edge.
+  has_parent <- !is.na(lay$parent)
+  edges <- data.frame(
+    x = lay$x[lay$parent[has_parent]], y = lay$y[lay$parent[has_parent]],
+    xend = lay$x[has_parent], yend = lay$y[has_parent])
+
+  nodes <- lay
+  if (!is.null(color_val)) nodes$.color <- color_val
+  if (!is.null(size_val)) nodes$.size <- as.numeric(size_val)
+
+  p <- ggplot2::ggplot() +
+    ggplot2::geom_segment(
+      data = edges,
+      ggplot2::aes(x = .data$x, y = .data$y, xend = .data$xend,
+                   yend = .data$yend),
+      colour = edge_color, linewidth = edge_width)
+
+  aes_node <- if (is.null(color_val)) {
+    ggplot2::aes(x = .data$x, y = .data$y)
+  } else {
+    ggplot2::aes(x = .data$x, y = .data$y, colour = .data$.color)
+  }
+  if (!is.null(size_val)) {
+    aes_node <- utils::modifyList(aes_node,
+                                  ggplot2::aes(size = .data$.size))
+    p <- p + ggplot2::geom_point(data = nodes, aes_node) +
+      ggplot2::scale_size(range = range(point_size), name = size_lab)
+  } else {
+    p <- p + ggplot2::geom_point(data = nodes, aes_node,
+                                 size = point_size[length(point_size)])
+  }
+  if (!is.null(color_val)) p <- p + ggplot2::labs(colour = color_lab)
+
+  p +
+    ggplot2::coord_equal() +
+    ggplot2::labs(
+      title = sprintf("Recruitment tree: %d subjects, %d seeds, %d waves",
+                      length(id), sum(is.na(lay$parent)), max(lay$depth))) +
+    ggplot2::theme_void() +
+    ggplot2::theme(legend.position = "right")
+}
+
+# Label for an optional NSE argument: the expression as written, or NULL when
+# it was not supplied.
+.arg_label <- function(sym) {
+  if (is.null(sym)) return(NULL)
+  lab <- paste(deparse(sym), collapse = "")
+  if (identical(lab, "NULL")) NULL else lab
+}

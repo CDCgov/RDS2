@@ -285,20 +285,36 @@ test_that(".rds_order is invariant to input row order", {
 # ---- .rds_prepare ---------------------------------------------------------
 
 test_that(".rds_prepare round-trips through restore", {
-  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree, time = seq_along(tree$id))
   expect_equal(p$id[p$restore], as.character(tree$id))
   expect_equal(p$degree[p$restore], tree$degree)
   expect_equal(p$order[p$restore], seq_len(nrow(tree)))
 })
 
 test_that(".rds_prepare emits recruitment order", {
-  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree, time = seq_along(tree$id))
   expect_true(RDS2:::.parent_precedes(p$id, p$recruiter_id))
 })
 
-test_that(".rds_prepare falls back to wave when time is absent", {
-  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree)
-  expect_equal(p$time_source, "wave")
+test_that(".rds_prepare refuses to substitute wave for a missing time", {
+  # Wave is topological depth; time is elapsed recruitment. Silently using the
+  # first where the second was meant changes the estimate under an unchanged
+  # call, so it is an error where the ordering is actually read ...
+  expect_error(RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
+                                   tree$degree),
+               "`time` is required here")
+  expect_error(RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
+                                   tree$degree),
+               "Wave is NOT substituted")
+  # ... and where it is not (the order-free estimator), no time is CLAIMED:
+  # the rows are still sorted topologically, but time_source names no
+  # substitute for a time that was never supplied.
+  p <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
+                           tree$degree, require_time = FALSE)
+  expect_null(p$time_source)
+  expect_null(p$time)
+  expect_true(RDS2:::.parent_precedes(p$id, p$recruiter_id))
+
   p2 <- RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
                             tree$degree, time = c(5, 6, 7, 8, 9))
   expect_equal(p2$time_source, "supplied")
@@ -307,24 +323,24 @@ test_that(".rds_prepare falls back to wave when time is absent", {
 test_that(".rds_prepare classifies outcome type from the DECLARED TYPE only", {
   # numeric is continuous however few distinct values it holds ...
   expect_true(RDS2:::.rds_prepare(c(0, 1, 0, 1, 0), tree$id, tree$recruiter_id,
-                                  tree$degree, breaks = 2)$is_continuous)
+                                  tree$degree, time = seq_along(tree$id), breaks = 2)$is_continuous)
   expect_true(RDS2:::.rds_prepare(c(1, 2, 3, 4, 5), tree$id, tree$recruiter_id,
-                                  tree$degree, breaks = 2)$is_continuous)
+                                  tree$degree, time = seq_along(tree$id), breaks = 2)$is_continuous)
   # ... and factor/character is categorical however many
   expect_false(RDS2:::.rds_prepare(factor(c(1, 2, 3, 4, 5)), tree$id,
-                                   tree$recruiter_id, tree$degree)$is_continuous)
+                                   tree$recruiter_id, tree$degree, time = seq_along(tree$id))$is_continuous)
   expect_false(RDS2:::.rds_prepare(letters[1:5], tree$id, tree$recruiter_id,
-                                   tree$degree)$is_continuous)
+                                   tree$degree, time = seq_along(tree$id))$is_continuous)
 })
 
 test_that("the outcome type does not depend on the data (subset stability)", {
   # The failure this guards: a 1-7 Likert item reports a mean, but a subset
   # leaving only {5, 7} must NOT silently become "the proportion scoring 7".
   likert <- c(1, 3, 5, 7, 5)
-  full <- RDS2:::.rds_prepare(likert, tree$id, tree$recruiter_id, tree$degree,
+  full <- RDS2:::.rds_prepare(likert, tree$id, tree$recruiter_id, tree$degree, time = seq_along(tree$id),
                               breaks = 2)
   cut_down <- RDS2:::.rds_prepare(likert, tree$id, tree$recruiter_id,
-                                  tree$degree, breaks = 2,
+                                  tree$degree, time = seq_along(tree$id), breaks = 2,
                                   subset = likert %in% c(5, 7))
   expect_true(full$is_continuous)
   expect_true(cut_down$is_continuous)
@@ -333,6 +349,7 @@ test_that("the outcome type does not depend on the data (subset stability)", {
 
 test_that(".rds_prepare reports length mismatches naming the offender", {
   expect_error(
-    RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id, tree$degree[1:3]),
+    RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
+                        tree$degree[1:3], time = seq_along(tree$id)),
     "degree has 3")
 })

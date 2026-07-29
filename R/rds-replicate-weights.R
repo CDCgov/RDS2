@@ -50,7 +50,7 @@
 #' back to the original rows, giving an `n` x `n_samples` frame that
 #' `survey::svrepdesign()` consumes directly.
 #'
-#' @param estimate An estimate from [rds_estimate()] or [ss_estimate()]. The
+#' @param estimate An estimate from [rds_estimate()] (either method). The
 #'   weights are recomputed with *this* estimator on every replicate, so the
 #'   columns describe the design the estimate was actually produced under.
 #' @param n_samples Number of replicate columns.
@@ -88,6 +88,7 @@
 #' @examples
 #' data(rdsmadrona)
 #' est <- rds_estimate(factor(disease), data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
 #'                     population_size = 1000)
 #' set.seed(1)
 #' rw <- rds_replicate_weights(est, n_samples = 20)
@@ -109,7 +110,7 @@ rds_replicate_weights <- function(estimate, n_samples = 500,
                                   ncores = parallel::detectCores(),
                                   hcg_params = list(), ...) {
   if (!inherits(estimate, "rds_estimate")) {
-    stop("rds_replicate_weights() takes the result of rds_estimate() or ss_estimate().",
+    stop("rds_replicate_weights() takes the result of rds_estimate().",
          call. = FALSE)
   }
   if (is.null(estimate$weights)) {

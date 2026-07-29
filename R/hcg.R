@@ -1,3 +1,23 @@
+# Which branch of the estimator will run.
+#
+# Factored out because TWO callers need the answer and they must not disagree:
+# hcg() dispatches on it, and rds_estimate() needs it to know whether `time`
+# is required -- the finite-population estimator reads the sample as a
+# sequence, the small-fraction one is order-free. If these two rules drifted
+# apart, rds_estimate() would either demand a time the estimator never uses or
+# fail to demand one it does.
+.use_small_fraction <- function(n, population_size, small_fraction = NULL) {
+  if (is.null(population_size)) {
+    if (isFALSE(small_fraction)) {
+      stop("small_fraction = FALSE needs a population_size: the ",
+           "finite-population correction is a function of N.", call. = FALSE)
+    }
+    return(TRUE)
+  }
+  if (is.null(small_fraction)) return(n / population_size < 0.01)
+  isTRUE(small_fraction)
+}
+
 #' Homophily configuration graph (HCG) estimator
 #'
 #' Dispatches between the finite-population estimator [hcg_exact()] and its
@@ -6,10 +26,12 @@
 #' @param outcome The trait of interest. Resolved against `data` when given.
 #' @param id,recruiter_id,degree Per-subject columns. Required, but resolved
 #'   from a same-named column of `data` when not supplied.
-#' @param time Recruitment time. Required on the finite-population path,
-#'   where it is used only to verify that the rows are in recruitment order;
-#'   ignored on the small-fraction path, which is order-free. Pass
-#'   `time = seq_along(id)` if the rows are already ordered.
+#' @param time Recruitment time, resolved from a `time` column of `data` when
+#'   not supplied. Required on the finite-population path, where it verifies
+#'   that the rows are in recruitment order; not needed on the small-fraction
+#'   path, which is order-free. Wave is never substituted for it -- wave is
+#'   topological depth, not elapsed time. Pass `time = seq_along(id)` if the
+#'   rows are already ordered.
 #' @param data Optional data frame the variables are resolved against.
 #' @param population_size Population size N. `NULL` forces the small-fraction
 #'   path, since the finite-population correction needs N.
@@ -31,7 +53,9 @@
 #' data(rdsmadrona)
 #'
 #' # Columns named by convention are found in `data`.
-#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+#' fit <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)$fit
 #' fit
 #'
 #' # Name them explicitly when they differ (rdstime uses SER / NETWORK).
@@ -42,10 +66,12 @@
 #' # Or pass vectors directly -- the same call, with no `data`.
 #' hcg(rdsmadrona$disease, rdsmadrona$id, rdsmadrona$recruiter_id,
 #'     rdsmadrona$degree, time = seq_len(nrow(rdsmadrona)),
-#'     population_size = 1000)
+#'   population_size = 1000)
 #'
 #' # Weights are extra work, so ask for them.
-#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+#' fit <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)$fit
 #' sum(weights(fit))          # calibrated to the population size
 #' summary(fit)
 #' @export
@@ -71,17 +97,14 @@ hcg <- function(outcome, id, recruiter_id, degree, time, data = NULL,
     eval(substitute(seed_weights), data, .e)
   # Resolve here, not in hcg_exact: passing the promise down would make the
   # inner substitute() evaluate it in hcg()'s frame rather than the user's.
-  time <- if (.m[["time"]]) NULL else .getvar(substitute(time), data, .e, "time")
+  # Same convention as the other columns: not supplied means look for a
+  # same-named column of `data`. See rds_estimate() for why `time` may not be
+  # the one argument that skips this.
+  time <- .optvar(if (.m[["time"]]) NULL else substitute(time), data, .e,
+                  "time", supplied = !.m[["time"]])
 
-  if (is.null(population_size)) {
-    if (isFALSE(small_fraction)) {
-      stop("small_fraction = FALSE needs a population_size: the ",
-           "finite-population correction is a function of N.", call. = FALSE)
-    }
-    small_fraction <- TRUE
-  } else if (is.null(small_fraction)) {
-    small_fraction <- length(subject_id) / population_size < 0.01
-  }
+  small_fraction <- .use_small_fraction(length(subject_id), population_size,
+                                        small_fraction)
 
   if (small_fraction) {
     # Genuinely order-free: tallies and harmonic means, no sequence anywhere.
@@ -92,7 +115,7 @@ hcg <- function(outcome, id, recruiter_id, degree, time, data = NULL,
                        data = NULL, population_size = population_size,
                        seed_weights = seed_weights, weights = weights, ...)
   } else {
-    if (.m[["time"]]) {
+    if (is.null(time)) {
       stop("hcg() requires `time` on the finite-population path: it reads the sample as a sequence, so it needs to know what defines that order. Pass the recruitment time; if the rows are already in recruitment order, say so with time = seq_along(id). rds_estimate() handles the sorting for you. (No time is needed when population_size is NULL or small_fraction = TRUE -- that estimator is order-free.)",
            call. = FALSE)
     }

@@ -7,7 +7,8 @@
 # standard error.
 #
 # The split is real: an HCG generator can drive an SS estimator, which is
-# exactly what rds_bootstrap() on an ss_estimate does. But it is an INTERNAL
+# exactly what rds_bootstrap() on a method = "ss" estimate does. But it is an
+# INTERNAL
 # split. There is no user-facing choice of generating model here -- replicates
 # always come from an HCG fitted to this estimate's own outcome. See
 # .bootstrap_generator() for why generating under a different variable is a
@@ -29,7 +30,7 @@
 #' recomputes the estimate on each, and attaches a standard error, a
 #' confidence interval and a design effect to the estimate object.
 #'
-#' @param estimate An estimate from [rds_estimate()] or [ss_estimate()].
+#' @param estimate An estimate from [rds_estimate()], either method.
 #' @param n_samples Number of bootstrap replicates. A few hundred is enough
 #'   for a standard error; because only the `normal` interval is formed, there
 #'   is no tail order statistic to stabilise and the thousands a percentile
@@ -38,7 +39,7 @@
 #' @param ncores Number of processes when `parallel = TRUE`.
 #' @param hcg_params Named list of settings for the generating HCG fit, e.g.
 #'   `list(breaks = 4)`. Only has an effect where that fit is *constructed*,
-#'   which means [ss_estimate()]: an [rds_estimate()] already carries the HCG
+#'   which means `method = "ss"`: an HCG estimate already carries the fit
 #'   it was computed from, and that is necessarily the fit replicates are drawn
 #'   from, so there is nothing here to configure. Names are checked against
 #'   [rds_estimate()]'s settings.
@@ -64,7 +65,7 @@
 #'
 #' **Where replicates come from.** Always an HCG fitted to this estimate's own
 #' outcome. An [rds_estimate()] already carries one, so it is used directly; an
-#' [ss_estimate()] has no recruitment model of its own -- successive sampling
+#' a `method = "ss"` estimate has no recruitment model of its own -- successive sampling
 #' is a design-based weighting that never says who recruited whom -- so one is
 #' fitted on its outcome and tree at the same population size.
 #'
@@ -144,7 +145,9 @@
 #' @seealso [hcg_replicates()] for the generator layer and an arbitrary `fun`.
 #' @examples
 #' data(rdsmadrona)
-#' est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+#' est <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)
 #' set.seed(1)
 #' est <- rds_bootstrap(est, n_samples = 50)
 #' est
@@ -157,10 +160,10 @@ rds_bootstrap <- function(estimate, n_samples = 500, ...) {
 #' @export
 rds_bootstrap.default <- function(estimate, n_samples = 500, ...) {
   if (inherits(estimate, "rds_fit")) {
-    stop("rds_bootstrap() takes an ESTIMATE, not a fit. A fit knows the model but not which quantity you are estimating, so it cannot recompute anything. Use rds_estimate() (or ss_estimate()) first and bootstrap its result; for replicate samples from a bare fit, the generator layer is hcg_replicates().",
+    stop("rds_bootstrap() takes an ESTIMATE, not a fit. A fit knows the model but not which quantity you are estimating, so it cannot recompute anything. Use rds_estimate() first and bootstrap its result; for replicate samples from a bare fit, the generator layer is hcg_replicates().",
          call. = FALSE)
   }
-  stop(sprintf("rds_bootstrap() has no method for an object of class %s. It takes the result of rds_estimate() or ss_estimate().",
+  stop(sprintf("rds_bootstrap() has no method for an object of class %s. It takes the result of rds_estimate().",
                paste0("`", class(estimate)[1], "`")), call. = FALSE)
 }
 
@@ -220,7 +223,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   d <- estimate$data
   args <- list(
     outcome = estimate$raw_outcome, id = d$id, recruiter_id = d$recruiter_id,
-    degree = d$degree, time = NULL,
+    degree = d$degree, time = estimate$times,
     population_size = estimate$recipe$population_size,
     subset = !estimate$excluded, weights = TRUE)
   if (length(hcg_params)) {
@@ -266,7 +269,8 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       suppressWarnings(suppressMessages(.rds_estimate_fit(
         outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
         degree = b$degree, time = seq_len(nrow(b)),
-        population_size = r$population_size, breaks = r$breaks,
+        population_size = r$population_size,
+        small_fraction = r$small_fraction, breaks = r$breaks,
         weights = TRUE, impute_degree = r$impute_degree,
         transition_combine_rare_groups = r$transition_combine_rare_groups,
         transition_rare_group_count_limit = r$transition_rare_group_count_limit,
@@ -275,13 +279,18 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
     },
     ss = function(b) {
       ss <- r$ss
-      f <- suppressWarnings(suppressMessages(ss_fixed_point(
+      # Rebuild the SAME KIND of degree fit the point estimate used. VH is the
+      # N = Inf limit rather than a call ss_fixed_point() can make, so it is
+      # reconstructed directly; everything after this line is common.
+      f <- if (identical(ss$kind, "vh")) {
+        .vh_fit(b$degree, ss$population_size)
+      } else suppressWarnings(suppressMessages(ss_fixed_point(
         degrees = b$degree, population_size = ss$population_size,
-        method = ss$method, tol = ss$tol,
+        inclusion = ss$inclusion, tol = ss$tol,
         max_iterations = ss$max_iterations, damping = ss$damping,
         nodes = ss$nodes)))
       suppressWarnings(suppressMessages(
-        .ss_estimate_fit(b$outcome, f, b$id, b$recruiter_id)))
+        .estimate_ss(b$outcome, b$id, b$recruiter_id, fit = f)))
     },
     stop(sprintf("no replicate estimator for '%s'", r$estimator),
          call. = FALSE))

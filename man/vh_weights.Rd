@@ -28,9 +28,13 @@ is a hard \strong{error} rather than being silently rewritten to 1: a
 zero-degree respondent who was nonetheless recruited is a contradiction,
 not a missing value, and it almost always means the questionnaire did not
 count recruiters. Missing degrees are likewise an error rather than being
-silently given weight 0 -- imputation is the caller's decision. The
-mean-one normalization of the degrees is kept: it is a no-op for the
-Hajek ratio, but it fixes the scale for anyone reading the weights.
+silently given weight 0 -- imputation is the caller's decision.
+
+The scale is fixed on the WEIGHTS, so they sum to \code{n} (mean weight 1), or
+to \code{population_size} when one is given. This is a no-op for the Hajek
+ratio, which is scale-invariant, but it makes \code{sum(w)} mean what it says
+and it is what \code{rds_estimate(method = "ss")} relies on when it uses these as the
+\code{N = Inf} limit of the successive-sampling weights.
 }
 \examples{
 data(rdsmadrona)

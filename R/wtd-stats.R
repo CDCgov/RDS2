@@ -27,7 +27,9 @@
 #' @return A scalar, or for a factor a named vector of proportions.
 #' @examples
 #' data(rdsmadrona)
-#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+#' fit <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)$fit
 #' wtd_mean(rdsmadrona$todiseased, weights(fit))
 #' @export
 wtd_mean <- function(x, weights = NULL) {
@@ -59,7 +61,9 @@ wtd_mean <- function(x, weights = NULL) {
 #' @return A scalar.
 #' @examples
 #' data(rdsmadrona)
-#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+#' fit <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)$fit
 #' wtd_sd(rdsmadrona$todiseased, weights(fit))
 #' @export
 wtd_var <- function(x, weights = NULL) {
@@ -88,7 +92,9 @@ wtd_sd <- function(x, weights = NULL) sqrt(wtd_var(x, weights))
 #' @return Named numeric vector.
 #' @examples
 #' data(rdsmadrona)
-#' fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
+#' fit <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)$fit
 #' wtd_quantile(rdsmadrona$todiseased, weights(fit))
 #' @export
 wtd_quantile <- function(x, weights = NULL, probs = c(0, 0.25, 0.5, 0.75, 1)) {

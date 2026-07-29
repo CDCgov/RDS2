@@ -105,7 +105,7 @@ test_that("weighted statistics reject a length mismatch", {
 # ---- rds_estimate: categorical --------------------------------------------
 
 test_that("rds_estimate returns prevalences summing to one", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_s3_class(e, "rds_estimate")
   expect_equal(e$outcome_type, "categorical")
   expect_equal(sum(e$estimate), 1)
@@ -113,14 +113,14 @@ test_that("rds_estimate returns prevalences summing to one", {
 })
 
 test_that("a numeric outcome is continuous regardless of distinct values", {
-  e <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_equal(e$outcome_type, "continuous")
   # for a 0/1 numeric the weighted mean IS the prevalence of 1
   expect_equal(unname(e$estimate), unname(e$fit$y_hat[[2]]))
 })
 
 test_that("factor() forces categorical treatment of a numeric", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_equal(e$outcome_type, "categorical")
   expect_equal(sum(e$estimate), 1)
 })
@@ -131,8 +131,8 @@ test_that("subsetting does not change the estimand (the Likert trap)", {
   set.seed(11)
   d <- rdsmadrona
   d$likert <- sample(1:7, nrow(d), replace = TRUE)
-  full <- rds_estimate(likert, data = d, population_size = 1000)
-  narrowed <- rds_estimate(likert, data = d, population_size = 1000,
+  full <- rds_estimate(likert, data = d, time = seq_len(nrow(d)), population_size = 1000)
+  narrowed <- rds_estimate(likert, data = d, time = seq_len(nrow(d)), population_size = 1000,
                            subset = d$likert %in% c(5, 7))
   expect_equal(full$outcome_type, "continuous")
   expect_equal(narrowed$outcome_type, "continuous")
@@ -143,28 +143,36 @@ test_that("subsetting does not change the estimand (the Likert trap)", {
 })
 
 test_that("weights are returned in the input row order and sum to N", {
-  e <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_length(e$weights, nrow(rdsmadrona))
   expect_equal(sum(e$weights), 1000)
 })
 
 # ---- rds_estimate: order invariance ---------------------------------------
 
+# `rtime` is a per-SUBJECT recruitment time carried as a column, so it
+# permutes with its owner. seq_len(nrow(.)) would not: it is a property of the
+# row position, so the permuted copy would get a genuinely different time
+# assignment and the two calls would be estimating different orderings. That
+# is a real distinction, not a technicality -- it is the whole reason the
+# ordering key is (time, wave, id) rather than the row index.
+md_t <- rdsmadrona
+md_t$rtime <- seq_len(nrow(md_t))
+
 test_that("the estimate is bit-identical under row permutation", {
   set.seed(42)
-  perm <- rdsmadrona[sample(nrow(rdsmadrona)), ]
-  a <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
-  b <- rds_estimate(disease, data = perm, population_size = 1000)
+  perm <- md_t[sample(nrow(md_t)), ]
+  a <- rds_estimate(disease, data = md_t, time = rtime, population_size = 1000)
+  b <- rds_estimate(disease, data = perm, time = rtime, population_size = 1000)
   expect_identical(a$estimate, b$estimate)
 })
 
 test_that("per-subject weights are bit-identical under row permutation", {
   set.seed(43)
-  perm <- rdsmadrona[sample(nrow(rdsmadrona)), ]
-  a <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
-  b <- rds_estimate(disease, data = perm, population_size = 1000)
-  expect_identical(a$weights[order(rdsmadrona$id)],
-                   b$weights[order(perm$id)])
+  perm <- md_t[sample(nrow(md_t)), ]
+  a <- rds_estimate(disease, data = md_t, time = rtime, population_size = 1000)
+  b <- rds_estimate(disease, data = perm, time = rtime, population_size = 1000)
+  expect_identical(a$weights[order(md_t$id)], b$weights[order(perm$id)])
 })
 
 test_that("order invariance holds with real timestamps and heavy ties", {
@@ -182,7 +190,7 @@ test_that("order invariance holds with real timestamps and heavy ties", {
 # ---- rds_estimate: continuous ---------------------------------------------
 
 test_that("a continuous outcome gives a weighted mean with spread", {
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_equal(e$outcome_type, "continuous")
   expect_length(e$estimate, 1)
   expect_true(is.finite(e$sd[["sd"]]))
@@ -190,7 +198,7 @@ test_that("a continuous outcome gives a weighted mean with spread", {
 })
 
 test_that("the continuous estimate is the Hajek mean of the RAW values", {
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   y <- rdsmadrona$todiseased
   expect_equal(e$estimate, sum(e$weights * y) / sum(e$weights))
 })
@@ -199,7 +207,7 @@ test_that("Hajek mean equals the post-stratified estimator (no coarsening)", {
   # The identity that makes binning harmless for the point estimate: because
   # each bin's weight mass is N * y_hat, sum(w y)/sum(w) == sum_k y_hat_k mu_k.
   for (K in c(2, 3, 5)) {
-    e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000,
+    e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                       breaks = K)
     f <- e$fit
     y <- rdsmadrona$todiseased[e$order]
@@ -211,9 +219,9 @@ test_that("Hajek mean equals the post-stratified estimator (no coarsening)", {
 })
 
 test_that("bin count changes the estimate only through the weights", {
-  e2 <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000,
+  e2 <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                      breaks = 2)
-  e5 <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000,
+  e5 <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                      breaks = 5)
   expect_false(isTRUE(all.equal(e2$estimate, e5$estimate)))
   # but both remain exact Hajek means of the raw values
@@ -226,7 +234,7 @@ test_that("bin count changes the estimate only through the weights", {
 test_that("missing outcomes are excluded but keep the tree intact", {
   set.seed(7)
   d <- rdsmadrona; d$disease[sample(nrow(d), 50)] <- NA
-  e <- suppressWarnings(rds_estimate(factor(disease), data = d,
+  e <- suppressWarnings(rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)),
                                      population_size = 1000))
   expect_equal(e$n, nrow(d))            # nothing dropped
   expect_equal(e$n_excluded, 50)
@@ -236,15 +244,15 @@ test_that("missing outcomes are excluded but keep the tree intact", {
 })
 
 test_that("the excluded machinery is an exact no-op with complete data", {
-  a <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
-  b <- rds_estimate(disease, data = rdsmadrona, population_size = 1000,
+  a <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
+  b <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                     subset = rep(TRUE, nrow(rdsmadrona)))
   expect_identical(a$estimate, b$estimate)
 })
 
 test_that("subset excludes exactly the complement", {
   keep <- rdsmadrona$degree > 5
-  e <- rds_estimate(disease, data = rdsmadrona, population_size = 1000,
+  e <- rds_estimate(disease, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                     subset = keep)
   expect_equal(e$n_excluded, sum(!keep))
   expect_true(all(e$weights[!keep] == 0))
@@ -252,7 +260,7 @@ test_that("subset excludes exactly the complement", {
 
 test_that("missing degree is imputed with a warning", {
   d <- rdsmadrona; d$degree[c(3, 17, 200)] <- NA
-  expect_warning(rds_estimate(disease, data = d, population_size = 1000),
+  expect_warning(rds_estimate(disease, data = d, time = seq_len(nrow(d)), population_size = 1000),
                  "missing degree")
 })
 
@@ -268,23 +276,23 @@ test_that("missing recruitment time is imputed with a warning", {
 
 test_that("structural problems are hard errors, not warnings", {
   d <- rdsmadrona; d$degree[1] <- 0
-  expect_error(rds_estimate(disease, data = d, population_size = 1000), "degree 0")
+  expect_error(rds_estimate(disease, data = d, time = seq_len(nrow(d)), population_size = 1000), "degree 0")
 
   d <- rdsmadrona; d$id[2] <- d$id[1]
-  expect_error(rds_estimate(disease, data = d, population_size = 1000), "not unique")
+  expect_error(rds_estimate(disease, data = d, time = seq_len(nrow(d)), population_size = 1000), "not unique")
 
   d <- rdsmadrona; d$recruiter_id[5] <- d$id[5]
-  expect_error(rds_estimate(disease, data = d, population_size = 1000),
+  expect_error(rds_estimate(disease, data = d, time = seq_len(nrow(d)), population_size = 1000),
                "recruited themselves")
 
   d <- rdsmadrona; d$id[3] <- NA
-  expect_error(rds_estimate(disease, data = d, population_size = 1000), "missing")
+  expect_error(rds_estimate(disease, data = d, time = seq_len(nrow(d)), population_size = 1000), "missing")
 })
 
 # ---- methods ---------------------------------------------------------------
 
 test_that("methods on rds_estimate behave", {
-  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_identical(coef(e), e$estimate)
   expect_identical(weights(e), e$weights)
   expect_output(print(e), "RDS estimate")
@@ -292,7 +300,7 @@ test_that("methods on rds_estimate behave", {
 })
 
 test_that("printing a continuous estimate reports the mean and quantiles", {
-  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   expect_output(print(e), "Weighted mean")
   expect_output(print(e), "Weighted quantiles")
 })

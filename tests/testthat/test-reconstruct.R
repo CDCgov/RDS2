@@ -6,7 +6,14 @@
 
 data(rdsmadrona, package = "RDS2")
 d <- rdsmadrona
-est <- function(...) suppressMessages(suppressWarnings(rds_estimate(...)))
+# `data` is bound so that `time` can be resolved HERE. It cannot travel
+# through `...`: rds_estimate() evaluates it in its caller's frame, which for
+# a variadic wrapper is the wrapper, not the test. The OUTCOME must stay in
+# `...` for the opposite reason -- naming it as a formal would make
+# substitute() see `outcome` rather than the column expression, and the
+# resolution against `data` would never happen.
+est <- function(..., data) suppressMessages(suppressWarnings(
+  rds_estimate(..., data = data, time = seq_len(nrow(data)))))
 
 # ---- .recon_table / .recon_draw, directly ----------------------------------
 
@@ -67,7 +74,7 @@ test_that(".recon_draw preserves type for factors as well as numerics", {
 # ---- continuous outcomes ---------------------------------------------------
 
 test_that("a replicate carries raw continuous values, not bin labels", {
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity)[[1]]
   expect_true(is.numeric(r$outcome))
   expect_true(all(r$outcome %in% d$todiseased))
@@ -75,7 +82,7 @@ test_that("a replicate carries raw continuous values, not bin labels", {
 })
 
 test_that("the fitted group is kept alongside the reconstructed value", {
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity)[[1]]
   expect_true("outcome_group" %in% names(r))
   expect_s3_class(r$outcome_group, "factor")
@@ -86,7 +93,7 @@ test_that("replicates reproduce the sample's unweighted mean", {
   # mean must centre on the sample's unweighted mean -- not on the weighted
   # estimate. This is the check that the reconstruction is unbiased.
   set.seed(11)
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   v <- unlist(hcg_replicates(fit = e$fit, n_samples = 150,
                             fun = function(b) mean(b$outcome)))
   expect_equal(mean(v), mean(d$todiseased), tolerance = 0.05)
@@ -95,7 +102,7 @@ test_that("replicates reproduce the sample's unweighted mean", {
 test_that("reconstruction preserves within-bin variance", {
   # A bin midpoint would collapse this; a uniform within-cell draw does not.
   set.seed(12)
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   v <- unlist(hcg_replicates(fit = e$fit, n_samples = 60,
                             fun = function(b) sd(b$outcome)))
   expect_equal(mean(v), sd(d$todiseased), tolerance = 0.15)
@@ -126,14 +133,14 @@ test_that("a rare group's bootstrap prevalence tracks its point estimate", {
 # ---- bookkeeping -----------------------------------------------------------
 
 test_that("the fallback count is reported", {
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   reps <- hcg_replicates(fit = e$fit, n_samples = 5, fun = identity)
   expect_false(is.null(attr(reps, "reconstruction_fallbacks")))
   expect_true(attr(reps, "reconstruction_fallbacks") >= 0)
 })
 
 test_that("both engines reconstruct", {
-  e <- rds_estimate(todiseased, data = d, population_size = 1000)
+  e <- rds_estimate(todiseased, data = d, time = seq_len(nrow(d)), population_size = 1000)
   for (eng in c("cpp", "r")) {
     r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity,
                        engine = eng)[[1]]

@@ -48,6 +48,22 @@
   eval(sym, data, env)
 }
 
+# The optional counterpart of .getvar(): resolve a same-named column of `data`
+# when the argument was not supplied, but return NULL rather than erroring if
+# there is no such column.
+#
+# This is for arguments that are genuinely optional -- `time` is the only one
+# -- where absence has a defined meaning (fall back to wave) rather than being
+# a mistake. Keeping it separate from .getvar() keeps that distinction
+# explicit: .getvar() is for things whose absence is an error.
+.optvar <- function(sym, data, env, col, supplied) {
+  if (!supplied) {
+    if (!is.null(data) && col %in% names(data)) return(data[[col]])
+    return(NULL)
+  }
+  eval(sym, data, env)
+}
+
 # Guard for functions carrying `...` for internal/testing options. A bare
 # `...` silently swallows a misspelling -- rds_bootstrap(n_sample = 100) would
 # be ignored and the default n_samples used -- which is exactly the class of

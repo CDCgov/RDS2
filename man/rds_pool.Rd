@@ -7,7 +7,7 @@
 rds_pool(..., population_size = NULL, n_draws = 2000)
 }
 \arguments{
-\item{...}{Estimates from \code{\link[=rds_estimate]{rds_estimate()}} or \code{\link[=ss_estimate]{ss_estimate()}}, or a single
+\item{...}{Estimates from \code{\link[=rds_estimate]{rds_estimate()}}, or a single
 list of them. Named arguments (or a named list) label the sites.}
 
 \item{population_size}{Per-site population sizes \code{N_h}. Defaults to each
@@ -54,8 +54,10 @@ seeds <- unique(rds_seed_id(id, recruiter_id, data = rdsmadrona))
 north <- rds_seed_id(id, recruiter_id, data = rdsmadrona) \%in\%
          seeds[c(TRUE, FALSE)]
 a <- rds_estimate(factor(disease), data = rdsmadrona[north, ],
+                  time = seq_len(nrow(rdsmadrona[north, ])),
                   population_size = 600)
 b <- rds_estimate(factor(disease), data = rdsmadrona[!north, ],
+                  time = seq_len(nrow(rdsmadrona[!north, ])),
                   population_size = 400)
 rds_pool(north = a, south = b)
 }

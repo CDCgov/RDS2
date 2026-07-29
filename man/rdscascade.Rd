@@ -80,11 +80,11 @@ Differential activity \emph{biases} the unweighted estimate; homophily inflates
 its \emph{variance} and leaves the expected value alone. Measured over 30
 replicate studies per scenario:\tabular{llllll}{
    dataset \tab HIV+/HIV- degree \tab naive \tab HCG \tab lambda2 \tab deff \cr
-   \code{rdscascade1000} \tab 0.98 \tab 0.396 \tab 0.400 \tab 0.00 \tab 1.63 \cr
+   \code{rdscascade1000} \tab 0.98 \tab 0.396 \tab 0.400 \tab 0.00 \tab 1.61 \cr
    \code{rdscascade2500} \tab 1.23 \tab 0.444 \tab 0.401 \tab 0.00 \tab 1.53 \cr
    \code{rdscascade5000} \tab 1.55 \tab 0.494 \tab 0.395 \tab 0.20 \tab 1.98 \cr
-   \code{rdscascade10000} \tab 2.03 \tab 0.558 \tab 0.401 \tab 0.20 \tab 2.00 \cr
-   \code{rdscascade100k} \tab 2.02 \tab 0.578 \tab 0.398 \tab 0.36 \tab 2.66 \cr
+   \code{rdscascade10000} \tab 2.03 \tab 0.558 \tab 0.401 \tab 0.20 \tab 2.01 \cr
+   \code{rdscascade100k} \tab 2.02 \tab 0.578 \tab 0.398 \tab 0.36 \tab 2.64 \cr
 }
 
 
@@ -99,7 +99,7 @@ there is nothing there to find.
 
 Those are scenario averages, not properties of the shipped draw. A single
 dataset's bootstrap design effect carries a standard deviation of about
-0.25, so \code{rdscascade100k} reads nearer 3.0 than its scenario's 2.66; the
+0.25, so \code{rdscascade100k} reads nearer 3.0 than its scenario's 2.64; the
 shipped \code{naive} and \code{HCG} values likewise differ from the table by up to a
 sampling standard deviation.
 

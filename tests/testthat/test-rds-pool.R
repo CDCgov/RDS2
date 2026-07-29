@@ -19,9 +19,9 @@ data(rdsmadrona, package = "RDS2")
 pool_sid <- rds_seed_id(id, recruiter_id, data = rdsmadrona)
 pool_north <- pool_sid %in% unique(pool_sid)[c(TRUE, FALSE)]
 
-pool_a <- rds_estimate(factor(disease), data = rdsmadrona[pool_north, ],
+pool_a <- rds_estimate(factor(disease), data = rdsmadrona[pool_north, ], time = seq_len(nrow(rdsmadrona[pool_north, ])),
                        population_size = 600)
-pool_b <- rds_estimate(factor(disease), data = rdsmadrona[!pool_north, ],
+pool_b <- rds_estimate(factor(disease), data = rdsmadrona[!pool_north, ], time = seq_len(nrow(rdsmadrona[!pool_north, ])),
                        population_size = 400)
 set.seed(61)
 pool_ab <- rds_bootstrap(pool_a, n_samples = 40)
@@ -128,9 +128,9 @@ test_that("bootstrapping only some sites is refused rather than half-counted", {
 # ---- continuous outcomes ---------------------------------------------------
 
 test_that("continuous estimates pool to a scalar", {
-  ca <- rds_estimate(todiseased, data = rdsmadrona[pool_north, ],
+  ca <- rds_estimate(todiseased, data = rdsmadrona[pool_north, ], time = seq_len(nrow(rdsmadrona[pool_north, ])),
                      population_size = 600)
-  cb <- rds_estimate(todiseased, data = rdsmadrona[!pool_north, ],
+  cb <- rds_estimate(todiseased, data = rdsmadrona[!pool_north, ], time = seq_len(nrow(rdsmadrona[!pool_north, ])),
                      population_size = 400)
   p <- rds_pool(north = ca, south = cb)
   expect_equal(unname(p$estimate),
@@ -168,7 +168,7 @@ test_that("a site with no population size is refused by name", {
 })
 
 test_that("mixing a continuous and a categorical estimate is refused", {
-  cb <- rds_estimate(todiseased, data = rdsmadrona[!pool_north, ],
+  cb <- rds_estimate(todiseased, data = rdsmadrona[!pool_north, ], time = seq_len(nrow(rdsmadrona[!pool_north, ])),
                      population_size = 400)
   expect_error(rds_pool(north = pool_a, south = cb), "not the same quantity")
 })

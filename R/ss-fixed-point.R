@@ -41,7 +41,7 @@
 #'   which is the raw-vector call style.
 #' @param nodes Number of quadrature nodes for the `"normal"` kernel;
 #'   `NULL` uses its default.
-#' @param method How to compute the inclusion probabilities:
+#' @param inclusion How to compute the inclusion probabilities:
 #'   \code{"normal"} (fast Normal/Edgeworth approximation, default;
 #'   sub-millisecond and accurate to ~1e-6 relative, see
 #'   SS_WEIGHTS_ACCURACY.md) or \code{"exact"} (exact binomial convolution;
@@ -99,7 +99,7 @@
 #'     floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
 #'     nonzero only near census).}
 #'   \item{degrees, population_size, recipe}{the inputs and settings this fit
-#'     was produced under. [ss_estimate()] reads them, so that bootstrapping
+#'     was produced under. `rds_estimate(method = "ss")` reads them, so that bootstrapping
 #'     refits the same estimator on each replicate rather than a
 #'     default-configured one.}
 #' @examples
@@ -112,7 +112,7 @@
 ss_fixed_point <- function(degrees,
                            data = NULL,
                            population_size,
-                           method = c("normal", "exact"),
+                           inclusion = c("normal", "exact"),
                            tol = 1e-4,
                            max_iterations = 2000L,
                            damping = 0.5,
@@ -120,7 +120,10 @@ ss_fixed_point <- function(degrees,
                            nodes = NULL) {
   .e <- parent.frame()          # eager: parent.frame() forced inside .getvar
   degrees <- .getvar(substitute(degrees), data, .e, "degree", "degrees")
-  method <- match.arg(method)
+  # Named `inclusion`, not `method`: rds_estimate(method = c("hcg", "ss"))
+  # owns the word "method" for estimator choice, and this option must remain
+  # reachable through its `...`.
+  inclusion <- match.arg(inclusion)
   if(is.null(nodes))
     nodes <- 128
   stopifnot(
@@ -138,14 +141,15 @@ ss_fixed_point <- function(degrees,
   cls <- sort(unique(degrees))
   nd <- as.numeric(table(factor(degrees, levels = cls)))
 
-  # The call's own settings, carried on the fit. ss_estimate() reads them so
+  # The call's own settings, carried on the fit. The method = "ss" branch of
+  # rds_estimate() reads them so
   # that bootstrapping refits the SAME estimator on each replicate rather than
   # a default-configured one; `degrees` is kept because the HCG generator that
   # drives that bootstrap needs the degree vector and the SS fit is the only
   # thing that saw it.
-  recipe <- list(population_size = N, method = method, tol = tol,
-                 max_iterations = max_iterations, damping = damping,
-                 nodes = nodes)
+  recipe <- list(kind = "ss", population_size = N, inclusion = inclusion,
+                 tol = tol, max_iterations = max_iterations,
+                 damping = damping, nodes = nodes)
 
   if (length(cls) == 1L) {
     # One class: the constraint determines everything.
@@ -182,7 +186,7 @@ ss_fixed_point <- function(degrees,
   }
 
   incl <- function(K) {
-    p <- switch(method,
+    p <- switch(inclusion,
       normal = ss_inclusion_normal(cls, as.numeric(K), n, nodes=nodes),
       exact  = ss_inclusion_exact(cls, as.integer(pmax(round(K), 1L)), n)
     )

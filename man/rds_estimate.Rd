@@ -11,14 +11,12 @@ rds_estimate(
   degree,
   time = NULL,
   data = NULL,
+  method = c("hcg", "ss"),
   population_size = NULL,
+  small_fraction = NULL,
   subset = NULL,
-  breaks = 2,
   weights = TRUE,
   impute_degree = TRUE,
-  transition_combine_rare_groups = TRUE,
-  transition_rare_group_count_limit = 10,
-  transition_pooling_min_groups = 5,
   ...
 )
 }
@@ -31,41 +29,61 @@ to get proportions instead.}
 \item{id, recruiter_id, degree}{Per-subject columns. Required, but resolved
 from a same-named column of \code{data} when not supplied.}
 
-\item{time}{Recruitment time. Optional but strongly recommended: without it
-the recruitment order is taken from the tree (wave), which is a coarser
-proxy. Missing values are imputed from the tree.}
+\item{time}{Recruitment time, resolved from a \code{time} column of \code{data} when
+not supplied. \strong{Required whenever the finite-population estimator will
+run} -- that one reads the sample as a sequence, and wave is never
+substituted for a missing time (see Details). Not needed when
+\code{population_size} is \code{NULL} or \code{small_fraction = TRUE}, since that
+estimator is order-free. Missing values are imputed from the tree.}
 
 \item{data}{Optional data frame the variables are resolved against.}
 
-\item{population_size}{Population size N. \code{NULL} uses the small-fraction
-estimator.}
+\item{method}{Which estimator. \code{"hcg"} (default) is the homophily
+configuration graph model; \code{"ss"} is the successive-sampling
+(Gile) estimator, whose small-fraction limit is Volz-Heckathorn.
+See Details for how the two families and their limits fit together.}
+
+\item{population_size}{Population size N. \code{NULL} selects the estimator's
+small-fraction limit: the closed-form HCG for \code{method = "hcg"},
+Volz-Heckathorn for \code{method = "ss"}.}
+
+\item{small_fraction}{Force the small-fraction limit while still recording
+a known \code{population_size} (used by the bootstrap generator and the
+design-effect reference). \code{NULL} (default) selects automatically --
+for \code{"hcg"} on \code{n / N < 0.01}, for \code{"ss"} on whether \code{population_size}
+was given.}
 
 \item{subset}{Logical vector; subjects outside it are held out of the
 estimate but kept in the recruitment tree, exactly as missing outcomes are.}
 
-\item{breaks}{Number of quantile bins for a continuous outcome.}
-
 \item{weights}{If \code{TRUE} (default) compute per-subject sample weights.}
 
-\item{impute_degree}{Impute missing degrees with the within-group median.}
+\item{impute_degree}{Impute missing degrees with the within-group median.
+Applies identically under both methods -- they share one preparation
+pipeline.}
 
-\item{transition_combine_rare_groups}{Combine groups smaller than
-\code{transition_rare_group_count_limit} into a single group \strong{for fitting the
-transition matrix only}. The original groups are what is reported. A
-transition matrix estimated on thin groups is a large variance liability
-(measured: a 16-fold design effect at 40 groups on n = 300, against 3-fold
-with pooling) and an occasional pathological cost in fit time.}
+\item{...}{Estimator-specific options, validated against the selected
+method's known set and \strong{never silently ignored} -- an option belonging
+to the other method errors, naming which method it applies to.
 
-\item{transition_rare_group_count_limit}{Groups with fewer subjects than
-this are candidates for pooling.}
+For \code{method = "hcg"}: \code{breaks} (quantile bins for a continuous outcome,
+default 2), \code{transition_combine_rare_groups} (default \code{TRUE}; pool groups
+smaller than \code{transition_rare_group_count_limit}, default 10, for fitting
+the transition matrix only -- a matrix estimated on thin groups is a
+large variance liability, measured at a 16-fold design effect at 40
+groups on n = 300 against 3-fold with pooling),
+\code{transition_pooling_min_groups} (default 5; pooling is not attempted
+below this many groups, so a negative/positive/indeterminate coding is
+never collapsed merely because two levels are rare), \code{seed_weights}
+(design weights for randomly selected seeds; HCG-only -- the seeded
+estimator and its bootstrap are HCG machinery), and \code{\link[=hcg]{hcg()}}'s fitting
+options (\code{tol}, \code{max_iterations}, \code{start}, \code{verbose}, \code{nodes}).
 
-\item{transition_pooling_min_groups}{Pooling is not attempted unless the
-outcome has at least this many groups. The guard matters: a test coded
-negative / positive / indeterminate should never have positive and
-indeterminate merged merely because both are rare in a low-prevalence
-sample, because there the individual levels are the question being asked.}
-
-\item{...}{Passed to \code{\link[=hcg]{hcg()}}.}
+For \code{method = "ss"}: \code{fit} (a prior \code{\link[=ss_fixed_point]{ss_fixed_point()}} result, so one
+degree fit can serve several outcomes; the fit's degrees are checked
+against \code{degree} when both are given) and \code{\link[=ss_fixed_point]{ss_fixed_point()}}'s fitting
+options (\code{inclusion}, \code{nodes}, \code{tol}, \code{damping}, \code{max_iterations},
+\code{start}).}
 }
 \value{
 An \code{rds_estimate} object: the estimate, per-subject \code{weights} and
@@ -73,9 +91,10 @@ An \code{rds_estimate} object: the estimate, per-subject \code{weights} and
 }
 \description{
 The user-facing entry point. Validates the recruitment tree, handles
-missing outcomes, degrees and recruitment times, bins a continuous outcome,
-sorts into recruitment order, fits the homophily configuration graph model,
-and returns results aligned to the rows you passed in.
+missing outcomes, degrees and recruitment times, fits the chosen estimator
+-- the homophily configuration graph model by default, or the
+successive-sampling / Volz-Heckathorn family via \code{method = "ss"} -- and
+returns results aligned to the rows you passed in.
 }
 \details{
 \strong{Missing outcomes are not dropped.} A subject with a missing outcome (or
@@ -102,18 +121,59 @@ happens to contain; a factor always yields proportions. This matters under
 prevalence of 1, so use \code{factor(x)} if you would rather see it labelled
 that way.
 
+\strong{Both families have a finite-population form and a small-fraction
+limit, selected the same way.} \code{method} picks the family;
+\code{population_size} / \code{small_fraction} pick the regime within it:\tabular{lll}{
+    \tab finite population \tab small-fraction limit \cr
+   \code{method = "hcg"} \tab finite-population HCG \tab closed-form HCG \cr
+   \code{method = "ss"} \tab Gile's successive sampling \tab Volz-Heckathorn \cr
+}
+
+
+Volz-Heckathorn is not a separate estimator: the successive-sampling fixed
+point's weights collapse to \code{1/degree} exactly as \code{n/N -> 0}, so leaving
+\code{population_size} unset (or forcing \code{small_fraction = TRUE}) \emph{is} VH.
+
+\strong{\code{method = "ss"} never sorts.} The successive-sampling estimator reads
+per-degree tallies, not a sequence, so it needs no \code{time} and reports no
+recruitment order. The tree is still validated -- and used by
+\code{\link[=rds_bootstrap]{rds_bootstrap()}}, which generates replicates from an HCG fitted to this
+outcome, the SS estimator having no recruitment model of its own.
+
 \strong{Row order.} The estimator requires recruitment order internally; this
 function sorts by \verb{(time, wave, id)} and restores your original order on the
 way out. The \code{wave} tiebreak matters: on data with tied timestamps, sorting
 on time alone can leave recruits above their recruiters.
+
+\strong{Wave is never substituted for a missing \code{time}.} Wave is topological
+depth and time is elapsed recruitment; using the first where the second was
+meant changes the answer under an unchanged call. So a missing \code{time} is an
+error when the finite-population estimator will run, and simply not needed
+when the order-free one will. If your rows are already in recruitment
+order, say so explicitly with \code{time = seq_along(id)}; if you genuinely want
+wave ordering, pass \code{time = rds_wave(id, recruiter_id)} and own the choice.
 }
 \examples{
 data(rdsmadrona)
-est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+est <- rds_estimate(disease, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)),
+                    population_size = 1000)
 est
 
 # A continuous outcome: binned to fit, but estimated on the raw values.
-rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+rds_estimate(todiseased, data = rdsmadrona,
+             time = seq_len(nrow(rdsmadrona)),
+             population_size = 1000)
+
+# The successive-sampling estimator, and its Volz-Heckathorn limit.
+rds_estimate(factor(disease), data = rdsmadrona, method = "ss",
+             population_size = 1000)
+rds_estimate(factor(disease), data = rdsmadrona, method = "ss")
+
+# One degree fit reused across outcomes (SS weights ignore the outcome).
+f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+rds_estimate(factor(disease), data = rdsmadrona, method = "ss", fit = f)
+rds_estimate(todiseased, data = rdsmadrona, method = "ss", fit = f)
 
 # With recruitment times, and results aligned to the input rows.
 data(rdstime)
