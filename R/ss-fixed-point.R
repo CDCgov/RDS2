@@ -98,6 +98,10 @@
 #'   \item{n_at_floor}{number of classes clipped to their sample-count
 #'     floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
 #'     nonzero only near census).}
+#'   \item{degrees, population_size, recipe}{the inputs and settings this fit
+#'     was produced under. [ss_estimate()] reads them, so that bootstrapping
+#'     refits the same estimator on each replicate rather than a
+#'     default-configured one.}
 #' @examples
 #' data(rdsmadrona)
 #' fit <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
@@ -134,6 +138,15 @@ ss_fixed_point <- function(degrees,
   cls <- sort(unique(degrees))
   nd <- as.numeric(table(factor(degrees, levels = cls)))
 
+  # The call's own settings, carried on the fit. ss_estimate() reads them so
+  # that bootstrapping refits the SAME estimator on each replicate rather than
+  # a default-configured one; `degrees` is kept because the HCG generator that
+  # drives that bootstrap needs the degree vector and the SS fit is the only
+  # thing that saw it.
+  recipe <- list(population_size = N, method = method, tol = tol,
+                 max_iterations = max_iterations, damping = damping,
+                 nodes = nodes)
+
   if (length(cls) == 1L) {
     # One class: the constraint determines everything.
     pis <- n / N
@@ -144,7 +157,8 @@ ss_fixed_point <- function(degrees,
       weights = rep(N / n, n),
       iterations = 0L, converged = TRUE, residual = 0,
       damping = damping, calibration = 1,
-      n_at_floor = as.integer(abs(N - n) < 1e-9)
+      n_at_floor = as.integer(abs(N - n) < 1e-9),
+      degrees = degrees, population_size = N, recipe = recipe
     ))
   }
 
@@ -223,6 +237,9 @@ ss_fixed_point <- function(degrees,
     residual = resid,
     damping = gamma,
     calibration = sum(K * pis) / n,
-    n_at_floor = sum(K <= nd + 1e-6)
+    n_at_floor = sum(K <= nd + 1e-6),
+    degrees = degrees,
+    population_size = N,
+    recipe = recipe
   )
 }

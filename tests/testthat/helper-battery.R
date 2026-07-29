@@ -114,7 +114,7 @@ rds_oracle <- function() {
   readRDS(testthat::test_path("fixtures", "rds-oracle.rds"))
 }
 
-# rds_bootstrap() is fit-only: everything it needs comes from the fit object.
+# hcg_replicates() is fit-only: everything it needs comes from the fit object.
 # The ported batteries hand-build partial fits (theta/y_hat/weights) to
 # exercise specific draw paths, so this assembles one into the shape the
 # function requires -- the data it was "fitted" on, the population size as
@@ -129,7 +129,7 @@ boot_fit <- function(fit, outcome, id, recruiter_id, degree,
     "finite_population"
   if (!is.null(seed_weights)) fit$seed_weights <- seed_weights
   fit$data <- data.frame(
-    subject_id = as.character(id),
+    id = as.character(id),
     recruiter_id = as.character(recruiter_id),
     degree = degree,
     outcome = as.factor(outcome),

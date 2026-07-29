@@ -134,6 +134,92 @@
   order(time, wave, as.character(id))
 }
 
+# --- the outcome ------------------------------------------------------------
+
+# Everything that turns a user's outcome column into something an estimator
+# can fit: what counts as excluded, what the estimand is, how a continuous
+# variable becomes groups, and which groups are too thin to fit on.
+#
+# This is a separate function because it has TWO callers -- .rds_prepare()
+# below, and ss_estimate(). Those are the package's two estimation entry
+# points, and the single thing most worth preventing is the two of them
+# drifting apart on missing data and `subset`, which is exactly the
+# inconsistency being unpicked from RDS (three different missing-degree rules
+# there, and which one fires depends on which function you called). Sharing
+# the code makes the semantics identical by construction rather than by
+# vigilance.
+#
+# `groups = FALSE` skips binning and pooling, which the successive-sampling
+# estimator has no use for: its weights are a function of degree alone, so it
+# never forms outcome groups and has no transition matrix for thin groups to
+# destabilise. The parts that must not drift -- the mask, the declared-type
+# rule, the too-few-observations guards -- are shared unconditionally.
+.prepare_outcome <- function(outcome, subset = NULL, breaks = 2,
+                             groups = TRUE,
+                             transition_combine_rare_groups = TRUE,
+                             transition_rare_group_count_limit = 10,
+                             transition_pooling_min_groups = 5) {
+  mask <- .excluded_mask(outcome, subset)
+
+  # The estimand is decided by the DECLARED TYPE of the outcome and nothing
+  # else. Numeric means a weighted mean; factor or character means
+  # proportions. Use factor() to force categorical treatment of a numeric.
+  #
+  # It is tempting to also look at the number of distinct values, so that a
+  # 0/1 indicator reports "prevalence" rather than a "weighted mean" of 0.19.
+  # Do not: that makes the estimand depend on the DATA rather than on the
+  # call. A 1-7 Likert item reports a mean, but a `subset` that happens to
+  # leave only {5, 7} would silently switch it to "the proportion scoring 7"
+  # -- the same variable, the same call, a different quantity, and no
+  # indication that anything changed. Whether the outcome is numeric is under
+  # the user's control; how many distinct values survive a subset is not.
+  #
+  # (For a 0/1 numeric the weighted mean IS the prevalence of 1, so nothing is
+  # lost by the plainer rule -- only a label.)
+  #
+  # Note this is independent of .cut_quantile()'s short-circuit, which may
+  # form the fitting groups from the distinct values rather than from quantile
+  # cuts. That affects how the weights are fitted, never which quantity is
+  # reported.
+  is_continuous <- is.numeric(outcome) && !is.factor(outcome)
+
+  n_keep <- sum(!mask)
+  if (n_keep == 0) {
+    stop("no subjects remain after removing missing outcomes and applying `subset`; there is nothing to estimate.",
+         call. = FALSE)
+  }
+  if (n_keep < 3) {
+    stop(sprintf("only %d subject(s) remain after removing missing outcomes and applying `subset`; that is too few to estimate anything.",
+                 n_keep), call. = FALSE)
+  }
+
+  if (!groups) {
+    return(list(raw_outcome = outcome, group = NULL, fit_group = NULL,
+                pooled_groups = character(0), mask = mask,
+                is_continuous = is_continuous))
+  }
+
+  if (is_continuous) {
+    group <- .cut_excluded(outcome, breaks, mask)
+  } else {
+    group <- .mint_excluded(factor(outcome), mask)
+  }
+  group <- .sort_levels(group)
+
+  # Groups used for FITTING may pool the rare ones; `group` stays as reported.
+  pool <- .pool_rare_groups(group, limit = transition_rare_group_count_limit,
+                            min_groups = transition_pooling_min_groups,
+                            enabled = transition_combine_rare_groups)
+  if (length(pool$pooled)) {
+    message(sprintf("Combining %d group(s) with fewer than %d subject(s) into one group for the transition fit (%d subjects: %s). This affects only how the model is fitted -- the original groups are what is reported. Set transition_combine_rare_groups = FALSE to disable.",
+                    length(pool$pooled), transition_rare_group_count_limit,
+                    pool$n_pooled, paste(utils::head(pool$pooled, 8),
+                                         collapse = ", ")))
+  }
+  list(raw_outcome = outcome, group = group, fit_group = pool$group,
+       pooled_groups = pool$pooled, mask = mask, is_continuous = is_continuous)
+}
+
 # --- the prepare step -------------------------------------------------------
 
 .rds_prepare <- function(outcome, id, recruiter_id, degree, time = NULL,
@@ -156,58 +242,20 @@
 
   wave <- .tree_wave(id, recruiter_id)
 
-  # outcome: continuous -> bins; missing/subset -> reserved level
-  raw_outcome <- outcome
-  mask <- .excluded_mask(outcome, subset)
-  # The estimand is decided by the DECLARED TYPE of the outcome and nothing
-  # else. Numeric means a weighted mean; factor or character means
-  # proportions. Use factor() to force categorical treatment of a numeric.
-  #
-  # It is tempting to also look at the number of distinct values, so that a
-  # 0/1 indicator reports "prevalence" rather than a "weighted mean" of 0.19.
-  # Do not: that makes the estimand depend on the DATA rather than on the
-  # call. A 1-7 Likert item reports a mean, but a `subset` that happens to
-  # leave only {5, 7} would silently switch it to "the proportion scoring 7"
-  # -- the same variable, the same call, a different quantity, and no
-  # indication that anything changed. Whether the outcome is numeric is under
-  # the user's control; how many distinct values survive a subset is not.
-  #
-  # (For a 0/1 numeric the weighted mean IS the prevalence of 1, so nothing is
-  # lost by the plainer rule -- only a label.)
-  #
-  # Note this is independent of .cut_quantile()'s short-circuit, which may
-  # form the fitting groups from the distinct values rather than from quantile
-  # cuts. That affects how the weights are fitted, never which quantity is
-  # reported.
-  is_continuous <- is.numeric(outcome) && !is.factor(outcome)
-  if (is_continuous) {
-    group <- .cut_excluded(outcome, breaks, mask)
-  } else {
-    group <- .mint_excluded(factor(outcome), mask)
-  }
-  group <- .sort_levels(group)
+  # outcome: continuous -> bins; missing/subset -> reserved level. Shared with
+  # ss_estimate() so the two entry points cannot diverge -- see
+  # .prepare_outcome().
+  po <- .prepare_outcome(
+    outcome, subset = subset, breaks = breaks, groups = TRUE,
+    transition_combine_rare_groups = transition_combine_rare_groups,
+    transition_rare_group_count_limit = transition_rare_group_count_limit,
+    transition_pooling_min_groups = transition_pooling_min_groups)
+  raw_outcome <- po$raw_outcome
+  mask <- po$mask
+  is_continuous <- po$is_continuous
+  group <- po$group
+  fit_group <- po$fit_group
 
-  # Groups used for FITTING may pool the rare ones; `group` stays as reported.
-  pool <- .pool_rare_groups(group, limit = transition_rare_group_count_limit,
-                            min_groups = transition_pooling_min_groups,
-                            enabled = transition_combine_rare_groups)
-  fit_group <- pool$group
-  if (length(pool$pooled)) {
-    message(sprintf("Combining %d group(s) with fewer than %d subject(s) into one group for the transition fit (%d subjects: %s). This affects only how the model is fitted -- the original groups are what is reported. Set transition_combine_rare_groups = FALSE to disable.",
-                    length(pool$pooled), transition_rare_group_count_limit,
-                    pool$n_pooled, paste(utils::head(pool$pooled, 8),
-                                         collapse = ", ")))
-  }
-
-  n_keep <- sum(!mask)
-  if (n_keep == 0) {
-    stop("no subjects remain after removing missing outcomes and applying `subset`; there is nothing to estimate.",
-         call. = FALSE)
-  }
-  if (n_keep < 3) {
-    stop(sprintf("only %d subject(s) remain after removing missing outcomes and applying `subset`; that is too few to estimate anything.",
-                 n_keep), call. = FALSE)
-  }
   if (impute_degree) degree <- .impute_degree(degree, fit_group)
   if (anyNA(degree)) stop("degree is still missing after imputation", call. = FALSE)
 
@@ -229,7 +277,7 @@
 
   out <- list(
     outcome = fit_group[ord], reported_group = group[ord],
-    raw_outcome = raw_outcome[ord], pooled_groups = pool$pooled,
+    raw_outcome = raw_outcome[ord], pooled_groups = po$pooled_groups,
     id = as.character(id)[ord], recruiter_id = as.character(recruiter_id)[ord],
     degree = degree[ord], time = time[ord], wave = wave[ord],
     excluded = mask[ord], is_continuous = is_continuous,

@@ -1,660 +1,463 @@
-# HCG parametric bootstrap (low-level port of RDS::HCG.bootstrap).
+# The user-level bootstrap: standard errors and intervals for an estimate.
 #
-# The bootstrap keeps the observed recruitment tree fixed (subject and
-# recruiter ids are unchanged) and resamples the (outcome, degree) pairs
-# along it: seed groups from y_hat with size-biased degrees from the
-# observed pool, then each recruit in order by a Markov step on theta --
-# depletion-adjusted at finite sampling fractions -- with degrees drawn
-# from per-group population degree tables that deplete as the tree is
-# walked.
+# THE TWO LAYERS. hcg_replicates() (R/hcg-replicates.R) is the GENERATOR: it
+# draws replicate samples from a fitted HCG and applies whatever `fun` it is
+# given. This file is the ESTIMATOR layer: it knows what the point estimate
+# was, recomputes exactly that on each replicate, and turns the spread into a
+# standard error.
 #
-# OUTPUT-IDENTITY CONTRACT: under the RDS-compatibility settings
-#   engine = "r", seed_groups = "yhat", seed_depletion = FALSE
-# and given the same fit and RNG seed, this implementation produces
-# bit-identical bootstrap samples to RDS::HCG.bootstrap (verified in
-# test_dual.R). The DEFAULTS deviate deliberately -- observed seed groups
-# and seed depletion, adopted after the seed studies
-# (studies/bootstrap/README.md) showed RDS's seed model misstates variance
-# under concentrated seeding with homophily and shifts the bootstrap
-# distribution at high sampling fractions. The identity contract pins
-# three things, each marked QUIRK below and removable later at the cost of
-# bit-identity only (never correctness):
-#   * the per-group degree tables replicate wtd.table(normwt = TRUE)
-#     arithmetic float-for-float, because the counts become sampling
-#     probabilities;
-#   * every RNG draw happens through the same sample.int call in the same
-#     order, including draws inside replicates that subsequently fail;
-#   * failure points match the original exactly: an all-zero transition row
-#     aborts the replicate before consuming RNG, while an all-zero degree
-#     table first takes a fallback draw and only then aborts (the original
-#     crashes on its depletion bookkeeping after the fallback draw; the
-#     enclosing retry loop then redraws the whole replicate).
+# The split is real: an HCG generator can drive an SS estimator, which is
+# exactly what rds_bootstrap() on an ss_estimate does. But it is an INTERNAL
+# split. There is no user-facing choice of generating model here -- replicates
+# always come from an HCG fitted to this estimate's own outcome. See
+# .bootstrap_generator() for why generating under a different variable is a
+# worse idea than it sounds, and hcg_replicates() for the escape hatch when
+# someone genuinely needs one.
 #
-# Assumptions of this low-level version: rows sorted in recruitment order,
-# no missing data anywhere, categorical outcome. Continuous outcomes and
-# missing-data handling belong to a higher-level wrapper.
+# WHY `fun` IS NOT A USER ARGUMENT HERE. The one thing that produced a
+# correctly centred interval in Phase 2 testing was `fun` recomputing THE SAME
+# estimator the point estimate used, and the failure mode when it does not is
+# silent: an unweighted summary of a replicate estimates the unweighted sample
+# quantity, lands a plausible distance away, and looks like a working
+# bootstrap. So the estimate object carries its own recipe and this layer
+# rebuilds `fun` from it. Anyone who wants an arbitrary `fun` has
+# hcg_replicates(), where the responsibility is explicit.
 
-#' HCG parametric bootstrap
+#' Bootstrap standard errors and confidence intervals
 #'
-#' Resamples (outcome, degree) along the fixed observed recruitment tree
-#' under the fitted homophily configuration graph model, and applies `fun`
-#' to each replicate.
+#' Draws `n_samples` replicate samples from a fitted recruitment model,
+#' recomputes the estimate on each, and attaches a standard error, a
+#' confidence interval and a design effect to the estimate object.
 #'
-#' @details
-#' \strong{How many replicates.} A few hundred is enough for an exploratory
-#' standard error. Percentile intervals for publication want on the order
-#' of 5000, since the interval endpoints are order statistics in the tails
-#' and are far noisier than the centre.
-#'
-#' \strong{When to run in parallel.} The saving scales with total work --
-#' `n_samples` times the cost of `fun` -- because forking costs a fixed
-#' overhead paid once. At a few hundred replicates of a cheap `fun` the
-#' overhead is a large share of the run and parallel is marginal; at the
-#' ~5000 replicates a publication interval wants it pays well even when
-#' `fun` is cheap, and best when `fun` refits the estimator. The draw
-#' itself is compiled and is rarely the bottleneck.
-#'
-#' \strong{Reproducibility under parallel = TRUE.} Forked workers cannot
-#' share R's RNG stream, so a parallel run does not reproduce the serial
-#' run's replicates from the same seed, and its results also depend on
-#' `ncores`, which fixes how streams are assigned to workers. To make a
-#' parallel run reproducible, call `RNGkind("L'Ecuyer-CMRG")` before
-#' `set.seed()` and hold `ncores` fixed; under any other generator the
-#' replicates vary from run to run. `rds_bootstrap` does not set the
-#' generator itself, because changing `RNGkind()` would discard the seed
-#' the caller had just set. None of this biases anything -- the sampling
-#' distribution is identical, only the particular replicates drawn differ.
-#'
-#' @param fit A fitted model: an `rds_fit` from [hcg()], [hcg_exact()] or
-#'   `rds_estimate()$fit`. Everything the bootstrap needs comes from here --
-#'   the transition matrix, the prevalences, the per-group degree tables, the
-#'   recruitment tree, the population size and the estimator branch. A
-#'   hand-built fit works if it carries `theta`, `y_hat`, `weights`, and a
-#'   `data` frame with `subject_id`, `recruiter_id`, `degree` and `outcome` in
-#'   recruitment order.
-#' @param n_samples Number of bootstrap replicates.
-#' @param fun Applied to each replicate; its values are what is returned.
-#'   The replicate is a data frame with `id`, `recruiter_id`, `degree` and
-#'   `outcome`. Note that `fun` must recompute *the same estimator* that was
-#'   computed on the data -- an unweighted summary of a replicate estimates
-#'   the unweighted sample quantity, not the weighted one.
+#' @param estimate An estimate from [rds_estimate()] or [ss_estimate()].
+#' @param n_samples Number of bootstrap replicates. A few hundred is enough
+#'   for a standard error; because only the `normal` interval is formed, there
+#'   is no tail order statistic to stabilise and the thousands a percentile
+#'   interval would want are unnecessary.
 #' @param parallel Fork the replicates across processes.
 #' @param ncores Number of processes when `parallel = TRUE`.
-#' @param ... Internal and testing options, validated against a known set:
-#'   `engine` (`"cpp"`/`"r"`), `seed_groups`, `seed_depletion`,
-#'   `max_retries`, `allow_unidentified`. `engine` lives here rather than in
-#'   the public signature because the R reference implementation exists to
-#'   cross-check the compiled one, not to be chosen by users.
-#' @return List of length `n_samples` holding `fun`'s value for each
-#'   replicate, with attributes `retries` and -- when the fit records its
-#'   pre-recoding outcome -- `reconstruction_fallbacks`.
+#' @param hcg_params Named list of settings for the generating HCG fit, e.g.
+#'   `list(breaks = 4)`. Only has an effect where that fit is *constructed*,
+#'   which means [ss_estimate()]: an [rds_estimate()] already carries the HCG
+#'   it was computed from, and that is necessarily the fit replicates are drawn
+#'   from, so there is nothing here to configure. Names are checked against
+#'   [rds_estimate()]'s settings.
+#' @param ... Passed to [hcg_replicates()]; internal and testing options only,
+#'   validated against a known set.
+#' @return The estimate object, with `$se`, `$ci`, `$deff`, `$n_samples` and
+#'   `$replicates` added. `$replicates` is the raw `n_samples` x k matrix of
+#'   replicate estimates; it is returned but not printed.
 #' @details
-#' The bootstrap holds the observed recruitment tree fixed and re-draws each
-#' recruit's group from the fitted transition matrix and their degree from the
-#' fitted per-group degree distribution.
+#' **The interval is `estimate +/- 1.96 * se`.** Only the normal form is
+#' implemented. Pivotal, percentile and proportion intervals are all
+#' reasonable and none of them has been asked for; adding one later is a small
+#' change, and carrying four interval types before anyone needs a second is
+#' not.
 #'
-#' **Replicates carry original outcome values, not the recoded ones.** A fit
-#' made through `rds_estimate()` records what the outcome was before it was
-#' binned (continuous) or pooled (rare groups), so each replicate unit has an
-#' original value drawn from the observed values sharing its fitted group and
-#' degree. Without that record -- a bare [hcg()] fit -- replicates carry the
-#' fitted groups and only statistics of `degree` are meaningful.
+#' **`mean(x$replicates)` will not equal `x$estimate`, and that is correct.**
+#' Replicates are drawn from the *fitted* population, so they centre on
+#' `E[estimator | fitted population]` rather than on the point estimate -- a
+#' measured gap of about 0.4 sd when bootstrapping an SS estimator under an
+#' HCG generator. The two quantities estimate different things. Anchoring the
+#' interval on the point estimate and taking only the *spread* from the
+#' bootstrap does not propagate that shift, which is the conservative choice.
+#'
+#' **Where replicates come from.** Always an HCG fitted to this estimate's own
+#' outcome. An [rds_estimate()] already carries one, so it is used directly; an
+#' [ss_estimate()] has no recruitment model of its own -- successive sampling
+#' is a design-based weighting that never says who recruited whom -- so one is
+#' fitted on its outcome and tree at the same population size.
+#'
+#' There is deliberately no way to generate under a *different* variable.
+#' Doing so (a rare trait under a well-measured correlate, to dodge the thin
+#' transition counts a rare group gives) does not measure the rare trait's
+#' variance more precisely; it measures a different quantity, because
+#' resampling the trait within (correlate, degree) cells assumes the trait
+#' drives recruitment only through the correlate -- and the trait's own
+#' homophily is what the interval is meant to reflect. For methods work on
+#' alternative generating processes, [hcg_replicates()] is exported and takes
+#' any fit.
+#'
+#' **The design effect** is the bootstrap variance over the variance a simple
+#' random sample of the same size would have given: `p(1-p)/n` for a
+#' proportion, `s^2/n` for a mean, with `n` the number of subjects actually
+#' contributing, and times the finite-population correction `1 - n/N` when a
+#' `population_size` is known. The correction is not optional: at a finite
+#' sampling fraction the replicate draw depletes as it walks the tree, so the
+#' bootstrap spread already reflects sampling without replacement, and an
+#' uncorrected reference would report the sampling fraction as though it were
+#' a property of the design.
+#'
+#' This is the authoritative design effect. The `lambda2` approximation from
+#' the transition matrix ignores tree structure, and the unequal-weighting
+#' term reported by `summary()` on a *fit* is only the weighting component.
+#'
+#' **Calibration.** The authoritative reference is the simulation study in
+#' `studies/bootstrap`, which sweeps homophily, degree spread, sampling
+#' fraction and seed design against known truth. Its metric is `SD(z)`, the
+#' standard deviation of the per-dataset studentized error
+#' `(estimate - truth) / bootstrap se`: 1 means the standard errors are
+#' right-sized, and unlike a mean-se-to-true-sd ratio its Monte Carlo error
+#' does not inherit the kurtosis of the estimator's sampling distribution.
+#' Across 240 finite-population cell-groups the study reports median `SD(z)`
+#' 1.02 with normal-interval coverage median 0.944, and every exceedance
+#' beyond 1.15 confined to the strongest-homophily corner.
+#'
+#' **This code reproduces the study.** The study's grid is entirely
+#' three-group, so its published `lambda = 1.0`, `f = 0.30`, `same`-degrees
+#' finite-population cell (n = 400, N = 1332, Poisson(10) + 1 degrees, 6
+#' unbiased seeds, sizes proportional to 2:3:4) was re-run through the shipped
+#' pipeline at S = 300, B = 200:
+#'
+#' \tabular{lrr}{
+#'   \tab \strong{SD(z)} \tab \strong{coverage} \cr
+#'   study, published \tab 1.00 / 0.96 / 1.05 \tab median 0.944 \cr
+#'   this code \tab 1.07 / 0.94 / 1.03 \tab 0.95 / 0.95 / 0.93
+#' }
+#'
+#' Bias is 0.001 or below in both. Repeating with the group count as the only
+#' change -- two groups at p = 0.5, everything else identical -- gives
+#' `SD(z)` 1.02 and coverage 0.93. **Two-group outcomes are calibrated**,
+#' which is what theory predicts: reversibility leaves m = 2 with one free
+#' transition parameter against three at m = 3, so there is less parameter
+#' error for a parametric bootstrap to fail to propagate, not more.
+#'
+#' **A note on reading these numbers.** The nominal Monte Carlo band on
+#' `SD(z)`, `1 +/- 2 / sqrt(2(S-1))`, assumes `z` is normal and is optimistic
+#' when per-dataset standard errors are skewed. Measured directly on one
+#' two-group configuration at S = 200, five independent seed streams gave
+#' `SD(z)` of 1.164, 0.975, 1.020, 1.025 and 1.025 with coverage 0.890 to
+#' 0.955 -- the first of those is a 3-sigma stream, and pooling to S = 800
+#' returns 1.006 with coverage 0.941. A single run at S = 200 is not enough to
+#' call a deviation of 0.1 in `SD(z)` real; the study uses S = 500.
+#'
+#' Separately, the bootstrap holds the observed recruitment tree fixed and, by
+#' default, holds the seeds at their observed groups. Both are genuine sources
+#' of variance in a real study that these replicates do not reproduce, so the
+#' design effect is a lower bound on the full one.
+#'
+#' Where calibration does break down is documented in
+#' `studies/bootstrap/FRACTION_STUDY2.md`: the deepest strong-homophily corner
+#' (`lambda = 0.3` at a 0.90 sampling fraction with biased seeds), and data
+#' where a group is never recruited into from outside, which this function
+#' refuses outright rather than manufacture uncertainty for.
+#' @seealso [hcg_replicates()] for the generator layer and an arbitrary `fun`.
 #' @examples
 #' data(rdsmadrona)
-#' fit <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)$fit
-#'
-#' # Replicates carry raw values, not the two bins the model was fitted on.
-#' rep1 <- rds_bootstrap(fit, n_samples = 1, fun = identity)[[1]]
-#' range(rep1$outcome)
-#'
-#' # `fun` must recompute the estimator: this is the bootstrap distribution of
-#' # the UNWEIGHTED replicate mean, which centres on the unweighted sample
-#' # mean -- not on the weighted estimate rds_estimate() reports.
-#' reps <- rds_bootstrap(fit, n_samples = 20, fun = function(b) mean(b$outcome))
-#' c(bootstrap = mean(unlist(reps)), sample = mean(rdsmadrona$todiseased))
+#' est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+#' set.seed(1)
+#' est <- rds_bootstrap(est, n_samples = 50)
+#' est
+#' confint(est)
 #' @export
-rds_bootstrap <- function(fit,
-                          n_samples,
-                          fun = identity,
-                          parallel = FALSE,
-                          ncores = parallel::detectCores(),
-                          ...) {
-  # Everything comes from the fit, and deliberately so.
-  #
-  # This is a parametric bootstrap OF A FITTED MODEL: theta, the prevalences
-  # and the per-group degree tables were all estimated on one particular tree,
-  # at one population size, on one branch of the estimator. Re-supplying any
-  # of that could only ever repeat what the fit already knows or contradict
-  # it. The previous signature took the data as well, and its one achievable
-  # mistake was passing the user's own outcome instead of the recoded one the
-  # fit was built on -- which is unanswerable, because a fit on binned or
-  # pooled groups has no correct outcome the caller could name. Dropping the
-  # arguments removes the mistake rather than diagnosing it.
-  #
-  # A hand-built fit works too, provided it looks like one: a list with
-  # `theta`, `y_hat`, `weights`, and a `data` frame carrying `subject_id`,
-  # `recruiter_id`, `degree` and `outcome` in recruitment order. Add
-  # `outcome_original` to that frame and replicates get pre-recoding values
-  # back (see R/reconstruct.R).
-  fd <- fit$data
-  if (is.null(fd)) {
-    stop("rds_bootstrap(): `fit` carries no `data`. Fits from hcg(), hcg_exact() and rds_estimate() always do; a hand-built fit needs a `data` frame with subject_id, recruiter_id, degree and outcome, in recruitment order.",
+rds_bootstrap <- function(estimate, n_samples = 500, ...) {
+  UseMethod("rds_bootstrap")
+}
+
+#' @export
+rds_bootstrap.default <- function(estimate, n_samples = 500, ...) {
+  if (inherits(estimate, "rds_fit")) {
+    stop("rds_bootstrap() takes an ESTIMATE, not a fit. A fit knows the model but not which quantity you are estimating, so it cannot recompute anything. Use rds_estimate() (or ss_estimate()) first and bootstrap its result; for replicate samples from a bare fit, the generator layer is hcg_replicates().",
          call. = FALSE)
   }
-  need <- c("subject_id", "recruiter_id", "degree", "outcome")
-  miss <- setdiff(need, names(fd))
-  if (length(miss)) {
-    stop(sprintf("rds_bootstrap(): fit$data is missing %s.",
-                 paste0("`", miss, "`", collapse = ", ")), call. = FALSE)
-  }
-  outcome <- fd$outcome
-  subject_id <- fd$subject_id
-  recruiter_id <- fd$recruiter_id
-  degree <- fd$degree
-  seed_weights <- fit$seed_weights
+  stop(sprintf("rds_bootstrap() has no method for an object of class %s. It takes the result of rds_estimate() or ss_estimate().",
+               paste0("`", class(estimate)[1], "`")), call. = FALSE)
+}
 
-  # The branch and the population size follow the fit for the same reason: a
-  # small-fraction fit has no finite-population correction to bootstrap under,
-  # and a fit's theta is only coherent at the N it was estimated at.
-  small_fraction <- identical(fit$estimation_mode, "small_fraction")
-  population_size <- if (!is.null(fit$group_size)) {
-    sum(as.numeric(fit$group_size))
-  } else if (small_fraction) {
-    # N is only a reporting scale on this branch; the draw needs a finite
-    # value and any large one gives the same n/N -> 0 limit.
-    length(subject_id) * 1e6
+#' @rdname rds_bootstrap
+#' @export
+rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
+                                       parallel = FALSE,
+                                       ncores = parallel::detectCores(),
+                                       hcg_params = list(), ...) {
+  if (!is.numeric(n_samples) || length(n_samples) != 1 || is.na(n_samples) ||
+      n_samples < 2) {
+    stop("`n_samples` must be a single number of at least 2; a standard error needs a spread to measure.",
+         call. = FALSE)
+  }
+  n_samples <- as.integer(n_samples)
+  gen <- .bootstrap_generator(estimate, hcg_params)
+  reps <- hcg_replicates(gen, n_samples, fun = .bootstrap_refit(estimate),
+                         parallel = parallel, ncores = ncores, ...)
+  .attach_bootstrap(estimate, reps, n_samples)
+}
+
+# --- the generating model ---------------------------------------------------
+
+# The HCG fit replicates are drawn from. ONE path, no choice of model:
+# replicates come from an HCG fitted to this estimate's own outcome, always.
+#
+# There is deliberately no user-facing `generator` argument. Generating under a
+# DIFFERENT variable -- say a rare trait under a well-measured correlate, to
+# dodge the thin transition counts a rare group gives -- sounds attractive and
+# is the wrong trade: it does not estimate the rare trait's variance more
+# precisely, it estimates a different quantity, because resampling the trait
+# within (correlate, degree) cells assumes the trait drives recruitment only
+# through the correlate. In RDS the trait's own homophily is exactly what the
+# interval is supposed to reflect.
+#
+# Anyone doing methods work on alternative generating processes has
+# hcg_replicates(), which is exported and takes any fit; that is how
+# studies/bootstrap does it. Keeping the choice out of here means the interval
+# always means one thing.
+.bootstrap_generator <- function(estimate, hcg_params = list()) {
+  switch(estimate$recipe$estimator %||% "hcg",
+    # Already an HCG fitted to this outcome -- and it must be THE SAME fit the
+    # point estimate came from, so hcg_params has nothing to act on here (see
+    # the argument's docs).
+    hcg = estimate$fit,
+    ss  = .ss_generator(estimate, hcg_params),
+    stop(sprintf("no bootstrap generating model for estimator '%s'",
+                 estimate$recipe$estimator), call. = FALSE))
+}
+
+# An HCG fitted on the SS estimate's own outcome and tree, at the same
+# population size. The SS estimator is design-based and has no recruitment
+# model of its own, so there is nothing else to generate replicates from --
+# and this is the one place a generating fit is CONSTRUCTED rather than
+# inherited, hence the one place hcg_params can act.
+.ss_generator <- function(estimate, hcg_params = list()) {
+  d <- estimate$data
+  args <- list(
+    outcome = estimate$raw_outcome, id = d$id, recruiter_id = d$recruiter_id,
+    degree = d$degree, time = NULL,
+    population_size = estimate$recipe$population_size,
+    subset = !estimate$excluded, weights = TRUE)
+  if (length(hcg_params)) {
+    if (is.null(names(hcg_params)) || any(!nzchar(names(hcg_params)))) {
+      stop("`hcg_params` must be a named list.", call. = FALSE)
+    }
+    known <- setdiff(names(formals(.rds_estimate_fit)),
+                     c("outcome", "id", "recruiter_id", "degree", "time",
+                       "subset", "weights"))
+    bad <- setdiff(names(hcg_params), known)
+    if (length(bad)) {
+      stop(sprintf("hcg_params: unrecognized name(s) %s. Settable: %s.",
+                   paste0("`", bad, "`", collapse = ", "),
+                   paste0("`", known, "`", collapse = ", ")), call. = FALSE)
+    }
+    args[names(hcg_params)] <- hcg_params
+  }
+  do.call(.rds_estimate_fit, args)$fit
+}
+
+# --- recomputing the estimator on a replicate -------------------------------
+
+# Rebuild THIS estimator, configured as it was, as a function of a replicate.
+#
+# Two callers want this: rds_bootstrap(), which keeps the estimate, and
+# rds_replicate_weights(), which keeps the weights. Both must be the estimator
+# the user actually ran -- replicate weights from a differently-configured fit
+# would be a plausible-looking wrong answer -- so they share one builder.
+.replicate_estimator <- function(estimate) {
+  r <- estimate$recipe
+  switch(r$estimator %||% "hcg",
+    hcg = function(b) {
+      # Rows arrive in recruitment order (hcg_replicates walks the observed
+      # tree), so the row index IS the order; say so rather than making the
+      # preparation layer re-derive it from a wave.
+      #
+      # Warnings and messages are suppressed because each would otherwise fire
+      # once per replicate: the rare-group pooling note, and the
+      # non-convergence warning. Neither is lost -- pooling is a property of
+      # the recipe and is reported on the point estimate, and convergence is
+      # read straight off the fit below, which is the information the warning
+      # carried.
+      suppressWarnings(suppressMessages(.rds_estimate_fit(
+        outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
+        degree = b$degree, time = seq_len(nrow(b)),
+        population_size = r$population_size, breaks = r$breaks,
+        weights = TRUE, impute_degree = r$impute_degree,
+        transition_combine_rare_groups = r$transition_combine_rare_groups,
+        transition_rare_group_count_limit = r$transition_rare_group_count_limit,
+        transition_pooling_min_groups = r$transition_pooling_min_groups,
+        hcg_args = r$hcg_args)))
+    },
+    ss = function(b) {
+      ss <- r$ss
+      f <- suppressWarnings(suppressMessages(ss_fixed_point(
+        degrees = b$degree, population_size = ss$population_size,
+        method = ss$method, tol = ss$tol,
+        max_iterations = ss$max_iterations, damping = ss$damping,
+        nodes = ss$nodes)))
+      suppressWarnings(suppressMessages(
+        .ss_estimate_fit(b$outcome, f, b$id, b$recruiter_id)))
+    },
+    stop(sprintf("no replicate estimator for '%s'", r$estimator),
+         call. = FALSE))
+}
+
+# The `fun` hcg_replicates() applies for a bootstrap: the replicate's estimate
+# plus whether its own fit converged, so a run that quietly failed to converge
+# on half its replicates can say so once rather than 500 times.
+.bootstrap_refit <- function(estimate) {
+  est_fun <- .replicate_estimator(estimate)
+  function(b) {
+    e <- est_fun(b)
+    list(est = e$estimate, converged = !isFALSE(e$fit$converged))
+  }
+}
+
+# --- assembling the interval ------------------------------------------------
+
+.attach_bootstrap <- function(estimate, reps, n_samples) {
+  est <- estimate$estimate
+  nm <- names(est)
+  k <- length(est)
+
+  mat <- matrix(NA_real_, nrow = n_samples, ncol = k,
+                dimnames = list(NULL, nm))
+  for (b in seq_len(n_samples)) {
+    v <- reps[[b]]$est
+    if (is.null(nm)) {
+      mat[b, 1L] <- as.numeric(v)[1L]
+    } else {
+      # A replicate need not contain every group -- a rare one can go
+      # unsampled -- and its estimate is then shorter. The missing groups have
+      # prevalence zero IN THAT REPLICATE, which is a real draw and not a
+      # missing value, so they fill with 0 rather than NA. Dropping such
+      # replicates instead would truncate exactly the tail the standard error
+      # is trying to measure.
+      row <- stats::setNames(numeric(k), nm)
+      hit <- intersect(names(v), nm)
+      row[hit] <- v[hit]
+      extra <- setdiff(names(v), nm)
+      if (length(extra)) {
+        stop(sprintf("a bootstrap replicate produced group(s) %s that the estimate does not have. This should be impossible -- replicates are drawn over the fitted group set -- and means the generator and the estimate disagree about the outcome.",
+                     paste0("`", extra, "`", collapse = ", ")), call. = FALSE)
+      }
+      mat[b, ] <- row
+    }
+  }
+
+  se <- apply(mat, 2L, stats::sd)
+  ci <- cbind(lower = est - 1.96 * se, upper = est + 1.96 * se)
+  rownames(ci) <- nm %||% "mean"
+
+  # Design effect: bootstrap variance over the variance a simple random sample
+  # of the same size would have had. `n` is the number of subjects actually
+  # contributing -- excluded subjects carry no weight and inflate nothing.
+  #
+  # THE REFERENCE CARRIES THE FINITE-POPULATION CORRECTION when N is known,
+  # and it has to. At a finite sampling fraction the replicate draw depletes
+  # both the degree tables and the transition row, so the bootstrap spread
+  # already reflects sampling without replacement. Comparing it against an
+  # uncorrected s^2/n measures the sampling fraction rather than the design.
+  #
+  # Worked example, rdsmadrona / disease at n = 500, N = 1000 (f = 0.50),
+  # p_hat = 0.1920, B = 400:
+  #
+  #   bootstrap se                  0.012372   var 1.5306e-04
+  #   SRS with replacement          0.017616   var 3.1032e-04
+  #   SRS without replacement       0.012456   var 1.5516e-04
+  #
+  #   var ratio vs SRSWR   0.4932      <- the sampling fraction, not a design
+  #   var ratio vs SRSWOR  0.9864      <- what this reports
+  #
+  # The bootstrap se is within 0.7% of the SRSWOR se; the whole of the 0.49 was
+  # the correction 1 - n/N = 0.50. Nothing was wrong with the bootstrap, whose
+  # calibration against known truth is established in studies/bootstrap (SE
+  # ratios 0.82-1.06 under the shipped defaults) -- the reference was.
+  # Regression-checked in test-rds-bootstrap.R.
+  # (N - n)/(N - 1), the exact SRSWOR factor, not the (1 - n/N) approximation:
+  # this is the baseline studies/bootstrap tabulates deff against
+  # (R/calibration.R), and a deff that did not match the study's would be
+  # quietly incomparable with every number in FRACTION_STUDY2.md.
+  n_used <- estimate$n - estimate$n_excluded
+  N <- estimate$population_size
+  fpc <- if (!is.null(N) && is.finite(N) && N > n_used) {
+    (N - n_used) / (N - 1)
+  } else 1
+  srs_var <- if (identical(estimate$outcome_type, "continuous")) {
+    v <- estimate$sd[["sd"]]
+    if (is.finite(v) && v > 0) v^2 / n_used * fpc else NA_real_
   } else {
-    stop("rds_bootstrap(): the fit carries no population size and is not a small-fraction fit.",
+    ifelse(est > 0 & est < 1, est * (1 - est) / n_used * fpc, NA_real_)
+  }
+  deff <- se^2 / srs_var
+
+  converged <- vapply(reps, function(z) isTRUE(z$converged), logical(1))
+  if (any(!converged)) {
+    warning(sprintf("%d of %d bootstrap replicates did not converge. Their estimates are included, so the standard error may be inflated by fits that were still moving. Thin groups are the usual cause; see transition_combine_rare_groups.",
+                    sum(!converged), n_samples), call. = FALSE)
+  }
+
+  estimate$se <- stats::setNames(as.numeric(se), nm)
+  estimate$ci <- ci
+  estimate$deff <- stats::setNames(as.numeric(deff), nm)
+  estimate$n_samples <- n_samples
+  estimate$replicates <- mat
+  estimate$n_unconverged <- sum(!converged)
+  estimate$bootstrap_retries <- attr(reps, "retries")
+  estimate$reconstruction_fallbacks <- attr(reps, "reconstruction_fallbacks")
+  estimate
+}
+
+# --- methods ----------------------------------------------------------------
+
+#' @export
+confint.rds_estimate <- function(object, parm, level = 0.95, ...) {
+  if (is.null(object$se)) {
+    stop("this estimate has no standard error yet. Run rds_bootstrap() on it first.",
          call. = FALSE)
   }
+  # Recomputed from `$se` rather than read off `$ci` so that `level` works.
+  # At the default 0.95 the two agree to the rounding in 1.96 vs qnorm(0.975).
+  z <- stats::qnorm(1 - (1 - level) / 2)
+  ci <- cbind(object$estimate - z * object$se, object$estimate + z * object$se)
+  a <- (1 - level) / 2
+  colnames(ci) <- paste0(format(100 * c(a, 1 - a), trim = TRUE), " %")
+  rownames(ci) <- names(object$estimate) %||% "mean"
+  if (!missing(parm)) ci <- ci[parm, , drop = FALSE]
+  ci
+}
 
-  # If the fit records what the outcome was BEFORE recoding, replicates get
-  # the original values back (see R/reconstruct.R). Without it a replicate
-  # carries bin or bucket labels and only statistics of `degree` are usable.
-  recon_tab <- NULL
-  if (!is.null(fd$outcome_original)) {
-    recon_tab <- .recon_table(fd$outcome, fd$degree, fd$outcome_original)
-  }
-  recon_fallbacks <- 0L
-  .apply_reconstruction <- function(df) {
-    if (is.null(recon_tab)) return(df)
-    r <- .recon_draw(df$outcome, df$degree, recon_tab)
-    recon_fallbacks <<- recon_fallbacks + r$n_fallback
-    df$outcome_group <- df$outcome      # the fitted group, kept for reference
-    df$outcome <- r$value
-    df
-  }
-
-  # Internal / testing options. `engine` is here rather than in the public
-  # signature because nobody wants "bit-identical but slower" -- but the R
-  # reference implementation is the only cross-check on the compiled engine
-  # (src/hcg_boot_draw.cpp), which the two are only DISTRIBUTIONALLY
-  # equivalent under, so it must stay reachable for the test suite.
-  .dots <- list(...)
-  .check_dots(.dots, c("engine", "seed_groups", "seed_depletion",
-                       "max_retries", "allow_unidentified"), "rds_bootstrap")
-  engine <- match.arg(.dot(.dots, "engine", "cpp"), c("cpp", "r"))
-  seed_groups <- match.arg(.dot(.dots, "seed_groups", "observed"),
-                           c("observed", "yhat"))
-  seed_depletion <- .dot(.dots, "seed_depletion", TRUE)
-  max_retries <- .dot(.dots, "max_retries", 10L)
-  allow_unidentified <- .dot(.dots, "allow_unidentified", FALSE)
-
-  # The bootstrap walks the observed tree, and both engines require each
-  # recruiter to appear before their recruits (src/hcg_boot_draw.cpp:11-12).
-  # Only the topological invariant matters here -- unlike hcg_exact(), nothing
-  # in the resampling depends on the temporal sequence -- so no `time` is
-  # required, but the order is still checked rather than assumed.
-  if (!.parent_precedes(subject_id, recruiter_id)) {
-    p <- .parent_index(subject_id, recruiter_id)
-    bad <- which(!is.na(p) & p >= seq_along(subject_id))
-    stop(sprintf("rds_bootstrap(): %d subject(s) appear before their recruiter (row%s %s). The bootstrap resamples along the observed tree, so recruiters must precede their recruits. Sort by order(time, wave, id), or use rds_estimate() and bootstrap its fit.",
-                 length(bad), if (length(bad) > 1) "s" else "",
-                 .row_list(bad)), call. = FALSE)
-  }
-
-  n <- length(subject_id)
-  stopifnot(
-    length(recruiter_id) == n,
-    length(degree) == n,
-    length(outcome) == n,
-    !anyNA(degree),
-    !anyNA(outcome),
-    all(degree > 0),
-    is.list(fit),
-    all(c("theta", "y_hat", "weights") %in% names(fit)),
-    length(fit$weights) == n
+#' @export
+summary.rds_estimate <- function(object, ...) {
+  out <- list(
+    estimate = object$estimate,
+    outcome_type = object$outcome_type,
+    n = object$n, n_excluded = object$n_excluded,
+    population_size = object$population_size,
+    estimator = object$recipe$estimator %||% "hcg",
+    pooled_groups = object$pooled_groups,
+    se = object$se, ci = object$ci, deff = object$deff,
+    n_samples = object$n_samples,
+    n_unconverged = object$n_unconverged,
+    # Effective sample size: what an SRS would have needed to reach this
+    # precision. Reported per group for a categorical outcome, because the
+    # design effect is not the same for a common and a rare level.
+    n_eff = if (!is.null(object$deff))
+      (object$n - object$n_excluded) / object$deff else NULL
   )
-  outcome <- as.factor(outcome)
-  group_levels <- levels(outcome)
-  n_groups <- length(group_levels)
-  group_index <- as.integer(outcome)
-  theta <- as.matrix(fit$theta)
-  y_hat <- as.numeric(fit$y_hat)
-  stopifnot(nrow(theta) == n_groups, length(y_hat) == n_groups)
+  class(out) <- "summary.rds_estimate"
+  out
+}
 
-  recruiter_index <- match(recruiter_id, subject_id)
-  seed_rows <- which(!(recruiter_id %in% subject_id))
-  stopifnot(length(seed_rows) > 0)
-  recruit_rows <- seq_len(n)[-seed_rows]
-
-  # Design-weighted seeds: the PARAMETRIC seed redraw (SEED_WEIGHTS.md
-  # section 6.2). When the FIT used seed weights, the seeds are asserted to
-  # be random draws from the population, so the parametric bootstrap must
-  # redraw them from the FITTED population exactly as it redraws recruits:
-  # each replicate seed slot's group is drawn iid from y_hat, its degree
-  # from the group's fitted population degree table (a PERSON draw,
-  # proportional to counts -- the design selects people irrespective of
-  # degree, unlike the recruits' size-biased edge-end draw), and its design
-  # weight stays FIXED at the slot's observed w (a design constant). This
-  # centers every replicate component at the fit, which quantile intervals
-  # need. (A w-weighted resample of the OBSERVED seed tuples was
-  # implemented first and rejected by measurement: it reproduces the SD --
-  # calibration 0.99-1.02 -- but injects the seed information twice, once
-  # through the fitted theta that generates the tree and once through the
-  # resample, randomly shifting the bootstrap distribution's center off
-  # y_hat by ~0.5 SD and leaving percentile intervals at 0.86-0.92
-  # coverage; see studies/random_seed/bootstrap.) The slot weights ride on
-  # the replicate as a `seed_weights` column (NA off seeds) so `fun` can
-  # refit the seeded estimator. seed_weights = NULL preserves the
-  # conditional-on-seeds bootstrap (and every bit-identity contract)
-  # exactly -- the correct mode when the fit treated seeds as fixed.
-  seed_parametric <- !is.null(seed_weights)
-  if (seed_parametric) {
-    if (length(seed_weights) != n) {
-      stop("seed_weights must have one entry per subject (NA for ",
-           "non-seeds)", call. = FALSE)
-    }
-    has_weight <- !is.na(seed_weights)
-    if (any(has_weight & !(seq_len(n) %in% seed_rows)) ||
-        !all(seed_rows %in% which(has_weight))) {
-      stop("seed_weights must be supplied for exactly the seed rows",
-           call. = FALSE)
-    }
-    seed_slot_w <- as.numeric(seed_weights[seed_rows])
-    if (!all(is.finite(seed_slot_w)) || any(seed_slot_w <= 0)) {
-      stop("seed weights must be positive and finite", call. = FALSE)
-    }
-    if (seed_groups != "observed") {
-      stop("the parametric seed redraw replaces the seed-group model; ",
-           "use seed_groups = \"observed\" (the default)", call. = FALSE)
-    }
-    n_seed_slots <- length(seed_rows)
-    seed_slot_weights_full <- rep(NA_real_, n)
-    seed_slot_weights_full[seed_rows] <- seed_slot_w
+#' @export
+print.summary.rds_estimate <- function(x, ...) {
+  cat(sprintf("RDS estimate (%s)\n",
+              switch(x$estimator, hcg = "homophily configuration graph",
+                     ss = "successive sampling", x$estimator)))
+  cat(sprintf("  n = %d", x$n))
+  if (x$n_excluded) cat(sprintf("  (%d excluded)", x$n_excluded))
+  if (!is.null(x$population_size))
+    cat(sprintf("   population size = %s", format(x$population_size)))
+  cat("\n")
+  if (is.null(x$se)) {
+    cat("\nEstimate:\n"); print(round(x$estimate, 4))
+    cat("\n(no confidence interval; rds_bootstrap() adds one)\n")
+    return(invisible(x))
   }
-
-  # Refuse to manufacture uncertainty that the data cannot support. The
-  # checks are recomputed here (not trusted from the fit's provenance)
-  # because `fit` may come from anywhere.
-  if (!allow_unidentified) {
-    sampled_count <- tabulate(group_index, n_groups)
-    if (n_groups >= 2L && length(recruit_rows)) {
-      transition_table <- table(
-        factor(group_index[recruiter_index[recruit_rows]], seq_len(n_groups)),
-        factor(group_index[recruit_rows], seq_len(n_groups))
-      )
-      incoming <- colSums(transition_table) - diag(transition_table)
-      outgoing <- rowSums(transition_table) - diag(transition_table)
-      row_total <- rowSums(transition_table)
-      unidentified <- incoming == 0 & sampled_count > 0
-      if (any(unidentified)) {
-        stop(
-          "rds_bootstrap: group(s) ",
-          paste(group_levels[unidentified], collapse = ", "),
-          " were sampled but never recruited into from another group, so ",
-          "their prevalence is not identified by the recruitment ",
-          "structure; bootstrap uncertainty for the share vector would be ",
-          "fictitious. See studies/bootstrap/README.md (zero-in-column ",
-          "pathology). Set allow_unidentified = TRUE to override.",
-          call. = FALSE
-        )
-      }
-      ## The mirror condition: a group that recruits but only ever within
-      ## itself. Its diagonal alone regenerates its flow row-sum
-      ## (t_gg / rt_g = 1), so f_g -> Inf is an exact ray of the reversible
-      ## fixed point and the fitted prevalence is driven toward the upper
-      ## feasibility boundary -- not rescuable by estimation, and
-      ## replicates generated from such a fit are near-deterministic.
-      inward_only <- outgoing == 0 & row_total > 0 & sampled_count > 0
-      if (any(inward_only)) {
-        stop(
-          "rds_bootstrap: group(s) ",
-          paste(group_levels[inward_only], collapse = ", "),
-          " recruited only within themselves (no outgoing cross-group ",
-          "recruitments), so their prevalence is not identified and is ",
-          "driven toward the upper feasibility boundary; bootstrap ",
-          "uncertainty would be fictitious. See ",
-          "studies/bootstrap/FRACTION_STUDY.md (diagonal-only-row ",
-          "pathology). Set allow_unidentified = TRUE to override.",
-          call. = FALSE
-        )
-      }
-    }
-    #impossible <- y_hat * population_size < sampled_count - 1e-6
-    #if (any(impossible)) {
-    #  stop(
-    #    "rds_bootstrap: the fit implies fewer members of group(s) ",
-    #    paste(group_levels[impossible], collapse = ", "),
-    #    " than were sampled (y_hat * N < sampled count): the fit is ",
-    #    "impossible and cannot generate meaningful replicates. Set ",
-    #    "allow_unidentified = TRUE to override.",
-    #    call. = FALSE
-    #  )
-    #}
-  }
-
-  # Per-group population degree tables: the fit's weights, aggregated by
-  # degree value and scaled so each group's counts sum to y_hat[g] * N.
-  # QUIRK (bit-identity): this replicates wtd.table(normwt = TRUE) exactly
-  # -- same normalization, same stable sort, same tapply summation order --
-  # because these counts feed sample.int as probabilities, where a 1-ulp
-  # difference can flip a draw.
-  degree_tables <- lapply(seq_len(n_groups), function(g) {
-    in_group <- group_index == g
-    group_weights <- fit$weights[in_group]
-    group_degrees <- degree[in_group]
-    normalized <- group_weights * length(group_weights) / sum(group_weights)
-    ordering <- order(group_degrees)
-    sorted_degrees <- group_degrees[ordering]
-    normalized <- normalized[ordering]
-    if (anyDuplicated(sorted_degrees)) {
-      sums <- tapply(normalized, sorted_degrees, sum)
-      value <- as.numeric(names(sums))
-      count <- unname(sums)
-    } else {
-      value <- sorted_degrees
-      count <- normalized
-    }
-    count <- count * y_hat[g] * population_size / sum(count)
-    list(
-      value = value,
-      count = count,
-      edge_ends = round(sum(count * value))
-    )
-  })
-  edge_ends <- vapply(degree_tables, `[[`, numeric(1), "edge_ends")
-
-  # Observed degree pools for the fallback draws (seeds, and recruits whose
-  # group's table has no positive mass): size-biased draw from the group's
-  # observed degrees, or from all observed degrees if the group is empty.
-  observed_pool <- lapply(seq_len(n_groups), function(g) {
-    pool <- degree[group_index == g]
-    if (length(pool) == 0) degree else pool
-  })
-
-  # Parametric seed redraw for one replicate: groups iid from y_hat,
-  # degrees a PERSON draw from the group's fitted degree table (counts,
-  # not counts * value), size-biased observed-pool fallback for a drawn
-  # group with no table mass.
-  if (seed_parametric) {
-    draw_seed_parametric <- function() {
-      drawn_group <- sample.int(n_groups, n_seed_slots, replace = TRUE,
-                                prob = y_hat)
-      drawn_degree <- vapply(drawn_group, function(g) {
-        counts <- degree_tables[[g]]$count
-        if (any(counts > 0)) {
-          degree_tables[[g]]$value[sample.int(length(counts), 1,
-                                              prob = counts)]
-        } else {
-          pool <- observed_pool[[g]]
-          pool[sample.int(length(pool), 1, prob = pool)]
-        }
-      }, numeric(1))
-      list(group = drawn_group, degree = drawn_degree)
-    }
-  }
-
-  draw_replicate <- function() {
-    running_count <- lapply(degree_tables, `[[`, "count")
-    sampled_edge_ends <- numeric(n_groups)
-    boot_group <- integer(n)
-    boot_degree <- numeric(n)
-
-    # TODO(remove-rds-compat): the "yhat" branch exists only for
-    # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
-    # when that contract is retired.
-    if (seed_parametric) {
-      drawn_seeds <- draw_seed_parametric()
-      boot_group[seed_rows] <- drawn_seeds$group
-      boot_degree[seed_rows] <- drawn_seeds$degree
-      if (seed_depletion && !small_fraction) {
-        for (s in seed_rows) {
-          g <- boot_group[s]
-          index <- match(boot_degree[s], degree_tables[[g]]$value)
-          if (!is.na(index)) {
-            running_count[[g]][index] <-
-              max(0, running_count[[g]][index] - 1)
-            sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
-          }
-        }
-      }
-    } else {
-      boot_group[seed_rows] <- if (seed_groups == "observed") {
-        group_index[seed_rows]
-      } else {
-        sample.int(n_groups, length(seed_rows), replace = TRUE,
-                   prob = y_hat)
-      }
-      for (s in seed_rows) {
-        pool <- observed_pool[[boot_group[s]]]
-        boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
-        # TODO(remove-rds-compat): make seed depletion unconditional (drop
-        # the flag) when the RDS-compatibility contract is retired;
-        # seed_depletion = FALSE exists only to reproduce RDS's generator.
-        if (seed_depletion && !small_fraction) {
-          g <- boot_group[s]
-          index <- match(boot_degree[s], degree_tables[[g]]$value)
-          if (!is.na(index)) {
-            running_count[[g]][index] <-
-              max(0, running_count[[g]][index] - 1)
-            sampled_edge_ends[g] <- sampled_edge_ends[g] + boot_degree[s]
-          }
-        }
-      }
-    }
-
-    for (i in recruit_rows) {
-      from <- boot_group[recruiter_index[i]]
-      transition_prob <- if (small_fraction) {
-        theta[from, ]
-      } else {
-        pmax(0, theta[from, ] * (edge_ends - sampled_edge_ends) / edge_ends)
-      }
-      transition_prob[!is.finite(transition_prob)] <- 0
-      if (!any(transition_prob > 0)) {
-        # QUIRK (bit-identity): the original calls sample.int here and lets
-        # it error ("too few positive probabilities"), which consumes no
-        # RNG; the enclosing retry redraws the replicate. Same effect,
-        # stated explicitly.
-        return(NULL)
-      }
-      to <- boot_group[i] <- sample.int(n_groups, 1, prob = transition_prob)
-
-      draw_weight <- running_count[[to]] * degree_tables[[to]]$value
-      if (any(draw_weight > 0)) {
-        index <- sample.int(length(draw_weight), 1, prob = draw_weight)
-        boot_degree[i] <- degree_tables[[to]]$value[index]
-        if (!small_fraction) {
-          running_count[[to]][index] <-
-            max(0, running_count[[to]][index] - 1)
-          sampled_edge_ends[to] <- sampled_edge_ends[to] + boot_degree[i]
-        }
-      } else {
-        pool <- observed_pool[[to]]
-        boot_degree[i] <- pool[sample.int(length(pool), 1, prob = pool)]
-        if (!small_fraction) {
-          # QUIRK (bit-identity): after this fallback draw the original
-          # crashes on its depletion bookkeeping (a data.frame index-by-
-          # try-error bug), so the replicate aborts -- but only AFTER the
-          # fallback consumed one draw. Reproduce: bank the draw, then
-          # abort.
-          return(NULL)
-        }
-      }
-    }
-
-    replicate_frame <- data.frame(
-      id = subject_id,
-      recruiter_id = recruiter_id,
-      degree = boot_degree,
-      outcome = factor(group_levels[boot_group], levels = group_levels)
-    )
-    replicate_frame <- .apply_reconstruction(replicate_frame)
-    if (seed_parametric) {
-      replicate_frame$seed_weights <- seed_slot_weights_full
-    }
-    replicate_frame
-  }
-
-  # Compiled engine: flatten the per-group tables and pools once, and
-  # assemble each replicate's data.frame without the data.frame()/factor()
-  # scanners (the components are valid by construction).
-  draw <- if (engine == "cpp") {
-    table_offset <- c(0L, cumsum(lengths(lapply(degree_tables, `[[`,
-                                                "value"))))
-    table_value <- as.numeric(unlist(lapply(degree_tables, `[[`, "value")))
-    table_count <- as.numeric(unlist(lapply(degree_tables, `[[`, "count")))
-    pool_offset <- c(0L, cumsum(lengths(observed_pool)))
-    pool_value <- as.numeric(unlist(observed_pool))
-    pool_cumweight <- as.numeric(unlist(lapply(observed_pool, cumsum)))
-    recruiter_ref <- recruiter_index
-    recruiter_ref[seed_rows] <- 0L
-    seed_fixed_group <- integer(n)
-    if (seed_groups == "observed") {
-      seed_fixed_group[seed_rows] <- group_index[seed_rows]
-    }
-    seed_fixed_degree <- numeric(n)
-    replicate_row_names <- c(NA_integer_, -n)
-    function() {
-      if (seed_parametric) {
-        # The seed draw uses R's sample.int, the tree draw R's unif_rand
-        # stream inside C++; both consume the same RNG sequentially, so
-        # set.seed reproduces replicates as before.
-        drawn_seeds <- draw_seed_parametric()
-        seed_fixed_group[seed_rows] <- drawn_seeds$group
-        seed_fixed_degree[seed_rows] <- drawn_seeds$degree
-      }
-      drawn <- hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value,
-                                 table_count, table_offset, pool_value,
-                                 pool_cumweight, pool_offset, recruiter_ref,
-                                 seed_fixed_group, seed_fixed_degree,
-                                 small_fraction, seed_depletion)
-      if (is.null(drawn)) {
-        return(NULL)
-      }
-      columns <- list(
-        id = subject_id,
-        recruiter_id = recruiter_id,
-        degree = drawn$degree,
-        outcome = structure(drawn$group, levels = group_levels,
-                            class = "factor")
-      )
-      if (seed_parametric) {
-        columns$seed_weights <- seed_slot_weights_full
-      }
-      .apply_reconstruction(structure(
-        columns,
-        class = "data.frame",
-        row.names = replicate_row_names
-      ))
-    }
-  } else {
-    draw_replicate
-  }
-
-  # One replicate, including the redraw loop. Returns its own retry count so
-  # the total can be accumulated identically whether or not the replicates
-  # ran in separate processes.
-  run_replicate <- function(j) {
-    outcome_box <- NULL
-    last_error <- NULL
-    local_retries <- 0L
-    for (attempt in seq_len(max_retries)) {
-      drawn <- draw()
-      if (is.null(drawn)) {
-        local_retries <- local_retries + 1L
-        next
-      }
-      # The original applies fun inside the retried block, so a failing fun
-      # also triggers a redraw (with the failed attempt's RNG consumed).
-      # fun's value rides in a box so a legitimate NULL return is kept.
-      outcome_box <- tryCatch(list(value = fun(drawn)), error = function(e) {
-        last_error <<- e
-        NULL
-      })
-      if (!is.null(outcome_box)) {
-        break
-      }
-      local_retries <- local_retries + 1L
-    }
-    if (is.null(outcome_box)) {
-      if (!is.null(last_error)) {
-        stop(last_error)
-      }
-      stop(
-        "rds_bootstrap: replicate failed after ", max_retries,
-        " attempts (a reachable group has no degree mass to draw from)"
-      )
-    }
-    list(value = outcome_box$value, retries = local_retries)
-  }
-
-  use_parallel <- isTRUE(parallel) && n_samples > 1L
-  if (use_parallel && .Platform$OS.type == "windows") {
-    warning("rds_bootstrap: parallel = TRUE forks, which Windows does not ",
-            "support; running serially.", call. = FALSE)
-    use_parallel <- FALSE
-  }
-  if (use_parallel) {
-    ncores <- suppressWarnings(as.integer(ncores)[1])
-    if (is.na(ncores)) {
-      ncores <- 1L
-    }
-    ncores <- max(1L, min(ncores, n_samples))
-    use_parallel <- ncores > 1L
-  }
-
-  if (use_parallel) {
-    # Forked workers each get their own RNG stream, so replicates cannot
-    # match a serial run's, and only L'Ecuyer-CMRG makes the parallel run
-    # itself reproducible. Neither warned about nor switched here: changing
-    # RNGkind() would silently discard the seed the caller just set, and the
-    # requirement is documented on the `parallel` argument instead.
-    #
-    # mclapply warns "all scheduled cores encountered errors in user code"
-    # before returning the try-errors; that is re-raised as the underlying
-    # condition immediately below, so muting the duplicate keeps warnings
-    # from `fun` itself visible.
-    raw <- withCallingHandlers(
-      parallel::mclapply(seq_len(n_samples), run_replicate,
-                         mc.cores = ncores),
-      warning = function(w) {
-        if (grepl("scheduled core", conditionMessage(w), fixed = TRUE)) {
-          invokeRestart("muffleWarning")
-        }
-      }
-    )
-    failed <- vapply(raw, inherits, logical(1), "try-error")
-    if (any(failed)) {
-      condition <- attr(raw[[which(failed)[1]]], "condition")
-      if (is.null(condition)) {
-        stop("rds_bootstrap: a parallel replicate failed: ",
-             as.character(raw[[which(failed)[1]]]), call. = FALSE)
-      }
-      stop(condition)
-    }
-  } else {
-    raw <- lapply(seq_len(n_samples), run_replicate)
-  }
-
-  results <- lapply(raw, `[[`, "value")
-  attr(results, "retries") <- sum(vapply(raw, `[[`, integer(1), "retries"))
-  if (!is.null(recon_tab)) {
-    # How often a replicate unit landed in a (group, degree) cell that was
-    # never observed and had to fall back to the group-marginal pool. A high
-    # rate means the bins or groups are too fine for the degree support.
-    attr(results, "reconstruction_fallbacks") <- recon_fallbacks
-  }
-  results
+  tab <- cbind(estimate = x$estimate, se = x$se, lower = x$ci[, 1],
+               upper = x$ci[, 2], deff = x$deff, n_eff = x$n_eff)
+  rownames(tab) <- names(x$estimate) %||% "mean"
+  cat(sprintf("  %d bootstrap replicates", x$n_samples))
+  if (!is.null(x$n_unconverged) && x$n_unconverged)
+    cat(sprintf("  (%d did not converge)", x$n_unconverged))
+  cat("\n\n")
+  print(round(tab, 4))
+  cat("\nIntervals are estimate +/- 1.96 se. deff is bootstrap variance over",
+      "\nthe SRS variance at the same n; n_eff is n / deff.\n")
+  invisible(x)
 }

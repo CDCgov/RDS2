@@ -81,6 +81,10 @@ a check on the inclusion-probability computation, not on the fit.}
 \item{n_at_floor}{number of classes clipped to their sample-count
 floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
 nonzero only near census).}
+\item{degrees, population_size, recipe}{the inputs and settings this fit
+was produced under. \code{\link[=ss_estimate]{ss_estimate()}} reads them, so that bootstrapping
+refits the same estimator on each replicate rather than a
+default-configured one.}
 }
 \description{
 Solves Gile's SS estimating equation

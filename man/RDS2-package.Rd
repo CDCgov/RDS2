@@ -6,7 +6,7 @@
 \alias{RDS2-package}
 \title{RDS2: Estimation for Respondent-Driven Sampling}
 \description{
-Prevalence estimation, weighting and variance estimation for respondent-driven sampling (RDS) studies, built on the homophily configuration graph (HCG) model. Provides a finite-population HCG estimator that alternates a reversible transition-matrix fit with a per-group successive-sampling degree fit, its small-sample-fraction closed form, sample weights, and a parametric bootstrap that holds the observed recruitment tree fixed.
+Prevalence estimation, weighting and variance estimation for respondent-driven sampling (RDS) studies, built on the homophily configuration graph (HCG) model. Provides a finite-population HCG estimator that alternates a reversible transition-matrix fit with a per-group successive-sampling degree fit, its small-sample-fraction closed form, the successive-sampling (Gile) estimator, sample weights, and a parametric bootstrap that holds the observed recruitment tree fixed. Bootstrap standard errors, confidence intervals and design effects; replicate weights for use with the 'survey' package; and pooling across disjoint samples.
 }
 \author{
 \strong{Maintainer}: Ian Fellows \email{ifellows@gmail.com}

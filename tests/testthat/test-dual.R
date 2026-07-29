@@ -550,7 +550,7 @@ check("T19 Euler identity: log-cell gradient sums to zero",
 # TODO(remove-rds-compat): T21/T22 test the RDS-compatibility settings
 # (engine = "r", seed_groups = "yhat", seed_depletion = FALSE) and are
 # removed together with those options.
-# T21/T22: rds_bootstrap is output-identical to RDS::HCG.bootstrap --
+# T21/T22: hcg_replicates is output-identical to RDS::HCG.bootstrap --
 # same fit + same seed => bit-identical bootstrap samples. T21 uses a
 # natural hcg.estimate fit (both small-fraction branches); T22 uses a
 # doctored fit that routes draws into an unobserved group, exercising the
@@ -564,8 +564,15 @@ t21_run <- function(d, N, sf, B, fit, seed, ref, allow_unidentified = FALSE) {
   set.seed(seed)
   # RDS-compatibility settings: the identity contract holds under these,
   # not under the defaults (observed seeds + seed depletion).
-  mine <- rds_bootstrap(boot_fit(list(theta = fit$theta, y_hat = fit$yhat,
-                                   weights = fit$weights), outcome = d$outcome, id = d$id, recruiter_id = d$recruiter_id, degree = d$degree, population_size = N, small_fraction = sf), n_samples = B, engine = "r", seed_groups = "yhat", seed_depletion = FALSE, allow_unidentified = allow_unidentified)
+  #
+  # rng = "stream" is part of that set. RDS draws all B replicates from one
+  # continuous RNG stream; RDS2 defaults to a seed per replicate so that a
+  # forked run reproduces a serial one (gap J). The DRAW LOGIC under test is
+  # untouched by that choice -- given an RNG state, replicate j is identical
+  # either way -- but where replicate j's state comes from is not, so
+  # reproducing a whole 25-replicate sequence needs the stream mode.
+  mine <- hcg_replicates(boot_fit(list(theta = fit$theta, y_hat = fit$yhat,
+                                   weights = fit$weights), outcome = d$outcome, id = d$id, recruiter_id = d$recruiter_id, degree = d$degree, population_size = N, small_fraction = sf), n_samples = B, engine = "r", seed_groups = "yhat", seed_depletion = FALSE, allow_unidentified = allow_unidentified, rng = "stream")
   sum(vapply(seq_len(B), function(j)
     identical(ref[[j]]$degree, unname(mine[[j]]$degree)) &&
     identical(ref[[j]]$outcome,
@@ -612,7 +619,7 @@ t24_fit <- list(theta = t21_fit$theta, y_hat = t21_fit$yhat,
                 weights = t21_fit$weights)
 t24_call <- function(engine, B, seed) {
   set.seed(seed)
-  rds_bootstrap(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = B, engine = engine)
+  hcg_replicates(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = B, engine = engine)
 }
 t24_a <- t24_call("cpp", 20, seed = 81)
 t24_b <- t24_call("cpp", 20, seed = 81)
@@ -627,7 +634,7 @@ check("T24 cpp bootstrap engine seed-reproducible and valid",
 t24_seed_rows <- which(t21_d$recruiter_id == "seed")
 t24_obs_ok <- all(vapply(c("cpp", "r"), function(eng) {
   set.seed(85)
-  boots <- rds_bootstrap(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = 10, engine = eng, seed_groups = "observed")
+  boots <- hcg_replicates(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = 10, engine = eng, seed_groups = "observed")
   all(vapply(boots, function(x)
     identical(as.character(x$outcome[t24_seed_rows]),
               as.character(t21_d$outcome[t24_seed_rows])), logical(1)))
@@ -716,7 +723,7 @@ check("T26 multistart recovers zero-in-column mode (m=2 corner)",
               t26_fit$y_hat[1], t26_warned))
 
 # ------------------------------------------------------------------
-# T27: rds_bootstrap refuses to manufacture uncertainty from
+# T27: hcg_replicates refuses to manufacture uncertainty from
 # unidentifiable fits: zero-in-column data (the T26 dataset) -> error;
 # allow_unidentified = TRUE overrides. (The former y_hat*N < n_g
 # impossibility refusal was removed by design.)
@@ -724,12 +731,12 @@ check("T26 multistart recovers zero-in-column mode (m=2 corner)",
 t27_fit <- list(theta = t26_fit$theta, y_hat = t26_fit$y_hat,
                 weights = rep(1, nrow(t26_d)))
 t27_a <- tryCatch({
-  rds_bootstrap(boot_fit(t27_fit, outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200), n_samples = 2)
+  hcg_replicates(boot_fit(t27_fit, outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200), n_samples = 2)
   "no error"
 }, error = function(e) conditionMessage(e))
 t27_c <- tryCatch({
   set.seed(271)
-  length(rds_bootstrap(boot_fit(t27_fit, outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200), n_samples = 2, allow_unidentified = TRUE))
+  length(hcg_replicates(boot_fit(t27_fit, outcome = t26_d$outcome, id = t26_d$id, recruiter_id = t26_d$recruiter_id, degree = t26_d$degree, population_size = 1200), n_samples = 2, allow_unidentified = TRUE))
 }, error = function(e) -1L)
 check("T27 bootstrap errors on unidentified fits",
       grepl("not identified", t27_a) && identical(t27_c, 2L),
@@ -767,12 +774,12 @@ t28_fit <- withCallingHandlers(
 t28_boot_fit <- list(theta = t28_fit$theta, y_hat = t28_fit$y_hat,
                      weights = rep(1, nrow(t28_d)))
 t28_err <- tryCatch({
-  rds_bootstrap(boot_fit(t28_boot_fit, outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, small_fraction = TRUE), n_samples = 2)
+  hcg_replicates(boot_fit(t28_boot_fit, outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, small_fraction = TRUE), n_samples = 2)
   "no error"
 }, error = function(e) conditionMessage(e))
 t28_override <- tryCatch({
   set.seed(281)
-  length(rds_bootstrap(boot_fit(t28_boot_fit, outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, small_fraction = TRUE), n_samples = 2, allow_unidentified = TRUE))
+  length(hcg_replicates(boot_fit(t28_boot_fit, outcome = t28_d$outcome, id = t28_d$id, recruiter_id = t28_d$recruiter_id, degree = t28_d$degree, population_size = 1e6, small_fraction = TRUE), n_samples = 2, allow_unidentified = TRUE))
 }, error = function(e) -1L)
 check("T28 dual degeneracy: estimator warns, bootstrap refuses",
       t28_warned && grepl("within themselves", t28_err) &&
@@ -1153,7 +1160,7 @@ t39_fit <- withCallingHandlers(
 t39_fit$weights <- rep(1, nrow(t39_d))
 t39_gof <- function(eng) {
   set.seed(392)
-  reps <- rds_bootstrap(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 250L, engine = eng)
+  reps <- hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 250L, engine = eng)
   drawn_groups <- unlist(lapply(reps, function(b)
     as.integer(b$outcome[t39_sp])))
   observed <- tabulate(drawn_groups, 2L)
@@ -1182,11 +1189,11 @@ check("T39 parametric seed redraw: groups ~ y_hat (GOF both engines)",
               t39_r$degree_ok, t39_cpp$degree_ok,
               t39_r$col_ok, t39_cpp$col_ok))
 t39_e1 <- tryCatch({
-  rds_bootstrap(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 2L, seed_groups = "yhat")
+  hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 2L, seed_groups = "yhat")
   ""
 }, error = function(e) conditionMessage(e))
 t39_e2 <- tryCatch({
-  rds_bootstrap(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_w_vals), n_samples = 2L)  # wrong length
+  hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_w_vals), n_samples = 2L)  # wrong length
   ""
 }, error = function(e) conditionMessage(e))
 check("T39 parametric seed redraw validation: yhat mode and length error",
@@ -1543,12 +1550,16 @@ check("T44 unseeded path is bit-identical",
                                                c(5, 6, 7))$flow),
       "flow matrices identical")
 
-# ---- T45: rds_bootstrap(parallel = , ncores = ). The serial default must
-# be untouched (every bit-identity contract above depends on it), and the
-# forked path must be reproducible under L'Ecuyer-CMRG, accumulate retries,
-# and re-raise a replicate's error as the original condition rather than
-# mclapply's try-error wrapper. Forking is unavailable on Windows, where
-# the option falls back to serial.
+# ---- T45: hcg_replicates(parallel = , ncores = ). Phase 3 made `parallel`
+# and `ncores` PURE PERFORMANCE KNOBS: per-replicate seeds are drawn once in
+# the parent, so slot j's RNG state is a property of j and not of which
+# worker picked it up. The contract is therefore stronger than it was --
+# same seed, same replicates, whatever `parallel` and `ncores` say -- and it
+# holds under the caller's own generator with no RNGkind() call anywhere.
+# Also checked: retries accumulate across workers, a replicate's error is
+# re-raised as the original condition rather than mclapply's try-error
+# wrapper, and the session RNG is left in one state by both paths.
+# Forking is unavailable on Windows, where the option falls back to serial.
 set.seed(4501)
 t45_sim <- simulate_hcg_m(c(700, 500), list(3:9, 3:9), 0.4, 260L, 40L)
 t45_d <- t45_sim$data
@@ -1561,39 +1572,56 @@ t45_boot_fit <- boot_fit(t45_fit, outcome = t45_d$outcome, id = t45_d$id,
                          degree = t45_d$degree, population_size = 1200,
                          small_fraction = TRUE)
 t45_boot <- function(fun = function(b) mean(b$degree), ...)
-  rds_bootstrap(t45_boot_fit, n_samples = 24L, fun = fun, ...)
+  hcg_replicates(t45_boot_fit, n_samples = 24L, fun = fun, ...)
 
+t45_kind_before <- RNGkind()
 set.seed(451); t45_default <- t45_boot()
 set.seed(451); t45_serial <- t45_boot(parallel = FALSE)
-check("T45 parallel = FALSE leaves the serial path bit-identical",
+set.seed(452); t45_other <- t45_boot()
+check("T45 the serial path is reproducible from the caller's seed alone",
       identical(t45_default, t45_serial) &&
+        !identical(t45_default, t45_other) &&
         identical(attr(t45_default, "retries"), attr(t45_serial, "retries")),
       sprintf("%d replicates, retries %d", length(t45_default),
               attr(t45_default, "retries")))
+
+# The RNG state must be left in ONE place regardless of path, and the
+# generator kind must be exactly what the caller had. A forked worker cannot
+# write back, so the serial path restores rather than accumulating.
+set.seed(451); t45_boot(); t45_state_serial <- .Random.seed
+check("T45 the generator kind is untouched",
+      identical(RNGkind(), t45_kind_before),
+      paste(RNGkind(), collapse = ", "))
 
 if (.Platform$OS.type == "windows") {
   check("T45 parallel path (skipped: no fork on Windows)", TRUE, "skipped")
 } else {
   # 2 cores, not 3: R CMD check --as-cran sets _R_CHECK_LIMIT_CORES_, and
   # parallel::mclapply refuses to spawn more than 2 under it. Two forks
-  # still exercise the parallel path, the L'Ecuyer stream split and the
-  # error-propagation contract.
+  # still exercise the parallel path and the error-propagation contract.
   t45_ncores <- 2L
-  t45_kind <- RNGkind("L'Ecuyer-CMRG")
-  set.seed(452); t45_p1 <- t45_boot(parallel = TRUE, ncores = t45_ncores)
-  set.seed(452); t45_p2 <- t45_boot(parallel = TRUE, ncores = t45_ncores)
+  set.seed(451); t45_p1 <- t45_boot(parallel = TRUE, ncores = t45_ncores)
+  set.seed(451); t45_p2 <- t45_boot(parallel = TRUE, ncores = 1L)
   set.seed(453); t45_p3 <- t45_boot(parallel = TRUE, ncores = t45_ncores)
+  set.seed(451); t45_boot(parallel = TRUE, ncores = t45_ncores)
+  t45_state_parallel <- .Random.seed
   t45_err <- tryCatch({
     t45_boot(parallel = TRUE, ncores = t45_ncores, fun = function(b) stop("t45 boom"))
     "no error"
   }, error = function(e) conditionMessage(e))
-  RNGkind(t45_kind[1], t45_kind[2], t45_kind[3])
-  check("T45 parallel bootstrap: right shape, reproducible, errors propagate",
+  # THE gap J assertion: same seed, same answer, whatever parallel/ncores say.
+  check("T45 parallel and serial runs are bit-identical from the same seed",
+        identical(t45_p1, t45_serial) && identical(t45_p2, t45_serial) &&
+          !identical(t45_p1, t45_p3),
+        sprintf("parallel==serial %s; ncores-invariant %s; seed still matters %s",
+                identical(t45_p1, t45_serial), identical(t45_p2, t45_serial),
+                !identical(t45_p1, t45_p3)))
+  check("T45 both paths leave the RNG in the same state",
+        identical(t45_state_serial, t45_state_parallel) &&
+          identical(RNGkind(), t45_kind_before))
+  check("T45 parallel bootstrap: right shape, errors propagate",
         length(t45_p1) == 24L && all(is.finite(unlist(t45_p1))) &&
-          identical(t45_p1, t45_p2) && !identical(t45_p1, t45_p3) &&
           identical(attr(t45_p1, "retries"), 0L) &&
           identical(t45_err, "t45 boom"),
-        sprintf("same seed reproduces %s; different seed differs %s; error %s",
-                identical(t45_p1, t45_p2), !identical(t45_p1, t45_p3),
-                t45_err))
+        sprintf("error %s", t45_err))
 }

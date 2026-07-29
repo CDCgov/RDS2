@@ -1,0 +1,371 @@
+# The user-level bootstrap: rds_bootstrap() and its methods.
+#
+# The property that matters most here is not any single number but that the
+# bootstrap recomputes THE SAME estimator the point estimate used. A bootstrap
+# of a different quantity produces a plausible interval around the wrong
+# centre and looks entirely healthy, so several tests below check the centring
+# rather than only the spread.
+
+data(rdsmadrona, package = "RDS2")
+
+bs_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona,
+                                     population_size = 1000, ...)
+
+# One shared bootstrap; the individual tests are cheap, the fitting is not.
+set.seed(11)
+bs_e <- rds_bootstrap(bs_est(), n_samples = 30)
+
+# ---- shape -----------------------------------------------------------------
+
+test_that("rds_bootstrap returns the estimate with the interval attached", {
+  expect_s3_class(bs_e, "rds_estimate")
+  expect_equal(bs_e$n_samples, 30L)
+  expect_length(bs_e$se, length(bs_e$estimate))
+  expect_equal(dim(bs_e$ci), c(length(bs_e$estimate), 2L))
+  expect_equal(dim(bs_e$replicates), c(30L, length(bs_e$estimate)))
+  expect_equal(colnames(bs_e$replicates), names(bs_e$estimate))
+})
+
+test_that("the point estimate is untouched by bootstrapping", {
+  expect_identical(bs_e$estimate, bs_est()$estimate)
+})
+
+test_that("the interval is exactly estimate +/- 1.96 se", {
+  expect_equal(unname(bs_e$ci[, 1]), unname(bs_e$estimate - 1.96 * bs_e$se))
+  expect_equal(unname(bs_e$ci[, 2]), unname(bs_e$estimate + 1.96 * bs_e$se))
+})
+
+test_that("se is the standard deviation of the replicates", {
+  expect_equal(unname(bs_e$se),
+               unname(apply(bs_e$replicates, 2, sd)))
+})
+
+test_that("replicates are proportions summing to one in each row", {
+  expect_equal(unname(rowSums(bs_e$replicates)), rep(1, 30), tolerance = 1e-8)
+  expect_true(all(bs_e$replicates >= 0))
+})
+
+test_that("$replicates is returned but not printed", {
+  out <- paste(capture.output(print(bs_e)), collapse = "\n")
+  expect_false(grepl("replicates\\[", out))
+  # 30 rows of raw draws would be unmistakable in the output
+  expect_lt(length(capture.output(print(bs_e))), 20)
+  expect_true(grepl("30 bootstrap replicates", out))
+  expect_false(is.null(bs_e$replicates))
+})
+
+# ---- centring: the property a wrong `fun` would break ----------------------
+
+test_that("the bootstrap distribution is centred near the point estimate", {
+  # Not AT it -- replicates are drawn from the fitted population, so they
+  # centre on E[estimator | fitted population], which the docs describe. But a
+  # `fun` computing the wrong quantity lands far outside, which is the failure
+  # this catches: the unweighted sample proportion of disease is 0.244 against
+  # a weighted 0.192, some 4 se away.
+  gap <- abs(mean(bs_e$replicates[, "1"]) - bs_e$estimate[["1"]])
+  expect_lt(gap, 3 * bs_e$se[["1"]])
+})
+
+test_that("a replicate estimate is a weighted, not an unweighted, quantity", {
+  unweighted <- mean(rdsmadrona$disease == 1)
+  expect_gt(abs(mean(bs_e$replicates[, "1"]) - unweighted),
+            2 * bs_e$se[["1"]])
+})
+
+# ---- design effect ---------------------------------------------------------
+
+test_that("deff is finite, positive, and carries the finite-population correction", {
+  expect_true(all(is.finite(bs_e$deff)))
+  expect_true(all(bs_e$deff > 0))
+  # n/N = 0.5 here, so an uncorrected reference would report ~half the deff.
+  n <- bs_e$n - bs_e$n_excluded
+  p <- bs_e$estimate[["1"]]
+  srs_uncorrected <- p * (1 - p) / n
+  # The exact SRSWOR factor (N - n)/(N - 1), which is what
+  # studies/bootstrap tabulates deff against -- not the (1 - n/N)
+  # approximation, so the two are directly comparable.
+  expect_equal(unname(bs_e$deff[["1"]]),
+               bs_e$se[["1"]]^2 / (srs_uncorrected * (1000 - n) / (1000 - 1)))
+})
+
+test_that("at f = 0.5 the bootstrap se matches the SRSWOR se, not the SRSWR one", {
+  # The worked example pinned. rdsmadrona is a 500-of-1000 sample, so the
+  # finite-population correction is exactly 0.5 and dominates any design
+  # effect: the bootstrap se lands within a percent of the SRSWOR se, and the
+  # uncorrected comparison would report ~0.49 -- an RDS sample apparently
+  # twice as precise as an SRS. This asserts the reference, not the
+  # bootstrap, whose calibration is established in studies/bootstrap.
+  n <- bs_e$n - bs_e$n_excluded
+  p <- bs_e$estimate[["1"]]
+  srswor_se <- sqrt(p * (1 - p) / n * (1000 - n) / (1000 - 1))
+  expect_equal(unname(bs_e$se[["1"]]), srswor_se, tolerance = 0.10)
+  expect_lt(bs_e$se[["1"]]^2 / (p * (1 - p) / n), 0.6)   # the uncorrected view
+})
+
+test_that("deff rises as the sampling fraction falls", {
+  set.seed(12); small <- rds_bootstrap(
+    rds_estimate(factor(disease), data = rdsmadrona, population_size = 1e6),
+    n_samples = 30)
+  expect_gt(small$deff[["1"]], bs_e$deff[["1"]])
+})
+
+# ---- confint / summary -----------------------------------------------------
+
+test_that("confint at the default level reproduces $ci", {
+  ci <- confint(bs_e)
+  expect_equal(unname(ci), unname(bs_e$ci), tolerance = 1e-3)
+  expect_equal(rownames(ci), names(bs_e$estimate))
+})
+
+test_that("confint honours `level` and `parm`", {
+  wide <- confint(bs_e, level = 0.99)
+  narrow <- confint(bs_e, level = 0.80)
+  expect_true(all(wide[, 1] < narrow[, 1]))
+  expect_true(all(wide[, 2] > narrow[, 2]))
+  expect_equal(nrow(confint(bs_e, parm = "1")), 1L)
+})
+
+test_that("confint refuses before a bootstrap has been run", {
+  expect_error(confint(bs_est()), "no standard error yet")
+  expect_error(confint(bs_est()), "rds_bootstrap")
+})
+
+test_that("summary reports deff and effective n", {
+  s <- summary(bs_e)
+  expect_s3_class(s, "summary.rds_estimate")
+  expect_equal(unname(s$n_eff), unname((bs_e$n - bs_e$n_excluded) / bs_e$deff))
+  expect_true(grepl("deff", paste(capture.output(print(s)), collapse = " ")))
+})
+
+test_that("summary works on an estimate with no bootstrap", {
+  s <- summary(bs_est())
+  expect_null(s$se)
+  expect_true(grepl("no confidence interval",
+                    paste(capture.output(print(s)), collapse = " ")))
+})
+
+# ---- reproducibility (gap J) -----------------------------------------------
+
+test_that("parallel and serial bootstraps agree bit-for-bit", {
+  skip_on_os("windows")
+  e <- bs_est()
+  set.seed(77); a <- rds_bootstrap(e, n_samples = 6)
+  set.seed(77); b <- rds_bootstrap(e, n_samples = 6, parallel = TRUE,
+                                   ncores = 2L)
+  expect_identical(a$replicates, b$replicates)
+  expect_identical(a$se, b$se)
+})
+
+test_that("a different seed gives different replicates", {
+  e <- bs_est()
+  set.seed(77); a <- rds_bootstrap(e, n_samples = 6)
+  set.seed(78); b <- rds_bootstrap(e, n_samples = 6)
+  expect_false(identical(a$replicates, b$replicates))
+})
+
+# ---- the generating model --------------------------------------------------
+
+test_that("there is no user-facing choice of generating model", {
+  # Deliberate: generating under a variable other than the estimand does not
+  # measure the estimand's variance more precisely, it measures a different
+  # quantity. hcg_replicates() is the escape hatch for methods work.
+  expect_false("generator" %in% names(formals(rds_bootstrap.rds_estimate)))
+  expect_false("generator" %in% names(formals(rds_replicate_weights)))
+  expect_error(rds_bootstrap(bs_est(), n_samples = 2, generator = bs_est()$fit),
+               "unrecognized argument")
+})
+
+test_that("an HCG estimate bootstraps from its own fit, not a refit", {
+  e <- bs_est()
+  gen <- RDS2:::.bootstrap_generator(e)
+  expect_identical(gen, e$fit)
+})
+
+test_that("hcg_params configures the fit the SS path constructs", {
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  e <- ss_estimate(todiseased, ss, data = rdsmadrona)
+  a <- RDS2:::.bootstrap_generator(e)
+  b <- RDS2:::.bootstrap_generator(e, list(breaks = 4))
+  # A continuous estimand is binned to fit; 4 bins is a different model from 2.
+  expect_equal(length(a$y_hat), 2L)
+  expect_equal(length(b$y_hat), 4L)
+})
+
+test_that("hcg_params is inert where the fit is inherited rather than built", {
+  # An rds_estimate already carries the HCG it was computed from, and that
+  # must be the fit replicates come from -- honouring hcg_params here would
+  # generate from a different model than the point estimate used.
+  e <- bs_est()
+  expect_identical(RDS2:::.bootstrap_generator(e, list(breaks = 4)), e$fit)
+})
+
+test_that("hcg_params rejects unknown or unnamed entries", {
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  e <- ss_estimate(todiseased, ss, data = rdsmadrona)
+  expect_error(RDS2:::.bootstrap_generator(e, list(brekas = 4)),
+               "unrecognized name")
+  expect_error(RDS2:::.bootstrap_generator(e, list(4)), "named list")
+})
+
+# ---- input validation ------------------------------------------------------
+
+test_that("rds_bootstrap on a fit redirects to the right two functions", {
+  f <- bs_est()$fit
+  expect_error(rds_bootstrap(f, n_samples = 2), "takes an ESTIMATE")
+  expect_error(rds_bootstrap(f, n_samples = 2), "hcg_replicates")
+})
+
+test_that("rds_bootstrap on an unrelated object errors informatively", {
+  expect_error(rds_bootstrap(data.frame(x = 1), n_samples = 2),
+               "no method")
+})
+
+test_that("n_samples below 2 is refused", {
+  expect_error(rds_bootstrap(bs_est(), n_samples = 1), "at least 2")
+})
+
+test_that("misspelled pass-through options are still caught", {
+  expect_error(rds_bootstrap(bs_est(), n_samples = 2, engin = "r"),
+               "unrecognized argument")
+})
+
+# ---- continuous outcomes ---------------------------------------------------
+
+test_that("a continuous outcome bootstraps to a scalar interval", {
+  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  set.seed(31); e <- rds_bootstrap(e, n_samples = 20)
+  expect_equal(dim(e$replicates), c(20L, 1L))
+  expect_length(e$se, 1L)
+  expect_equal(rownames(e$ci), "mean")
+  expect_lt(abs(mean(e$replicates) - e$estimate), 4 * e$se)
+  # replicates carry raw values, so the spread is of a mean, not of a bin share
+  expect_gt(mean(e$replicates), 1)
+})
+
+# ---- missing data travels into the replicates ------------------------------
+
+test_that("excluded subjects stay excluded when the estimator is recomputed", {
+  d <- rdsmadrona
+  set.seed(41)
+  d$disease[sample.int(nrow(d), 50)] <- NA
+  e <- rds_estimate(factor(disease), data = d, population_size = 1000)
+  expect_equal(e$n_excluded, 50L)
+  set.seed(42); e <- rds_bootstrap(e, n_samples = 10)
+  # The reserved level must never reach the reported estimate, in the point
+  # estimate or in any replicate.
+  expect_false(RDS2:::.rds_excluded %in% colnames(e$replicates))
+  expect_equal(unname(rowSums(e$replicates)), rep(1, 10), tolerance = 1e-8)
+})
+
+test_that("subset exclusions survive into the replicates too", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona,
+                    population_size = 1000, subset = rdsmadrona$degree > 2)
+  expect_gt(e$n_excluded, 0)
+  set.seed(43); e <- rds_bootstrap(e, n_samples = 10)
+  expect_false(RDS2:::.rds_excluded %in% colnames(e$replicates))
+  expect_equal(unname(rowSums(e$replicates)), rep(1, 10), tolerance = 1e-8)
+})
+
+# ---- internals -------------------------------------------------------------
+
+test_that(".replicate_estimator rebuilds the configured estimator", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  f <- RDS2:::.replicate_estimator(e)
+  # Feed it the observed data back, shaped as a replicate: it must reproduce
+  # the point estimate exactly.
+  fd <- e$fit$data
+  b <- data.frame(id = fd$id, recruiter_id = fd$recruiter_id,
+                  degree = fd$degree, stringsAsFactors = FALSE)
+  b$outcome <- fd$outcome_original
+  expect_equal(f(b)$estimate, e$estimate)
+})
+
+test_that("the estimate carries estimand and degrees in the user's row order", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  expect_equal(as.character(e$estimand), as.character(rdsmadrona$disease))
+  expect_equal(e$degrees, rdsmadrona$degree)
+  expect_equal(e$ids, as.character(rdsmadrona$id))
+})
+
+test_that("a permuted input carries the same estimand on the same subjects", {
+  set.seed(5); perm <- sample.int(nrow(rdsmadrona))
+  d2 <- rdsmadrona[perm, ]
+  e2 <- rds_estimate(factor(disease), data = d2, population_size = 1000)
+  expect_equal(as.character(e2$estimand), as.character(d2$disease))
+  expect_equal(e2$degrees, d2$degree)
+})
+
+test_that("exclusion is folded into the estimand's VALUE, not kept beside it", {
+  d <- rdsmadrona
+  set.seed(6); miss <- sample.int(nrow(d), 30); d$todiseased[miss] <- NA
+  cont <- rds_estimate(todiseased, data = d, population_size = 1000)
+  expect_true(all(is.na(cont$estimand[miss])))
+  # subset exclusions too, though those have a non-NA raw value
+  sub <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000,
+                      subset = rdsmadrona$degree > 2)
+  expect_true(all(is.na(sub$estimand[rdsmadrona$degree <= 2])))
+  # categorical: the reserved level rather than NA
+  cat_e <- rds_estimate(factor(disease), data = rdsmadrona,
+                        population_size = 1000,
+                        subset = rdsmadrona$degree > 2)
+  expect_true(all(as.character(cat_e$estimand)[rdsmadrona$degree <= 2] ==
+                  RDS2:::.rds_excluded))
+})
+
+test_that(".estimand_with_exclusion is what the fit records for replicates", {
+  # The two must agree or replicate weights would attribute against a
+  # different key from the one replicates carry.
+  e <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)
+  recorded <- e$fit$data$outcome_original          # sorted order
+  expect_equal(recorded, e$estimand[e$order])
+})
+
+test_that(".attach_bootstrap fills unsampled groups with zero, not NA", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  reps <- list(list(est = c("0" = 0.8, "1" = 0.2), converged = TRUE),
+               list(est = c("0" = 1.0), converged = TRUE))
+  out <- RDS2:::.attach_bootstrap(e, reps, 2L)
+  expect_equal(unname(out$replicates[2, ]), c(1, 0))
+  expect_false(anyNA(out$replicates))
+})
+
+test_that(".attach_bootstrap rejects a group the estimate does not have", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  reps <- list(list(est = c("0" = 0.5, "9" = 0.5), converged = TRUE),
+               list(est = c("0" = 1.0), converged = TRUE))
+  expect_error(RDS2:::.attach_bootstrap(e, reps, 2L), "should be impossible")
+})
+
+test_that(".attach_bootstrap warns once when replicates did not converge", {
+  e <- rds_estimate(factor(disease), data = rdsmadrona, population_size = 1000)
+  reps <- list(list(est = c("0" = 0.8, "1" = 0.2), converged = FALSE),
+               list(est = c("0" = 0.8, "1" = 0.2), converged = TRUE))
+  expect_warning(out <- RDS2:::.attach_bootstrap(e, reps, 2L),
+                 "1 of 2 bootstrap replicates did not converge")
+  expect_equal(out$n_unconverged, 1L)
+})
+
+# ---- column-name consistency -----------------------------------------------
+
+test_that("fit$data, replicate frames and the argument names all agree", {
+  # These used to disagree: fit$data carried `subject_id` while replicates
+  # carried `id`, so any `fun` that refitted had to rename first -- silently,
+  # since a missing column just falls through to whatever the caller's frame
+  # happens to hold. One vocabulary now, and it is the user-facing one.
+  fit <- bs_est()$fit
+  rep1 <- hcg_replicates(fit, n_samples = 1, fun = identity)[[1]]
+  want <- c("id", "recruiter_id", "degree", "outcome")
+  expect_true(all(want %in% names(fit$data)))
+  expect_true(all(want %in% names(rep1)))
+  expect_false("subject_id" %in% names(fit$data))
+  expect_true(all(c("id", "recruiter_id", "degree") %in%
+                  names(formals(rds_estimate))))
+})
+
+test_that("a replicate can be refitted with no renaming at all", {
+  fit <- bs_est()$fit
+  b <- hcg_replicates(fit, n_samples = 1, fun = identity)[[1]]
+  e <- rds_estimate(b$outcome, b$id, b$recruiter_id, b$degree,
+                    time = seq_len(nrow(b)), population_size = 1000)
+  expect_equal(sum(e$estimate), 1)
+})

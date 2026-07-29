@@ -37,7 +37,12 @@ wtd_mean <- function(x, weights = NULL) {
     ok <- !is.na(f) & !is.na(weights)
     tot <- tapply(weights[ok], f[ok], sum)
     tot[is.na(tot)] <- 0
-    return(tot / sum(tot))
+    # as.numeric() strips tapply's 1-d array dim. Without it the result is an
+    # array rather than a plain named vector, which prints identically but
+    # propagates a `dim` through every downstream arithmetic -- the bootstrap's
+    # `estimate - 1.96 * se` would come back as a 1-d array and stop matching
+    # the interval matrix it is compared against.
+    return(stats::setNames(as.numeric(tot) / sum(tot), names(tot)))
   }
   p <- .wtd_prep(x, weights)
   if (!length(p$x)) return(NA_real_)

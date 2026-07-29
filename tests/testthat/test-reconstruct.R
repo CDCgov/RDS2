@@ -68,7 +68,7 @@ test_that(".recon_draw preserves type for factors as well as numerics", {
 
 test_that("a replicate carries raw continuous values, not bin labels", {
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  r <- rds_bootstrap(fit = e$fit, n_samples = 1, fun = identity)[[1]]
+  r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity)[[1]]
   expect_true(is.numeric(r$outcome))
   expect_true(all(r$outcome %in% d$todiseased))
   expect_gt(length(unique(r$outcome)), 2)      # more than the 2 fitting bins
@@ -76,7 +76,7 @@ test_that("a replicate carries raw continuous values, not bin labels", {
 
 test_that("the fitted group is kept alongside the reconstructed value", {
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  r <- rds_bootstrap(fit = e$fit, n_samples = 1, fun = identity)[[1]]
+  r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity)[[1]]
   expect_true("outcome_group" %in% names(r))
   expect_s3_class(r$outcome_group, "factor")
 })
@@ -87,7 +87,7 @@ test_that("replicates reproduce the sample's unweighted mean", {
   # estimate. This is the check that the reconstruction is unbiased.
   set.seed(11)
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  v <- unlist(rds_bootstrap(fit = e$fit, n_samples = 150,
+  v <- unlist(hcg_replicates(fit = e$fit, n_samples = 150,
                             fun = function(b) mean(b$outcome)))
   expect_equal(mean(v), mean(d$todiseased), tolerance = 0.05)
 })
@@ -96,7 +96,7 @@ test_that("reconstruction preserves within-bin variance", {
   # A bin midpoint would collapse this; a uniform within-cell draw does not.
   set.seed(12)
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  v <- unlist(rds_bootstrap(fit = e$fit, n_samples = 60,
+  v <- unlist(hcg_replicates(fit = e$fit, n_samples = 60,
                             fun = function(b) sd(b$outcome)))
   expect_equal(mean(v), sd(d$todiseased), tolerance = 0.15)
 })
@@ -107,7 +107,7 @@ test_that("a replicate carries the original groups, not the pooled bucket", {
   set.seed(13)
   x <- d; x$g <- factor(sample(1:40, nrow(x), replace = TRUE))
   e <- est(g, data = x, population_size = 1000)
-  r <- rds_bootstrap(fit = e$fit, n_samples = 1, fun = identity)[[1]]
+  r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity)[[1]]
   expect_false(RDS2:::.rds_pooled %in% as.character(r$outcome))
   expect_true(all(as.character(r$outcome) %in% levels(x$g)))
   expect_gt(length(unique(as.character(r$outcome))), length(e$fit$y_hat))
@@ -117,7 +117,7 @@ test_that("a rare group's bootstrap prevalence tracks its point estimate", {
   set.seed(14)
   x <- d; x$g <- factor(sample(1:40, nrow(x), replace = TRUE))
   e <- est(g, data = x, population_size = 1000)
-  v <- unlist(rds_bootstrap(fit = e$fit, n_samples = 60,
+  v <- unlist(hcg_replicates(fit = e$fit, n_samples = 60,
                             fun = function(b) mean(b$outcome == "7")))
   expect_gt(mean(v), 0)
   expect_lt(abs(mean(v) - mean(x$g == "7")), 0.05)
@@ -127,7 +127,7 @@ test_that("a rare group's bootstrap prevalence tracks its point estimate", {
 
 test_that("the fallback count is reported", {
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  reps <- rds_bootstrap(fit = e$fit, n_samples = 5, fun = identity)
+  reps <- hcg_replicates(fit = e$fit, n_samples = 5, fun = identity)
   expect_false(is.null(attr(reps, "reconstruction_fallbacks")))
   expect_true(attr(reps, "reconstruction_fallbacks") >= 0)
 })
@@ -135,7 +135,7 @@ test_that("the fallback count is reported", {
 test_that("both engines reconstruct", {
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
   for (eng in c("cpp", "r")) {
-    r <- rds_bootstrap(fit = e$fit, n_samples = 1, fun = identity,
+    r <- hcg_replicates(fit = e$fit, n_samples = 1, fun = identity,
                        engine = eng)[[1]]
     expect_true(is.numeric(r$outcome), info = eng)
     expect_true(all(r$outcome %in% d$todiseased), info = eng)
@@ -147,7 +147,7 @@ test_that("a fit made without rds_estimate simply skips reconstruction", {
   # fitted groups, as before, and nothing errors.
   fit <- hcg(factor(disease), data = d, time = seq_len(nrow(d)),
              population_size = 1000, weights = TRUE)
-  r <- rds_bootstrap(fit = fit, n_samples = 1, fun = identity)[[1]]
+  r <- hcg_replicates(fit = fit, n_samples = 1, fun = identity)[[1]]
   expect_s3_class(r$outcome, "factor")
   expect_false("outcome_group" %in% names(r))
 })

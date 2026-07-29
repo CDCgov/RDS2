@@ -101,6 +101,39 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   time <- eval(substitute(time), data, .e)
   subset <- eval(substitute(subset), data, .e)
 
+  .rds_estimate_fit(
+    outcome = outcome, id = id, recruiter_id = recruiter_id, degree = degree,
+    time = time, population_size = population_size, subset = subset,
+    breaks = breaks, weights = weights, impute_degree = impute_degree,
+    transition_combine_rare_groups = transition_combine_rare_groups,
+    transition_rare_group_count_limit = transition_rare_group_count_limit,
+    transition_pooling_min_groups = transition_pooling_min_groups,
+    hcg_args = list(...))
+}
+
+# The estimator proper, on plain vectors.
+#
+# rds_estimate() above is a resolution shell and nothing else. The split
+# exists because there are TWO callers: the user, through the shell; and
+# rds_bootstrap(), which must recompute this estimator on each replicate. A
+# bootstrap that reimplemented the estimator would be measuring the spread of
+# a different quantity from the one reported, and the divergence would be
+# invisible -- both numbers look plausible. Routing both through one function
+# makes "the bootstrap recomputes the point estimate" true by construction.
+#
+# It also keeps the bootstrap clear of the NSE-through-a-wrapper trap: calling
+# rds_estimate() from inside a closure would have the inner substitute()
+# resolve in the closure's frame rather than the user's.
+#
+# `hcg_args` is the shell's `...`, carried so a replicate is fitted under the
+# same estimator options as the data was.
+.rds_estimate_fit <- function(outcome, id, recruiter_id, degree, time = NULL,
+                              population_size = NULL, subset = NULL,
+                              breaks = 2, weights = TRUE, impute_degree = TRUE,
+                              transition_combine_rare_groups = TRUE,
+                              transition_rare_group_count_limit = 10,
+                              transition_pooling_min_groups = 5,
+                              hcg_args = list()) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
         is.na(population_size) || population_size <= 0) {
@@ -117,17 +150,28 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # prep has already sorted into recruitment order, so the kernel's order
   # contract is satisfied by construction; pass the prepared time so its
   # assertion is a real check rather than a formality.
-  fit <- hcg(outcome = prep$outcome, id = prep$id,
-             recruiter_id = prep$recruiter_id, degree = prep$degree,
-             time = prep$time, population_size = population_size,
-             weights = TRUE, ...)
+  fit <- do.call(hcg, c(list(
+    outcome = prep$outcome, id = prep$id, recruiter_id = prep$recruiter_id,
+    degree = prep$degree, time = prep$time,
+    population_size = population_size, weights = TRUE), hcg_args))
 
   # Record what the outcome was before recoding, so a bootstrap of this fit
   # can put original values back into its replicates (see R/reconstruct.R).
   # Without it a replicate carries bin or bucket labels and only statistics of
   # `degree` are computable.
-  fit$data$outcome_original <- if (prep$is_continuous) prep$raw_outcome else
-    prep$reported_group
+  #
+  # EXCLUSION TRAVELS WITH THE VALUE. An excluded subject's recorded original
+  # is NA (continuous) or the reserved level (categorical, already there), so
+  # a replicate unit that lands in an excluded cell draws a missing value and
+  # is excluded by the ordinary missing-outcome rule when the estimator is
+  # recomputed. Nothing downstream has to be told which units were excluded.
+  #
+  # It is also what lets rds_replicate_weights() match a replicate unit to an
+  # original respondent on (value, degree) with excluded units matching each
+  # other, rather than needing a parallel exclusion vector threaded alongside.
+  orig <- .estimand_with_exclusion(prep$raw_outcome, prep$excluded,
+                                   prep$is_continuous)
+  fit$data$outcome_original <- orig
 
   w <- fit$weights
   w[prep$excluded] <- 0                       # excluded carry no mass
@@ -156,12 +200,37 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     sd = spread, quantiles = quantiles,
     weights = w[prep$restore],                     # original row order
     excluded = prep$excluded[prep$restore],
+    # Subject ids in the ORIGINAL row order. This is the key that maps a
+    # replicate row (which is in recruitment order) back to the row the user
+    # passed in -- see rds_replicate_weights(), whose whole contract is that
+    # its columns stay aligned with the input data frame.
+    ids = as.character(id),
+    # The estimand and the (imputed) degree, also in the ORIGINAL row order.
+    # `estimand` is exactly what a replicate's `outcome` column carries --
+    # same scale, same exclusion marking -- which is what lets
+    # rds_replicate_weights() match a replicate unit to an original respondent
+    # on (value, degree) without consulting the fit.
+    estimand = orig[prep$restore],
+    degrees = prep$degree[prep$restore],
     n = prep$n, n_excluded = sum(prep$excluded),
     population_size = population_size,
     time_source = prep$time_source,
     pooled_groups = prep$pooled_groups,
     breaks = if (prep$is_continuous) breaks else NULL,
-    fit = fit, order = prep$order
+    fit = fit, order = prep$order,
+    # Everything needed to recompute THIS estimator on a bootstrap replicate.
+    # Carried on the object rather than left for the user to reassemble as a
+    # closure, so rds_bootstrap(est) needs no configuration and cannot be
+    # given a `fun` that silently computes something else.
+    recipe = list(
+      estimator = "hcg",
+      population_size = population_size,
+      breaks = breaks,
+      impute_degree = impute_degree,
+      transition_combine_rare_groups = transition_combine_rare_groups,
+      transition_rare_group_count_limit = transition_rare_group_count_limit,
+      transition_pooling_min_groups = transition_pooling_min_groups,
+      hcg_args = hcg_args)
   )
   if (!isTRUE(weights)) out$weights <- NULL
   class(out) <- c("rds_estimate", "list")
@@ -170,7 +239,11 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 
 #' @export
 print.rds_estimate <- function(x, ...) {
-  cat("RDS estimate\n")
+  cat(sprintf("RDS estimate (%s)\n",
+              switch(x$recipe$estimator %||% "hcg",
+                     hcg = "homophily configuration graph",
+                     ss = "successive sampling",
+                     x$recipe$estimator)))
   cat(sprintf("  n = %d", x$n))
   if (x$n_excluded) {
     cat(sprintf("  (%d excluded: missing outcome or outside subset)", x$n_excluded))
@@ -181,7 +254,10 @@ print.rds_estimate <- function(x, ...) {
     cat(sprintf("\n  %d rare group(s) combined for fitting only",
                 length(x$pooled_groups)))
   }
-  cat(sprintf("\n  recruitment order from %s\n", x$time_source))
+  if (!is.null(x$time_source)) {
+    cat(sprintf("\n  recruitment order from %s", x$time_source))
+  }
+  cat("\n")
   if (!is.null(x$population_size)) {
     cat(sprintf("  population size = %s\n", format(x$population_size)))
   }
@@ -192,13 +268,31 @@ print.rds_estimate <- function(x, ...) {
                 format(x$fit$iterations %||% NA),
                 x$fit$final_y_hat_change %||% NA_real_))
   }
-  if (x$outcome_type == "continuous") {
-    cat(sprintf("\nWeighted mean: %.4f   (sd %.4f)\n", x$estimate, x$sd[["sd"]]))
-    cat("\nWeighted quantiles:\n"); print(round(x$quantiles, 4))
+  # With a bootstrap attached the estimate is shown as a table with its
+  # standard error and interval; without one, on its own. `$replicates` is
+  # never printed -- it is B x k of raw draws, and printing it would bury
+  # everything else.
+  if (is.null(x$se)) {
+    if (x$outcome_type == "continuous") {
+      cat(sprintf("\nWeighted mean: %.4f   (sd %.4f)\n", x$estimate,
+                  x$sd[["sd"]]))
+      cat("\nWeighted quantiles:\n"); print(round(x$quantiles, 4))
+    } else {
+      cat("\nPrevalence:\n"); print(round(x$estimate, 4))
+    }
+    cat("\n(no confidence interval; rds_bootstrap() adds one)\n")
   } else {
-    cat("\nPrevalence:\n"); print(round(x$estimate, 4))
+    cat(sprintf("  %d bootstrap replicates\n", x$n_samples))
+    tab <- cbind(estimate = x$estimate, se = x$se,
+                 lower = x$ci[, 1], upper = x$ci[, 2])
+    if (!is.null(x$deff)) tab <- cbind(tab, deff = x$deff)
+    rownames(tab) <- if (x$outcome_type == "continuous") "mean" else
+      names(x$estimate)
+    cat(if (x$outcome_type == "continuous") "\nWeighted mean:\n" else
+        "\nPrevalence:\n")
+    print(round(tab, 4))
+    cat("\nIntervals are estimate +/- 1.96 se.\n")
   }
-  cat("\n(no confidence intervals yet; rds_bootstrap() gives replicates)\n")
   invisible(x)
 }
 

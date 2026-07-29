@@ -174,26 +174,26 @@ test_that("missing outcomes are excluded, not pooled", {
 test_that("a pooled fit bootstraps when the data comes from the fit", {
   x <- many()
   e <- est(g, data = x, population_size = 1000)
-  reps <- rds_bootstrap(e$fit, n_samples = 5, fun = function(b) mean(b$degree))
+  reps <- hcg_replicates(e$fit, n_samples = 5, fun = function(b) mean(b$degree))
   expect_length(reps, 5)
   expect_true(all(is.finite(unlist(reps))))
 })
 
 test_that("the bootstrap cannot be given a mismatched outcome at all", {
-  # The whole class of mismatch is gone: rds_bootstrap() is fit-only, so there
+  # The whole class of mismatch is gone: hcg_replicates() is fit-only, so there
   # is no argument through which a caller could supply the un-pooled outcome.
-  expect_false("outcome" %in% names(formals(rds_bootstrap)))
-  expect_equal(names(formals(rds_bootstrap))[1], "fit")
+  expect_false("outcome" %in% names(formals(hcg_replicates)))
+  expect_equal(names(formals(hcg_replicates))[1], "fit")
 })
 
 test_that("the fit supplies population_size and the data for any fit", {
   e <- rds_estimate(factor(disease), data = d, population_size = 1000)
-  reps <- rds_bootstrap(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
+  reps <- hcg_replicates(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
   expect_length(reps, 3)
 })
 
 test_that("a binned continuous fit also bootstraps from the fit", {
   e <- rds_estimate(todiseased, data = d, population_size = 1000)
-  reps <- rds_bootstrap(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
+  reps <- hcg_replicates(e$fit, n_samples = 3, fun = function(b) mean(b$degree))
   expect_length(reps, 3)
 })

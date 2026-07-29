@@ -8,13 +8,16 @@ Description: Prevalence estimation, weighting and variance estimation for
     configuration graph (HCG) model. Provides a finite-population HCG
     estimator that alternates a reversible transition-matrix fit with a
     per-group successive-sampling degree fit, its small-sample-fraction
-    closed form, sample weights, and a parametric bootstrap that holds the
-    observed recruitment tree fixed.
+    closed form, the successive-sampling (Gile) estimator, sample weights,
+    and a parametric bootstrap that holds the observed recruitment tree
+    fixed. Bootstrap standard errors, confidence intervals and design
+    effects; replicate weights for use with the 'survey' package; and
+    pooling across disjoint samples.
 License: GPL-3
 Depends: R (>= 2.10)
 Imports: Rcpp, parallel
 LinkingTo: Rcpp, BH
-Suggests: testthat (>= 3.0.0), numDeriv
+Suggests: testthat (>= 3.0.0), numDeriv, survey
 Config/testthat/edition: 3
 Encoding: UTF-8
 LazyData: true

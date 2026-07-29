@@ -2,101 +2,155 @@
 % Please edit documentation in R/rds-bootstrap.R
 \name{rds_bootstrap}
 \alias{rds_bootstrap}
-\title{HCG parametric bootstrap}
+\alias{rds_bootstrap.rds_estimate}
+\title{Bootstrap standard errors and confidence intervals}
 \usage{
-rds_bootstrap(
-  fit,
-  n_samples,
-  fun = identity,
+rds_bootstrap(estimate, n_samples = 500, ...)
+
+\method{rds_bootstrap}{rds_estimate}(
+  estimate,
+  n_samples = 500,
   parallel = FALSE,
   ncores = parallel::detectCores(),
+  hcg_params = list(),
   ...
 )
 }
 \arguments{
-\item{fit}{A fitted model: an \code{rds_fit} from \code{\link[=hcg]{hcg()}}, \code{\link[=hcg_exact]{hcg_exact()}} or
-\code{rds_estimate()$fit}. Everything the bootstrap needs comes from here --
-the transition matrix, the prevalences, the per-group degree tables, the
-recruitment tree, the population size and the estimator branch. A
-hand-built fit works if it carries \code{theta}, \code{y_hat}, \code{weights}, and a
-\code{data} frame with \code{subject_id}, \code{recruiter_id}, \code{degree} and \code{outcome} in
-recruitment order.}
+\item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}} or \code{\link[=ss_estimate]{ss_estimate()}}.}
 
-\item{n_samples}{Number of bootstrap replicates.}
+\item{n_samples}{Number of bootstrap replicates. A few hundred is enough
+for a standard error; because only the \code{normal} interval is formed, there
+is no tail order statistic to stabilise and the thousands a percentile
+interval would want are unnecessary.}
 
-\item{fun}{Applied to each replicate; its values are what is returned.
-The replicate is a data frame with \code{id}, \code{recruiter_id}, \code{degree} and
-\code{outcome}. Note that \code{fun} must recompute \emph{the same estimator} that was
-computed on the data -- an unweighted summary of a replicate estimates
-the unweighted sample quantity, not the weighted one.}
+\item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}; internal and testing options only,
+validated against a known set.}
 
 \item{parallel}{Fork the replicates across processes.}
 
 \item{ncores}{Number of processes when \code{parallel = TRUE}.}
 
-\item{...}{Internal and testing options, validated against a known set:
-\code{engine} (\code{"cpp"}/\code{"r"}), \code{seed_groups}, \code{seed_depletion},
-\code{max_retries}, \code{allow_unidentified}. \code{engine} lives here rather than in
-the public signature because the R reference implementation exists to
-cross-check the compiled one, not to be chosen by users.}
+\item{hcg_params}{Named list of settings for the generating HCG fit, e.g.
+\code{list(breaks = 4)}. Only has an effect where that fit is \emph{constructed},
+which means \code{\link[=ss_estimate]{ss_estimate()}}: an \code{\link[=rds_estimate]{rds_estimate()}} already carries the HCG
+it was computed from, and that is necessarily the fit replicates are drawn
+from, so there is nothing here to configure. Names are checked against
+\code{\link[=rds_estimate]{rds_estimate()}}'s settings.}
 }
 \value{
-List of length \code{n_samples} holding \code{fun}'s value for each
-replicate, with attributes \code{retries} and -- when the fit records its
-pre-recoding outcome -- \code{reconstruction_fallbacks}.
+The estimate object, with \verb{$se}, \verb{$ci}, \verb{$deff}, \verb{$n_samples} and
+\verb{$replicates} added. \verb{$replicates} is the raw \code{n_samples} x k matrix of
+replicate estimates; it is returned but not printed.
 }
 \description{
-Resamples (outcome, degree) along the fixed observed recruitment tree
-under the fitted homophily configuration graph model, and applies \code{fun}
-to each replicate.
+Draws \code{n_samples} replicate samples from a fitted recruitment model,
+recomputes the estimate on each, and attaches a standard error, a
+confidence interval and a design effect to the estimate object.
 }
 \details{
-\strong{How many replicates.} A few hundred is enough for an exploratory
-standard error. Percentile intervals for publication want on the order
-of 5000, since the interval endpoints are order statistics in the tails
-and are far noisier than the centre.
+\strong{The interval is \verb{estimate +/- 1.96 * se}.} Only the normal form is
+implemented. Pivotal, percentile and proportion intervals are all
+reasonable and none of them has been asked for; adding one later is a small
+change, and carrying four interval types before anyone needs a second is
+not.
 
-\strong{When to run in parallel.} The saving scales with total work --
-\code{n_samples} times the cost of \code{fun} -- because forking costs a fixed
-overhead paid once. At a few hundred replicates of a cheap \code{fun} the
-overhead is a large share of the run and parallel is marginal; at the
-~5000 replicates a publication interval wants it pays well even when
-\code{fun} is cheap, and best when \code{fun} refits the estimator. The draw
-itself is compiled and is rarely the bottleneck.
+\strong{\code{mean(x$replicates)} will not equal \code{x$estimate}, and that is correct.}
+Replicates are drawn from the \emph{fitted} population, so they centre on
+\verb{E[estimator | fitted population]} rather than on the point estimate -- a
+measured gap of about 0.4 sd when bootstrapping an SS estimator under an
+HCG generator. The two quantities estimate different things. Anchoring the
+interval on the point estimate and taking only the \emph{spread} from the
+bootstrap does not propagate that shift, which is the conservative choice.
 
-\strong{Reproducibility under parallel = TRUE.} Forked workers cannot
-share R's RNG stream, so a parallel run does not reproduce the serial
-run's replicates from the same seed, and its results also depend on
-\code{ncores}, which fixes how streams are assigned to workers. To make a
-parallel run reproducible, call \code{RNGkind("L'Ecuyer-CMRG")} before
-\code{set.seed()} and hold \code{ncores} fixed; under any other generator the
-replicates vary from run to run. \code{rds_bootstrap} does not set the
-generator itself, because changing \code{RNGkind()} would discard the seed
-the caller had just set. None of this biases anything -- the sampling
-distribution is identical, only the particular replicates drawn differ.
+\strong{Where replicates come from.} Always an HCG fitted to this estimate's own
+outcome. An \code{\link[=rds_estimate]{rds_estimate()}} already carries one, so it is used directly; an
+\code{\link[=ss_estimate]{ss_estimate()}} has no recruitment model of its own -- successive sampling
+is a design-based weighting that never says who recruited whom -- so one is
+fitted on its outcome and tree at the same population size.
 
-The bootstrap holds the observed recruitment tree fixed and re-draws each
-recruit's group from the fitted transition matrix and their degree from the
-fitted per-group degree distribution.
+There is deliberately no way to generate under a \emph{different} variable.
+Doing so (a rare trait under a well-measured correlate, to dodge the thin
+transition counts a rare group gives) does not measure the rare trait's
+variance more precisely; it measures a different quantity, because
+resampling the trait within (correlate, degree) cells assumes the trait
+drives recruitment only through the correlate -- and the trait's own
+homophily is what the interval is meant to reflect. For methods work on
+alternative generating processes, \code{\link[=hcg_replicates]{hcg_replicates()}} is exported and takes
+any fit.
 
-\strong{Replicates carry original outcome values, not the recoded ones.} A fit
-made through \code{rds_estimate()} records what the outcome was before it was
-binned (continuous) or pooled (rare groups), so each replicate unit has an
-original value drawn from the observed values sharing its fitted group and
-degree. Without that record -- a bare \code{\link[=hcg]{hcg()}} fit -- replicates carry the
-fitted groups and only statistics of \code{degree} are meaningful.
+\strong{The design effect} is the bootstrap variance over the variance a simple
+random sample of the same size would have given: \code{p(1-p)/n} for a
+proportion, \code{s^2/n} for a mean, with \code{n} the number of subjects actually
+contributing, and times the finite-population correction \code{1 - n/N} when a
+\code{population_size} is known. The correction is not optional: at a finite
+sampling fraction the replicate draw depletes as it walks the tree, so the
+bootstrap spread already reflects sampling without replacement, and an
+uncorrected reference would report the sampling fraction as though it were
+a property of the design.
+
+This is the authoritative design effect. The \code{lambda2} approximation from
+the transition matrix ignores tree structure, and the unequal-weighting
+term reported by \code{summary()} on a \emph{fit} is only the weighting component.
+
+\strong{Calibration.} The authoritative reference is the simulation study in
+\code{studies/bootstrap}, which sweeps homophily, degree spread, sampling
+fraction and seed design against known truth. Its metric is \code{SD(z)}, the
+standard deviation of the per-dataset studentized error
+\verb{(estimate - truth) / bootstrap se}: 1 means the standard errors are
+right-sized, and unlike a mean-se-to-true-sd ratio its Monte Carlo error
+does not inherit the kurtosis of the estimator's sampling distribution.
+Across 240 finite-population cell-groups the study reports median \code{SD(z)}
+1.02 with normal-interval coverage median 0.944, and every exceedance
+beyond 1.15 confined to the strongest-homophily corner.
+
+\strong{This code reproduces the study.} The study's grid is entirely
+three-group, so its published \code{lambda = 1.0}, \code{f = 0.30}, \code{same}-degrees
+finite-population cell (n = 400, N = 1332, Poisson(10) + 1 degrees, 6
+unbiased seeds, sizes proportional to 2:3:4) was re-run through the shipped
+pipeline at S = 300, B = 200:
+
+\tabular{lrr}{
+\tab \strong{SD(z)} \tab \strong{coverage} \cr
+study, published \tab 1.00 / 0.96 / 1.05 \tab median 0.944 \cr
+this code \tab 1.07 / 0.94 / 1.03 \tab 0.95 / 0.95 / 0.93
+}
+
+Bias is 0.001 or below in both. Repeating with the group count as the only
+change -- two groups at p = 0.5, everything else identical -- gives
+\code{SD(z)} 1.02 and coverage 0.93. \strong{Two-group outcomes are calibrated},
+which is what theory predicts: reversibility leaves m = 2 with one free
+transition parameter against three at m = 3, so there is less parameter
+error for a parametric bootstrap to fail to propagate, not more.
+
+\strong{A note on reading these numbers.} The nominal Monte Carlo band on
+\code{SD(z)}, \verb{1 +/- 2 / sqrt(2(S-1))}, assumes \code{z} is normal and is optimistic
+when per-dataset standard errors are skewed. Measured directly on one
+two-group configuration at S = 200, five independent seed streams gave
+\code{SD(z)} of 1.164, 0.975, 1.020, 1.025 and 1.025 with coverage 0.890 to
+0.955 -- the first of those is a 3-sigma stream, and pooling to S = 800
+returns 1.006 with coverage 0.941. A single run at S = 200 is not enough to
+call a deviation of 0.1 in \code{SD(z)} real; the study uses S = 500.
+
+Separately, the bootstrap holds the observed recruitment tree fixed and, by
+default, holds the seeds at their observed groups. Both are genuine sources
+of variance in a real study that these replicates do not reproduce, so the
+design effect is a lower bound on the full one.
+
+Where calibration does break down is documented in
+\code{studies/bootstrap/FRACTION_STUDY2.md}: the deepest strong-homophily corner
+(\code{lambda = 0.3} at a 0.90 sampling fraction with biased seeds), and data
+where a group is never recruited into from outside, which this function
+refuses outright rather than manufacture uncertainty for.
 }
 \examples{
 data(rdsmadrona)
-fit <- rds_estimate(todiseased, data = rdsmadrona, population_size = 1000)$fit
-
-# Replicates carry raw values, not the two bins the model was fitted on.
-rep1 <- rds_bootstrap(fit, n_samples = 1, fun = identity)[[1]]
-range(rep1$outcome)
-
-# `fun` must recompute the estimator: this is the bootstrap distribution of
-# the UNWEIGHTED replicate mean, which centres on the unweighted sample
-# mean -- not on the weighted estimate rds_estimate() reports.
-reps <- rds_bootstrap(fit, n_samples = 20, fun = function(b) mean(b$outcome))
-c(bootstrap = mean(unlist(reps)), sample = mean(rdsmadrona$todiseased))
+est <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)
+set.seed(1)
+est <- rds_bootstrap(est, n_samples = 50)
+est
+confint(est)
+}
+\seealso{
+\code{\link[=hcg_replicates]{hcg_replicates()}} for the generator layer and an arbitrary \code{fun}.
 }

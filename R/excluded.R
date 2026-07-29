@@ -88,6 +88,24 @@
   factor(f, levels = c(levels(cf), .rds_excluded))
 }
 
+# The estimand with exclusion folded into the VALUE rather than kept in a
+# parallel logical vector: NA for a continuous outcome, the reserved level for
+# a categorical one.
+#
+# This is the form a bootstrap replicate carries, so both estimation entry
+# points record it in this shape. Two things then need no special case: the
+# refit on a replicate re-derives exclusion by the ordinary missing-outcome
+# rule, and rds_replicate_weights() can match a replicate unit to an original
+# respondent on (value, degree) with excluded units matching each other.
+.estimand_with_exclusion <- function(outcome, mask, is_continuous) {
+  if (is_continuous) {
+    outcome[mask] <- NA
+    outcome
+  } else {
+    .sort_levels(.mint_excluded(factor(outcome), mask))
+  }
+}
+
 # Engine-side guard: the estimators are only ever handed complete outcomes.
 .assert_complete_outcome <- function(outcome) {
   if (anyNA(outcome)) {

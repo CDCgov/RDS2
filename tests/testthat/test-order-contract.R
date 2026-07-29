@@ -86,21 +86,21 @@ test_that("hcg resolves time itself rather than passing a promise down", {
   expect_equal(fit$estimation_mode, "finite_population")
 })
 
-# ---- rds_bootstrap ---------------------------------------------------------
+# ---- hcg_replicates ---------------------------------------------------------
 
-test_that("rds_bootstrap checks the topological order of a hand-built fit", {
+test_that("hcg_replicates checks the topological order of a hand-built fit", {
   # A fit from rds_estimate() is ordered by construction, so the only way to
   # reach this check is a fit assembled by hand -- which is exactly the path
   # that needs guarding, since nothing else validates it.
   fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
   bad <- fit
   bad$data <- fit$data[rev(seq_len(nrow(fit$data))), ]
-  expect_error(rds_bootstrap(bad, n_samples = 2), "before their recruiter")
+  expect_error(hcg_replicates(bad, n_samples = 2), "before their recruiter")
 })
 
-test_that("rds_bootstrap needs no time, only a valid order", {
+test_that("hcg_replicates needs no time, only a valid order", {
   fit <- rds_estimate(disease, data = rdsmadrona, population_size = 1000)$fit
-  reps <- rds_bootstrap(fit, n_samples = 2, fun = function(b) mean(b$degree))
+  reps <- hcg_replicates(fit, n_samples = 2, fun = function(b) mean(b$degree))
   expect_length(reps, 2)
 })
 

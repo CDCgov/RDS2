@@ -119,20 +119,20 @@ test_that(".dot returns the option or its default", {
 
 # ---- the guard actually fires on the real entry point ---------------------
 
-test_that("rds_bootstrap rejects a misspelled argument rather than ignoring it", {
+test_that("hcg_replicates rejects a misspelled argument rather than ignoring it", {
   data(rdsmadrona, package = "RDS2")
   fit <- hcg(disease, data = rdsmadrona, population_size = 1000,
              time = seq_len(nrow(rdsmadrona)), weights = TRUE)
   expect_error(
-    rds_bootstrap(fit, n_samples = 2, n_sample = 5),
+    hcg_replicates(fit, n_samples = 2, n_sample = 5),
     "unrecognized argument")
 })
 
-test_that("rds_bootstrap accepts its documented internal options", {
+test_that("hcg_replicates accepts its documented internal options", {
   data(rdsmadrona, package = "RDS2")
   fit <- hcg(disease, data = rdsmadrona, population_size = 1000,
              time = seq_len(nrow(rdsmadrona)), weights = TRUE)
-  reps <- rds_bootstrap(fit, n_samples = 3, fun = function(b) mean(b$degree),
+  reps <- hcg_replicates(fit, n_samples = 3, fun = function(b) mean(b$degree),
                         engine = "r")
   expect_length(reps, 3)
 })

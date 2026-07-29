@@ -68,7 +68,7 @@ rds_weights.rds_fit <- function(x, coverage = 1, ...) {
     stop("fit carries no $data (an older fit?); refit with the current ",
          "estimators, which ship the data on the fit", call. = FALSE)
   }
-  subject_id <- fit$data$subject_id
+  subject_id <- fit$data$id
   recruiter_id <- fit$data$recruiter_id
   degree <- fit$data$degree
   outcome <- fit$data$outcome
