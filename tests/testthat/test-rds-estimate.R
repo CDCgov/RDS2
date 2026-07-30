@@ -310,3 +310,12 @@ test_that("population_size = NULL uses the small-fraction path", {
   expect_equal(e$fit$estimation_mode, "small_fraction")
   expect_equal(sum(e$estimate), 1)
 })
+
+test_that("weights() on a weightless estimate errors actionably", {
+  e <- rds_estimate(hiv, data = rdscascade1000, population_size = 1000,
+                    weights = FALSE)
+  expect_error(weights(e), "weights = TRUE")
+  # And the weighted estimate's accessor still returns the real thing.
+  e2 <- rds_estimate(hiv, data = rdscascade1000, population_size = 1000)
+  expect_identical(weights(e2), e2$weights)
+})

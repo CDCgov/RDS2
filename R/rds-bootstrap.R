@@ -246,6 +246,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
         transition_combine_rare_groups = r$transition_combine_rare_groups,
         transition_rare_group_count_limit = r$transition_rare_group_count_limit,
         transition_pooling_min_groups = r$transition_pooling_min_groups,
+        excluded_are_masked = isTRUE(r$excluded_are_masked),
         hcg_args = hcg_args)))
     },
     ss = function(b) {
@@ -261,7 +262,8 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
         max_iterations = ss$max_iterations, damping = ss$damping,
         nodes = refit_nodes %||% ss$nodes %||% 64)))
       suppressWarnings(suppressMessages(
-        .estimate_ss(b$outcome, b$id, b$recruiter_id, fit = f)))
+        .estimate_ss(b$outcome, b$id, b$recruiter_id, fit = f,
+                     excluded_are_masked = isTRUE(r$excluded_are_masked))))
     },
     stop(sprintf("no replicate estimator for '%s'", r$estimator),
          call. = FALSE))
@@ -416,6 +418,11 @@ summary.rds_estimate <- function(object, ...) {
   )
   class(out) <- "summary.rds_estimate"
   out
+}
+
+#' @export
+as.data.frame.summary.rds_estimate <- function(x, ...) {
+  .estimate_table(x$estimate, x$se, x$ci, x$deff, x$n_eff)
 }
 
 #' @export

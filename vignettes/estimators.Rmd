@@ -263,9 +263,32 @@ renormalized over the observed groups. `subset =` is the same machinery,
 so restricting a denominator never breaks a recruitment chain:
 
 ```{r}
-rds_estimate(suppressed, data = d, population_size = 5000,
-             subset = on_art == "Yes")$estimate
+e_sup <- rds_estimate(suppressed, data = d, population_size = 5000,
+                      subset = on_art == "Yes")
+e_sup$estimate
 ```
+
+The per-subject weights behind any estimate come back with `weights()`,
+aligned to the rows you passed in. Excluded subjects carry weight exactly
+zero, so nothing needs filtering before a weighted statistic, and the
+retained weights total the fitted size of the population the estimand
+conditions on -- here the estimated number of people on ART, not the whole
+5,000:
+
+```{r}
+w <- weights(e_sup)
+c(total = sum(w), largest_excluded_weight = max(w[e_sup$excluded]))
+```
+
+A missing outcome is treated differently from a `subset`: the masked
+subjects leave the denominator, but a subject whose outcome simply was not
+observed stays in it, and their fitted mass is redistributed over the
+retained groups. That is the same assumption the renormalised proportions
+make, so the weights and the reported estimate agree about what population
+is being described.
+
+(An estimate fitted with `weights = FALSE` carries none, and `weights()`
+says so rather than returning `NULL`.)
 
 A continuous outcome is binned (by quantiles; `breaks`, default 2) to fit
 the recruitment model, but the estimate is not computed from the bins. The
@@ -275,7 +298,7 @@ bin-midpoint approximation anywhere in the point estimate:
 
 ```{r}
 e_age <- rds_estimate(age, data = d, population_size = 5000)
-w <- e_age$weights
+w <- weights(e_age)
 c(reported = e_age$estimate, by_hand = sum(w * d$age) / sum(w))
 ```
 
@@ -379,5 +402,5 @@ replicates, and the session's random number generator is left untouched.
 - **`vignette("diagnostics")`** — is the sample trustworthy, and what the
   package does with missing data, continuous outcomes, `subset`, and
   recruitment time.
-- **`vignette("variance")`** — replicate weights for the **survey** package,
-  and pooling across multiple sites.
+- **`vignette("aggregation")`** — a country estimate from several sites,
+  replicate weights, and survey-package regression.

@@ -59,7 +59,10 @@ was given.}
 \item{subset}{Logical vector; subjects outside it are held out of the
 estimate but kept in the recruitment tree, exactly as missing outcomes are.}
 
-\item{weights}{If \code{TRUE} (default) compute per-subject sample weights.}
+\item{weights}{If \code{TRUE} (default) compute per-subject sample weights,
+returned by \code{weights()} in the original row order. Excluded subjects
+carry weight zero and the rest total the fitted size of the denominator
+population -- see Details.}
 
 \item{impute_degree}{Impute missing degrees with the within-group median.
 Applies identically under both methods -- they share one preparation
@@ -89,6 +92,7 @@ options (\code{inclusion}, \code{nodes}, \code{tol}, \code{damping}, \code{max_i
 \value{
 An \code{rds_estimate} object: the estimate, per-subject \code{weights} and
 \code{excluded} flags in the \strong{original row order}, and the underlying fit.
+\code{as.data.frame()} extracts the printed estimate table.
 }
 \description{
 The user-facing entry point. Validates the recruitment tree, handles
@@ -105,6 +109,23 @@ estimator reads stay intact. They receive weight zero and are removed from
 the reported estimate, which is renormalised over the remaining groups.
 Dropping such rows outright would orphan their recruits and truncate the
 chains.
+
+\strong{What the weights sum to.} The retained weights total the fitted size of
+the population the estimand conditions on. With complete data and no
+\code{subset} that is \code{population_size}. A subject held out by \code{subset} is not
+in the denominator, so their fitted mass is dropped -- pooling
+suppression-among-the-treated weights each site by its treated population,
+not its whole population. A subject with a \strong{missing outcome} is in the
+denominator, their outcome simply was not observed, so their mass is
+redistributed over the retained groups rather than dropped: the same
+"missing distributes like observed" assumption the renormalised
+proportions already make. Weights and proportions therefore agree.
+
+Within the excluded group the per-subject weights are its successive-
+sampling inclusion weights, so when a subject is both masked and missing
+the split of that group's mass between the two reasons is \emph{estimated} from
+those weights rather than counted. Rescaling is a common factor, so it
+never moves the reported estimate -- a Hajek ratio is scale-free.
 
 \strong{Continuous outcomes are binned to fit the model, but the estimate is
 exact in the raw values.} Because the weights are calibrated so that each

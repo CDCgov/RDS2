@@ -49,7 +49,8 @@
 #' @param ... Passed to the fitting function.
 #' @return An `rds_homophily` object with `assortativity`, `coleman` (per
 #'   group), `ratio`, `lambda2`, `deff_lower`, the mixing table used, and
-#'   `method`.
+#'   `method`. `as.data.frame()` returns one row per group carrying every
+#'   printed statistic.
 #' @details
 #' **`assortativity`** is Newman's *r*, on a mixing table `P` with row shares
 #' `a` and column shares `b`:
@@ -342,6 +343,16 @@ rds_homophily <- function(outcome, id, recruiter_id, degree, time,
 }
 
 #' @export
+as.data.frame.rds_homophily <- function(x, ...) {
+  data.frame(coleman = as.numeric(x$coleman),
+             assortativity = x$assortativity,
+             lambda2 = x$lambda2,
+             deff_lower = x$deff_lower,
+             ratio = x$ratio,
+             row.names = names(x$coleman))
+}
+
+#' @export
 print.rds_homophily <- function(x, ...) {
   cat(sprintf("Recruitment homophily (%s)\n",
               switch(x$method, observed = "observed recruitments",
@@ -389,6 +400,7 @@ print.rds_homophily <- function(x, ...) {
 #' @param ... Passed to the fitting function.
 #' @return An `rds_differential_activity` object: `mean_degree` per group,
 #'   `ratio_to_overall`, and the full `pairwise` ratio matrix.
+#'   `as.data.frame()` extracts the printed table.
 #' @details
 #' **Every group, not just two.** `mean_degree` and `ratio_to_overall` carry one
 #' entry per level of `outcome`, and `pairwise` is the full matrix of ratios
@@ -482,6 +494,13 @@ rds_differential_activity <- function(degree, outcome, id, recruiter_id, time,
     n_groups = length(mean_degree))
   class(out) <- c("rds_differential_activity", "list")
   out
+}
+
+#' @export
+as.data.frame.rds_differential_activity <- function(x, ...) {
+  data.frame(mean_degree = as.numeric(x$mean_degree),
+             ratio = as.numeric(x$ratio_to_overall),
+             row.names = names(x$mean_degree))
 }
 
 #' @export

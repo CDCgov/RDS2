@@ -38,11 +38,18 @@
 #' @param ... Estimates from [rds_estimate()], or a single
 #'   list of them. Named arguments (or a named list) label the sites.
 #' @param population_size Per-site population sizes `N_h`. Defaults to each
-#'   estimate's own `population_size`, which is usually what you want.
+#'   site's fitted **denominator** population -- `sum(weights(estimate))`,
+#'   which is its `population_size` for an unconditional outcome and the
+#'   fitted subpopulation size under `subset` or structured missingness. That
+#'   is the right weight for a conditional estimand: pooling
+#'   suppression-among-the-treated should weight a county by its treated
+#'   population, not by everyone. Pass values directly to override, which is
+#'   also how to pool small-fraction estimates (they carry no `N`).
 #' @param n_draws Size of the pooled replicate distribution. Only used when
 #'   every site carries bootstrap replicates.
 #' @return An `rds_pool` object with `$estimate`, `$se`, `$ci`, `$sites`,
 #'   `$population_size` and, when replicates were available, `$replicates`.
+#'   `as.data.frame()` extracts the pooled estimate table.
 #' @details
 #' **The sites must be disjoint.** This pools a *stratified* design: each site
 #' is a separate population and `N_h` is its size. It is not a way to combine
@@ -86,9 +93,18 @@ rds_pool <- function(..., population_size = NULL, n_draws = 2000) {
   k <- length(ests)
 
   N <- if (is.null(population_size)) {
+    # Each site's weight is its estimated DENOMINATOR population: sum of the
+    # estimate's weights, which equals N_h for an unconditional outcome and
+    # the fitted subpopulation size under `subset` or structured missingness.
+    # Pooling suppressed-given-on-ART across counties must weight each county
+    # by its on-ART population, not its whole population. The estimate must
+    # still carry a population size -- without one the weights sum to n, a
+    # sample size, which is not a pooling weight.
     vapply(ests, function(e) {
-      n <- e$population_size
-      if (is.null(n) || !is.finite(n)) NA_real_ else as.numeric(n)
+      if (is.null(e$population_size) || !is.finite(e$population_size)) {
+        return(NA_real_)
+      }
+      if (!is.null(e$weights)) sum(e$weights) else as.numeric(e$population_size)
     }, numeric(1))
   } else {
     as.numeric(population_size)
@@ -224,6 +240,11 @@ rds_pool <- function(..., population_size = NULL, n_draws = 2000) {
 }
 
 #' @export
+as.data.frame.rds_pool <- function(x, ...) {
+  .estimate_table(x$estimate, x$se, x$ci)
+}
+
+#' @export
 print.rds_pool <- function(x, ...) {
   cat("Pooled RDS estimate\n")
   cat(sprintf("  %d sites   total population size = %s   total n = %d\n",
@@ -237,20 +258,10 @@ print.rds_pool <- function(x, ...) {
   }
   rownames(tab) <- names(x$estimate) %||% "mean"
   cat("\n"); print(round(tab, 4))
-  cat("\nPer site:\n")
-  s <- x$sites
-  if (is.null(names(x$estimate))) {
-    s$estimate <- round(as.numeric(x$site_estimates), 4)
-    print(s, row.names = FALSE)
-  } else {
-    print(s, row.names = FALSE)
-    cat("\nSite estimates:\n")
-    print(round(x$site_estimates, 4))
-  }
+  # Per-site detail is data, not display: `$sites` and `$site_estimates`
+  # carry it for whoever wants it.
   if (all(is.na(x$se))) {
     cat("\n(no confidence interval: run rds_bootstrap() on each site first)\n")
-  } else {
-    cat("\nIntervals are estimate +/- 1.96 se.\n")
   }
   invisible(x)
 }

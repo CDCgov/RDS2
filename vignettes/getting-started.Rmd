@@ -459,5 +459,5 @@ you to a different generator behind your back.
 - **`vignette("diagnostics")`** — is the sample trustworthy, and what the
   package does with missing data, continuous outcomes, `subset`, and
   recruitment time.
-- **`vignette("variance")`** — replicate weights for the **survey** package,
-  and pooling across multiple sites.
+- **`vignette("aggregation")`** — a country estimate from several sites,
+  replicate weights, and survey-package regression.

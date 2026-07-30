@@ -104,6 +104,13 @@ summary.rds_fit <- function(object, ...) {
 }
 
 #' @export
+as.data.frame.summary.rds_fit <- function(x, ...) {
+  data.frame(estimate = as.numeric(x$estimate),
+             mean_degree = as.numeric(x$mean_degree),
+             row.names = names(x$estimate))
+}
+
+#' @export
 print.summary.rds_fit <- function(x, ...) {
   cat("Homophily configuration graph fit\n")
   cat(sprintf("  n = %d (%s seeds)   mode = %s   converged = %s\n",

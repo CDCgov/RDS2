@@ -42,6 +42,7 @@ for that bias.}
 \value{
 An \code{rds_differential_activity} object: \code{mean_degree} per group,
 \code{ratio_to_overall}, and the full \code{pairwise} ratio matrix.
+\code{as.data.frame()} extracts the printed table.
 }
 \description{
 Mean network size by group, and the ratios between groups. This is what

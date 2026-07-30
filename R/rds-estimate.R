@@ -36,7 +36,10 @@
 #'   was given.
 #' @param subset Logical vector; subjects outside it are held out of the
 #'   estimate but kept in the recruitment tree, exactly as missing outcomes are.
-#' @param weights If `TRUE` (default) compute per-subject sample weights.
+#' @param weights If `TRUE` (default) compute per-subject sample weights,
+#'   returned by `weights()` in the original row order. Excluded subjects
+#'   carry weight zero and the rest total the fitted size of the denominator
+#'   population -- see Details.
 #' @param impute_degree Impute missing degrees with the within-group median.
 #'   Applies identically under both methods -- they share one preparation
 #'   pipeline.
@@ -62,6 +65,7 @@
 #'   options (`inclusion`, `nodes`, `tol`, `damping`, `max_iterations`).
 #' @return An `rds_estimate` object: the estimate, per-subject `weights` and
 #'   `excluded` flags in the **original row order**, and the underlying fit.
+#'   `as.data.frame()` extracts the printed estimate table.
 #' @details
 #' **Missing outcomes are not dropped.** A subject with a missing outcome (or
 #' one held out by `subset`) keeps their degree and their position in the
@@ -70,6 +74,23 @@
 #' the reported estimate, which is renormalised over the remaining groups.
 #' Dropping such rows outright would orphan their recruits and truncate the
 #' chains.
+#'
+#' **What the weights sum to.** The retained weights total the fitted size of
+#' the population the estimand conditions on. With complete data and no
+#' `subset` that is `population_size`. A subject held out by `subset` is not
+#' in the denominator, so their fitted mass is dropped -- pooling
+#' suppression-among-the-treated weights each site by its treated population,
+#' not its whole population. A subject with a **missing outcome** is in the
+#' denominator, their outcome simply was not observed, so their mass is
+#' redistributed over the retained groups rather than dropped: the same
+#' "missing distributes like observed" assumption the renormalised
+#' proportions already make. Weights and proportions therefore agree.
+#'
+#' Within the excluded group the per-subject weights are its successive-
+#' sampling inclusion weights, so when a subject is both masked and missing
+#' the split of that group's mass between the two reasons is *estimated* from
+#' those weights rather than counted. Rescaling is a common factor, so it
+#' never moves the reported estimate -- a Hajek ratio is scale-free.
 #'
 #' **Continuous outcomes are binned to fit the model, but the estimate is
 #' exact in the raw values.** Because the weights are calibrated so that each
@@ -304,6 +325,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                               transition_combine_rare_groups = TRUE,
                               transition_rare_group_count_limit = 10,
                               transition_pooling_min_groups = 5,
+                              excluded_are_masked = FALSE,
                               hcg_args = list()) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
@@ -324,6 +346,14 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     transition_combine_rare_groups = transition_combine_rare_groups,
     transition_rare_group_count_limit = transition_rare_group_count_limit,
     transition_pooling_min_groups = transition_pooling_min_groups)
+
+  # A bootstrap replicate is a different set of people, so a `subset`
+  # expression cannot be re-evaluated on it -- exclusion instead travels with
+  # the value (an excluded unit draws the reserved level). That loses the
+  # REASON, so the recipe carries it: when the point estimate used a subset,
+  # its replicates treat every exclusion as masked, and the replicate weights
+  # land on the same denominator scale as the point estimate's.
+  if (isTRUE(excluded_are_masked)) prep$masked <- prep$excluded
 
   # prep has already sorted into recruitment order, so the kernel's order
   # contract is satisfied by construction; pass the prepared time so its
@@ -353,7 +383,22 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   fit$data$outcome_original <- orig
 
   w <- fit$weights
-  w[prep$excluded] <- 0                       # excluded carry no mass
+  # The retained total is the fitted size of the DENOMINATOR population: the
+  # full-population mass minus the subjects `subset` deliberately masked out.
+  # A missing outcome is different -- that subject belongs to the denominator,
+  # their outcome just was not observed -- so their fitted mass is
+  # redistributed proportionally over the retained groups, the same "missing
+  # distributes like observed" reading the renormalised proportions assert.
+  # Within the excluded group the per-subject weights are its PPSWOR inclusion
+  # weights, so the masked/missing split of the group's mass is estimated
+  # from them, not counted.
+  if (any(prep$excluded)) {
+    total <- sum(w)
+    masked_mass <- sum(w[prep$masked])
+    w[prep$excluded] <- 0
+    retained <- sum(w)
+    if (retained > 0) w <- w * ((total - masked_mass) / retained)
+  }
 
   keep <- !prep$excluded
   # BOTH branches derive the estimate from the per-subject weights rather than
@@ -410,11 +455,38 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
       transition_combine_rare_groups = transition_combine_rare_groups,
       transition_rare_group_count_limit = transition_rare_group_count_limit,
       transition_pooling_min_groups = transition_pooling_min_groups,
+      excluded_are_masked = !is.null(subset),
       hcg_args = hcg_args)
   )
   if (!isTRUE(weights)) out$weights <- NULL
   class(out) <- c("rds_estimate", "list")
   out
+}
+
+#' @export
+# The printed estimate table as a data frame: one row per reported level
+# ("mean" for a continuous outcome), interval columns present only when a
+# bootstrap has been attached. Every print method in this package is context
+# plus a table; as.data.frame() is the contract for taking the table without
+# scraping output.
+.estimate_table <- function(estimate, se = NULL, ci = NULL, deff = NULL,
+                            n_eff = NULL) {
+  if (!is.null(se) && all(is.na(se))) se <- NULL
+  tab <- data.frame(estimate = as.numeric(estimate),
+                    row.names = names(estimate) %||% "mean")
+  if (!is.null(se)) {
+    tab$se <- as.numeric(se)
+    tab$lower <- ci[, 1]
+    tab$upper <- ci[, 2]
+  }
+  if (!is.null(deff)) tab$deff <- as.numeric(deff)
+  if (!is.null(n_eff)) tab$n_eff <- as.numeric(n_eff)
+  tab
+}
+
+#' @export
+as.data.frame.rds_estimate <- function(x, ...) {
+  .estimate_table(x$estimate, x$se, x$ci, x$deff)
 }
 
 #' @export
@@ -482,4 +554,14 @@ print.rds_estimate <- function(x, ...) {
 coef.rds_estimate <- function(object, ...) object$estimate
 
 #' @export
-weights.rds_estimate <- function(object, ...) object$weights
+weights.rds_estimate <- function(object, ...) {
+  # An actionable error, not a silent NULL: the estimate-level weights encode
+  # the excluded-zeroing and the restore to the caller's row order, both done
+  # during fitting, so they cannot be recomputed after the fact the way
+  # weights.rds_fit() can.
+  if (is.null(object$weights)) {
+    stop("this estimate was fitted with weights = FALSE, so it carries no per-subject weights. Re-run rds_estimate() with weights = TRUE.",
+         call. = FALSE)
+  }
+  object$weights
+}

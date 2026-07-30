@@ -11,7 +11,13 @@ rds_pool(..., population_size = NULL, n_draws = 2000)
 list of them. Named arguments (or a named list) label the sites.}
 
 \item{population_size}{Per-site population sizes \code{N_h}. Defaults to each
-estimate's own \code{population_size}, which is usually what you want.}
+site's fitted \strong{denominator} population -- \code{sum(weights(estimate))},
+which is its \code{population_size} for an unconditional outcome and the
+fitted subpopulation size under \code{subset} or structured missingness. That
+is the right weight for a conditional estimand: pooling
+suppression-among-the-treated should weight a county by its treated
+population, not by everyone. Pass values directly to override, which is
+also how to pool small-fraction estimates (they carry no \code{N}).}
 
 \item{n_draws}{Size of the pooled replicate distribution. Only used when
 every site carries bootstrap replicates.}
@@ -19,6 +25,7 @@ every site carries bootstrap replicates.}
 \value{
 An \code{rds_pool} object with \verb{$estimate}, \verb{$se}, \verb{$ci}, \verb{$sites},
 \verb{$population_size} and, when replicates were available, \verb{$replicates}.
+\code{as.data.frame()} extracts the pooled estimate table.
 }
 \description{
 Combines estimates from several non-overlapping populations (sites, cities,

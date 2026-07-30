@@ -47,7 +47,8 @@ given, the column arguments are not needed and are ignored.}
 \value{
 An \code{rds_homophily} object with \code{assortativity}, \code{coleman} (per
 group), \code{ratio}, \code{lambda2}, \code{deff_lower}, the mixing table used, and
-\code{method}.
+\code{method}. \code{as.data.frame()} returns one row per group carrying every
+printed statistic.
 }
 \description{
 How much more often recruitment stays within a group than chance would

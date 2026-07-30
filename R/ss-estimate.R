@@ -34,6 +34,7 @@
                          time = NULL, population_size = NULL,
                          small_fraction = NULL, subset = NULL,
                          weights = TRUE, impute_degree = TRUE,
+                         excluded_are_masked = FALSE,
                          fit = NULL, ss_opts = list()) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
@@ -116,7 +117,21 @@
   }
 
   w <- as.numeric(fit$weights)
-  w[excl] <- 0
+  # Same denominator rescale as the hcg branch (see .rds_estimate_fit): the
+  # design weights of missing-outcome subjects are redistributed over the
+  # retained sample; the mass of subset-masked subjects is dropped.
+  if (any(excl)) {
+    # See .rds_estimate_fit(): a replicate cannot re-evaluate a `subset`, so
+    # the recipe carries whether the exclusions were masked.
+    masked <- if (isTRUE(excluded_are_masked)) excl else prep$masked[r]
+    total <- sum(w)
+    masked_mass <- sum(w[masked])
+    w[excl] <- 0
+    retained <- sum(w)
+    if (retained > 0) w <- w * ((total - masked_mass) / retained)
+  } else {
+    w[excl] <- 0
+  }
   keep <- !excl
   if (prep$is_continuous) {
     estimate <- wtd_mean(raw[keep], w[keep])
@@ -163,6 +178,7 @@
     recipe = list(estimator = "ss",
                   weights = if (identical(fit$recipe$kind, "vh")) "vh" else "ss",
                   population_size = fit$population_size,
+                  excluded_are_masked = excluded_are_masked,
                   ss = fit$recipe)
   )
   if (!isTRUE(weights)) out$weights <- NULL

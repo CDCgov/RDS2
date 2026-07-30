@@ -220,5 +220,5 @@ handful of subjects is noise.
 - **`vignette("getting-started")`** -- the full walkthrough on one dataset.
 - **`vignette("estimators")`** -- HCG, successive sampling, Volz-Heckathorn,
   and the bootstrap in detail.
-- **`vignette("variance")`** -- replicate weights for the **survey** package,
-  and pooling across multiple sites.
+- **`vignette("aggregation")`** -- a country estimate from several sites,
+  replicate weights, and survey-package regression.

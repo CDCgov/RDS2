@@ -172,6 +172,15 @@
                              transition_rare_group_count_limit = 10,
                              transition_pooling_min_groups = 5) {
   mask <- .excluded_mask(outcome, subset)
+  # Partition the mask by REASON. A subject held out by `subset` is MASKED:
+  # they are not in the estimand's denominator, and their population mass
+  # should not be. A subject with a missing outcome is MISSING: they belong
+  # to the denominator, their outcome just was not observed, so their mass is
+  # redistributed over the retained groups (the same reading the renormalised
+  # proportions assert). When both apply, masked wins: subset membership is a
+  # statement about the denominator, missingness is not.
+  masked <- if (is.null(subset)) rep(FALSE, length(outcome)) else
+    !(subset %in% TRUE)
 
   # The estimand is decided by the DECLARED TYPE of the outcome and nothing
   # else. Numeric means a weighted mean; factor or character means
@@ -207,7 +216,7 @@
 
   if (!groups) {
     return(list(raw_outcome = outcome, group = NULL, fit_group = NULL,
-                pooled_groups = character(0), mask = mask,
+                pooled_groups = character(0), mask = mask, masked = masked,
                 is_continuous = is_continuous))
   }
 
@@ -229,7 +238,8 @@
                                          collapse = ", ")))
   }
   list(raw_outcome = outcome, group = group, fit_group = pool$group,
-       pooled_groups = pool$pooled, mask = mask, is_continuous = is_continuous)
+       pooled_groups = pool$pooled, mask = mask, masked = masked,
+       is_continuous = is_continuous)
 }
 
 # --- the prepare step -------------------------------------------------------
@@ -317,7 +327,8 @@
     id = as.character(id)[ord], recruiter_id = as.character(recruiter_id)[ord],
     degree = degree[ord], time = if (is.null(time)) NULL else time[ord],
     wave = wave[ord],
-    excluded = mask[ord], is_continuous = is_continuous,
+    excluded = mask[ord], masked = po$masked[ord],
+    is_continuous = is_continuous,
     time_source = time_source, order = ord, restore = restore, n = n
   )
   if (!.parent_precedes(out$id, out$recruiter_id)) {

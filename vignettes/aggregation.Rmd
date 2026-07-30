@@ -1,0 +1,247 @@
+---
+title: "Aggregation, regression, and replicate weights"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Aggregation, regression, and replicate weights}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+set.seed(1)
+```
+
+Sometimes multiple RDS studies need to be aggregated up into a country estimate
+or an analyst needs a regression, not just a prevalence. Both are aggregation 
+problems: the first across sites, the second across variables. This vignette 
+does both, using the three smallest simulated datasets as three counties of 
+one country -- populations of 1,000, 2,500 and 5,000, each surveyed with 
+n = 500, and HIV prevalence exactly 0.40 in every county.
+
+```{r}
+library(RDS2)
+data(rdscascade1000); data(rdscascade2500); data(rdscascade5000)
+
+west    <- rdscascade1000     # N = 1000
+central <- rdscascade2500     # N = 2500
+east    <- rdscascade5000     # N = 5000
+```
+
+# A country estimate from county estimates
+
+Estimate and bootstrap each county on its own:
+
+```{r}
+est_w <- rds_bootstrap(rds_estimate(hiv, data = west,
+                                    population_size = 1000),
+                       n_samples = 200)
+est_c <- rds_bootstrap(rds_estimate(hiv, data = central,
+                                    population_size = 2500),
+                       n_samples = 200)
+est_e <- rds_bootstrap(rds_estimate(hiv, data = east,
+                                    population_size = 5000),
+                       n_samples = 200)
+```
+
+`rds_pool()` combines them. The counties are disjoint strata of the
+country, so the pooled point estimate is the population-weighted average of
+the county estimates, and the interval comes from pooling the counties'
+bootstrap replicates -- the sites are independent, so replicate draws
+combine directly:
+
+```{r}
+country <- rds_pool(west = est_w, central = est_c, east = est_e)
+country
+```
+
+The per-site detail stays on the object. The `share` column is the weight
+each county carries: `east` holds 5,000 of the country's 8,500 people, so
+it contributes 59% of the estimate.
+
+```{r}
+country$sites
+```
+
+The point estimate is exactly the hand-computed average:
+
+```{r}
+(1000 * est_w$estimate + 2500 * est_c$estimate +
+   5000 * est_e$estimate) / 8500
+```
+
+This works for any outcome the sites share -- and only for outcomes the
+sites share: a level missing from one site is read as prevalence zero
+there, which is right only if it genuinely is.
+
+The population sizes default to the ones the estimates were fitted with.
+When the target populations are large and the counties were estimated with
+the small-fraction estimators -- which never use an `N` -- the estimates
+carry no population size, but pooling still needs one, because the sizes
+are the weights. Supply them to `rds_pool()` directly:
+
+```{r}
+sf_w <- rds_bootstrap(rds_estimate(hiv, data = west), n_samples = 200)
+sf_c <- rds_bootstrap(rds_estimate(hiv, data = central), n_samples = 200)
+sf_e <- rds_bootstrap(rds_estimate(hiv, data = east), n_samples = 200)
+
+rds_pool(west = sf_w, central = sf_c, east = sf_e,
+         population_size = c(west = 1000, central = 2500, east = 5000))
+```
+
+## Pooling a conditional estimand
+
+HIV prevalence is a quantity about everybody, so each county's weight is
+its whole population. Most cascade indicators are not: viral suppression
+among people on ART is a statement about the treated, and a county's
+contribution to the country figure is its **treated** population, not its
+total one. Weighting by `N_h` there would let a county with few people on
+treatment count as though all of its residents were.
+
+`rds_pool()` handles this without being told. The site weight is the
+estimate's own denominator population -- the total of its weights -- which
+is `N_h` for an unconditional outcome and the fitted subpopulation size
+under `subset`:
+
+```{r}
+sup_w <- rds_estimate(suppressed, data = west, population_size = 1000,
+                      subset = on_art == "Yes")
+sup_c <- rds_estimate(suppressed, data = central, population_size = 2500,
+                      subset = on_art == "Yes")
+sup_e <- rds_estimate(suppressed, data = east, population_size = 5000,
+                      subset = on_art == "Yes")
+
+vapply(list(west = sup_w, central = sup_c, east = sup_e),
+       function(e) sum(weights(e)), numeric(1))
+```
+
+Roughly 330, 900 and 1,540 people on ART, against county populations of
+1,000, 2,500 and 5,000. Those are the pooling weights:
+
+```{r}
+rds_pool(west = rds_bootstrap(sup_w, n_samples = 200),
+         central = rds_bootstrap(sup_c, n_samples = 200),
+         east = rds_bootstrap(sup_e, n_samples = 200))
+```
+
+(The warning is the smallest county: 163 people on ART out of a population
+of 1,000 is a thin subsample at a 50% sampling fraction, and a few
+replicate refits do not settle. It is worth heeding rather than hiding --
+that county's contribution is the least certain of the three.)
+
+The same reasoning applies to **structured missingness** with no `subset` at
+all. `diagnosed` is `NA` for every HIV-negative subject, so an estimate of
+it is already conditional on being HIV-positive, and its weights total the
+fitted HIV-positive population. Pooling weights each county by that.
+
+### Two routes to a denominator
+
+A natural alternative is to compute each county's denominator separately --
+county population times the estimated prevalence of the subset condition --
+and pass those in:
+
+```{r}
+on_art_pop <- function(d, N) {
+  on <- factor(!is.na(d$on_art) & d$on_art == "Yes")
+  N * rds_estimate(on, id = id, recruiter_id = recruiter_id,
+                   degree = degree, time = time,
+                   data = d, population_size = N)$estimate[["TRUE"]]
+}
+c(west = on_art_pop(west, 1000), central = on_art_pop(central, 2500),
+  east = on_art_pop(east, 5000))
+```
+
+Close to the weight totals above, but not identical -- here under one
+percent apart. The two are different estimators of the same quantity. The
+weight totals come from the fit for `suppressed`, in which everyone not on
+ART sits in a single reserved group; the figures above come from a separate
+fit in which on-ART status is itself the outcome, with its own transition
+matrix and its own fitted degree distributions. Neither is more correct,
+and on these data the pooled estimate is the same to four decimal places
+either way. If you need a specific denominator -- one from programmatic
+data rather than from the survey, say -- pass it to `population_size` and
+it is used as given.
+
+# The same estimate from replicate weights
+
+`rds_pool()` answers one question at a time. Replicate weights answer all
+of them at once: an `n x B` matrix in which the first column is the sample
+weights and each remaining column is a full reweighting of the sample,
+computed on one bootstrap replicate. Any statistic's variance is then the
+variance of that statistic across the columns, which is the contract the
+**survey** package's `svrepdesign(type = "bootstrap")` expects.
+
+Compute them per county, then stack. `rds_pool_weights()` scales each
+county's columns to its own population, so the stacked matrix is a valid
+weighting of the combined sample:
+
+```{r}
+set.seed(7)
+rw_w <- rds_replicate_weights(est_w, n_samples = 200)
+rw_c <- rds_replicate_weights(est_c, n_samples = 200)
+rw_e <- rds_replicate_weights(est_e, n_samples = 200)
+
+stacked <- rds_pool_weights(west = rw_w, central = rw_c, east = rw_e)
+dim(stacked)
+```
+
+The rows are the counties in the order given, so bind the data the same
+way, and hand both to **survey**:
+
+```{r, message = FALSE}
+library(survey)
+country_data <- rbind(west, central, east)
+
+des <- svrepdesign(data = country_data, weights = stacked$weights,
+                   repweights = stacked[-1], type = "bootstrap",
+                   combined.weights = TRUE)
+svymean(~ hiv, des)
+```
+
+The same country estimate as `rds_pool()`, from a different route -- and
+the route matters, because `svymean` is now the least of what the design
+object can do.
+
+# A country-wide regression
+
+With the design in hand, any estimator in the **survey** package is
+available. A logistic regression of HIV status on age:
+
+```{r}
+fit <- svyglm(I(hiv == "Positive") ~ age, design = des,
+              family = quasibinomial())
+summary(fit)
+```
+
+Compare the unweighted regression on the same rows:
+
+```{r}
+coef(summary(glm(I(hiv == "Positive") ~ age, data = country_data,
+                 family = binomial)))
+```
+
+The two disagree twice over, and both disagreements are the design. The
+slopes differ because age in these populations runs with network size, and
+network size is exactly what RDS over-samples -- the unweighted sample's
+age composition is not the population's, and the weights correct it. The
+standard errors differ because the replicate columns carry the recruitment
+dependence that the unweighted fit's iid assumption ignores.
+
+Everything else in **survey** works the same way from here -- totals,
+ratios, subgroup estimates by `svyby()`, other regressions -- with every
+variance accounting for both the RDS design within counties and the
+stratification across them.
+
+Two requirements to keep in mind. And the replicate weights
+are only adjust for homophily in the estimand they were built (in this case 
+`hiv`) from. Applying the replicate wieghts to a different outcome variable is
+at best approximate. For a headline number, prefer `rds_bootstrap()` on each
+outcome of interest.
+
+## Where next
+
+- **`vignette("getting-started")`** -- the full walkthrough on one dataset.
+- **`vignette("estimators")`** -- HCG, successive sampling, Volz-Heckathorn,
+  and the bootstrap in detail.
+- **`vignette("diagnostics")`** -- cleaning the data and diagnosing the
+  sample.
