@@ -553,3 +553,28 @@ test_that("numeric, integer, Date and POSIXct times all pass", {
 test_that("the missing-time branch is unaffected (no time, small fraction)", {
   expect_silent(rds_estimate(hiv, data = rdscascade1000["time" != names(rdscascade1000)]))
 })
+
+test_that("breaks below 2 is an error, not a silently degenerate binning", {
+  d <- rdscascade1000
+  # breaks = 0 and -1 used to fall through to factor(x) and fit one group per
+  # distinct degree; breaks = 1 fit a single group; breaks = NA surfaced as
+  # "missing value where TRUE/FALSE needed" from the short-circuit.
+  for (bad in list(0, -1, 1, NA, NA_real_, c(2, 3), "2", NULL, Inf, 2.5)) {
+    expect_error(
+      suppressWarnings(rds_estimate(degree, data = d, population_size = 1000,
+                                    breaks = bad)),
+      "must be a single whole number >= 2")
+  }
+  expect_silent(RDS2:::.check_breaks(2))
+  expect_silent(RDS2:::.check_breaks(7L))
+})
+
+test_that("breaks is validated even when the outcome is categorical", {
+  # It is silently unused there, so an unchecked typo would be reported for
+  # one outcome type and ignored for another.
+  d <- rdscascade1000
+  expect_error(suppressWarnings(rds_estimate(hiv, data = d,
+                                             population_size = 1000,
+                                             breaks = 0)),
+               "must be a single whole number >= 2")
+})

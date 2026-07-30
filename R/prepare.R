@@ -171,6 +171,10 @@
                              transition_combine_rare_groups = TRUE,
                              transition_rare_group_count_limit = 10,
                              transition_pooling_min_groups = 5) {
+  # Checked whether or not the outcome turns out to be continuous: `breaks`
+  # is silently unused on the categorical branch, so a malformed value would
+  # otherwise be reported for one outcome type and ignored for another.
+  .check_breaks(breaks)
   mask <- .excluded_mask(outcome, subset)
   # Partition the mask by REASON. A subject held out by `subset` is MASKED:
   # they are not in the estimand's denominator, and their population mass

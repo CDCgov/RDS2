@@ -60,10 +60,9 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
   subject_id <- .getvar(enquo(subject_id), data, "id", "subject_id")
   subject_coupon <- .getvar(enquo(subject_coupon), data,
                             "subject_coupon")
-  coupon_cols <- .coupon_columns(enquo(coupons), data)
-
   ids <- as.character(subject_id)
   n <- length(ids)
+  coupon_cols <- .coupon_columns(enquo(coupons), data, n)
   if (anyNA(ids)) {
     stop(sprintf("subject_id is missing for %d subject(s); every subject needs an identifier.",
                  sum(is.na(ids))), call. = FALSE)
@@ -133,7 +132,7 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
 # before any of the branches below were reached. And evaluating it whole in
 # `data` would succeed but concatenate the columns into one long vector,
 # destroying exactly the structure this function exists to recover.
-.coupon_columns <- function(quo, data) {
+.coupon_columns <- function(quo, data, n = NULL) {
   # Re-splitting an already-captured expression, so the parts are rewrapped
   # with new_quosure() rather than enquo(): enquo() expanded any `!!` at the
   # call site, so what is left here is unquote-free by construction.
@@ -149,18 +148,7 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
     strings <- length(vals) > 0 &&
       all(vapply(vals, function(v) is.character(v) && length(v) == 1L,
                  logical(1)))
-    if (strings) {
-      nms <- unlist(vals)
-      if (!is.null(data) && all(nms %in% names(data))) {
-        return(lapply(nms, function(v) data[[v]]))
-      }
-      stop(sprintf("`coupons` names column(s) %s, but %s.",
-                   paste0("`", nms, "`", collapse = ", "),
-                   if (is.null(data)) "no `data` was given to look them up in"
-                   else sprintf("`data` has %s",
-                                paste0("`", setdiff(nms, names(data)), "`",
-                                       collapse = ", "))), call. = FALSE)
-    }
+    if (strings) return(.coupon_by_name(unlist(vals), data))
     return(vals)
   }
 
@@ -169,15 +157,39 @@ rid_from_coupons <- function(subject_id, subject_coupon, coupons,
     return(lapply(seq_len(ncol(value)), function(j) value[, j]))
   }
   if (is.data.frame(value) || is.list(value)) return(as.list(value))
-  # A character vector every one of whose entries names a column is a column
-  # spec; anything else is one column of coupon values, which are themselves
-  # character and must not be mistaken for names.
+  # A character vector is either a column SPEC or one column of coupon values,
+  # which are themselves character. Two things distinguish them: every entry
+  # naming a column, and the LENGTH -- a spec has one entry per coupon column,
+  # data has one per subject. Length matters because without it the same typo
+  # is reported two different ways: `c("a", "b")` written inline reaches the
+  # branch above and is told the columns do not exist, while the identical
+  # vector passed in a variable lands here, fails the name test, and is
+  # treated as a 2-row column of coupon numbers -- so the user gets a length
+  # complaint about a mistake that was never about lengths.
   if (is.character(value) && !is.null(data) && length(value) &&
-      all(value %in% names(data))) {
-    return(lapply(value, function(nm) data[[nm]]))
+      (all(value %in% names(data)) ||
+       (!is.null(n) && length(value) != n))) {
+    return(.coupon_by_name(value, data))
   }
   list(value)
 }
+
+# Look up coupon columns by name, or say precisely which names were not found.
+.coupon_by_name <- function(nms, data) {
+  if (is.null(data)) {
+    stop(sprintf("`coupons` names column(s) %s, but no `data` was given to look them up in.",
+                 .backtick(nms)), call. = FALSE)
+  }
+  miss <- setdiff(nms, names(data))
+  if (!length(miss)) return(lapply(nms, function(v) data[[v]]))
+  have <- names(data)
+  stop(sprintf("`coupons` names column(s) %s, which %s not in `data`. `data` has %s%s.",
+               .backtick(miss), if (length(miss) > 1) "are" else "is",
+               .backtick(utils::head(have, 12)),
+               if (length(have) > 12) ", ..." else ""), call. = FALSE)
+}
+
+.backtick <- function(x) paste0("`", x, "`", collapse = ", ")
 
 # Treat "" and whitespace as missing: coupon fields left blank are the normal
 # way an unused coupon is recorded, and they must not match each other.

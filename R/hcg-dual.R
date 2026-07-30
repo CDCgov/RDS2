@@ -642,8 +642,14 @@ hcg_small_fraction <- function(outcome,
     },
     transition_counts = transition_counts,
     is_seed = is_seed,
-    iterations = 0L,
-    converged = TRUE
+    # From the transition fit, on BOTH branches. The small-fraction estimator
+    # has no outer iteration of its own -- y_hat is a closed-form function of
+    # the row flows -- but the theta it reads is fitted iteratively, and that
+    # is the only thing here that can fail to converge. Reporting a constant
+    # TRUE claimed a guarantee the fit had not made: hcg_transition() takes
+    # ~100 iterations on ordinary data and can hit its cap.
+    iterations = theta_fit$iterations,
+    converged = theta_fit$converged
   )
   if (!is.null(seed_design)) {
     seed_share <- seed_design$tally / sum(seed_design$tally)
@@ -656,8 +662,6 @@ hcg_small_fraction <- function(outcome,
     } else {
       sum(y_hat[positive_share]^2 / seed_share[positive_share]) - 1
     }
-    result$converged <- theta_fit$converged
-    result$iterations <- theta_fit$iterations
     # Normalized per-subject seed weights (NA off seeds), stored so
     # downstream consumers -- rds_weights, the bootstrap -- can
     # derive everything seed-related from the fit alone. Only the

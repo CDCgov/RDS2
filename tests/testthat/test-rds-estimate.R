@@ -319,3 +319,82 @@ test_that("weights() on a weightless estimate errors actionably", {
   e2 <- rds_estimate(hiv, data = rdscascade1000, population_size = 1000)
   expect_identical(weights(e2), e2$weights)
 })
+
+test_that("fitting options that the running branch has no use for are refused", {
+  # `...` promises an option is honoured or refused. These used to be neither:
+  # accepted by name, then dropped because the call took the reduced branch,
+  # giving a result identical to not passing them at all.
+  d <- rdscascade1000
+  expect_error(
+    suppressWarnings(rds_estimate(hiv, data = d, method = "ss",
+                                  tol = 1e-12, damping = 0.01)),
+    "`tol`, `damping` do not apply here")
+  expect_error(
+    suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000,
+                                  small_fraction = TRUE, nodes = 64)),
+    "you passed small_fraction = TRUE")
+  expect_error(
+    suppressWarnings(rds_estimate(hiv, data = d, nodes = 64)),
+    "no `population_size` was given")
+  # Previously a bare R "unused argument (nodes = 64)" from the estimator.
+  expect_error(
+    suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000,
+                                  small_fraction = TRUE, nodes = 64)),
+    "^rds_estimate\\(\\)")
+})
+
+test_that("a supplied ss fit still refuses fixed-point options, via .estimate_ss", {
+  # The branch check defers here rather than intercepting: this message names
+  # where to set the option instead, which the generic one cannot.
+  d <- rdscascade1000
+  f <- ss_fixed_point(d$degree, population_size = 1000)
+  expect_error(
+    suppressWarnings(rds_estimate(hiv, data = d, method = "ss",
+                                  population_size = 1000, fit = f,
+                                  tol = 1e-9)),
+    "but a `fit` was supplied and is used as given")
+  expect_s3_class(
+    suppressWarnings(rds_estimate(hiv, data = d, method = "ss",
+                                  population_size = 1000, fit = f)),
+    "rds_estimate")
+})
+
+test_that("an auto-selected small fraction warns and drops the option", {
+  # The caller wrote nothing contradictory -- the package chose the regime --
+  # so this warns rather than errors, and must still complete. Dropping the
+  # name matters: left in, it reaches an estimator with no such formal.
+  d <- rdscascade1000
+  expect_warning(
+    e <- suppressMessages(rds_estimate(hiv, data = d, population_size = 1e6,
+                                       nodes = 64)),
+    "selected automatically")
+  expect_s3_class(e, "rds_estimate")
+  expect_identical(e$fit$estimation_mode, "small_fraction")
+})
+
+test_that("options that do apply are still honoured", {
+  d <- rdscascade1000
+  expect_s3_class(suppressWarnings(rds_estimate(hiv, data = d,
+                                                population_size = 1000,
+                                                nodes = 64)), "rds_estimate")
+  expect_s3_class(suppressWarnings(rds_estimate(hiv, data = d, method = "ss",
+                                                population_size = 1000,
+                                                tol = 1e-9)), "rds_estimate")
+  # `breaks` is a preparation option, not a branch option, so it survives.
+  expect_s3_class(suppressWarnings(rds_estimate(hiv, data = d,
+                                                population_size = 1000,
+                                                small_fraction = TRUE,
+                                                breaks = 3)), "rds_estimate")
+})
+
+test_that("the small-fraction fit reports its transition fit's convergence", {
+  # `converged` was hardcoded TRUE and `iterations` 0 on the unseeded path,
+  # discarding the only thing in that estimator that can fail to converge.
+  d <- rdscascade1000
+  f <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000,
+                                     small_fraction = TRUE))$fit
+  tf <- RDS2:::hcg_transition(f$transition_counts)
+  expect_identical(f$iterations, tf$iterations)
+  expect_identical(f$converged, tf$converged)
+  expect_gt(f$iterations, 0L)
+})

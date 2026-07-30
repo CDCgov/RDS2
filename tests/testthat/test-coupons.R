@@ -155,3 +155,34 @@ test_that("coupons accept the tidy pronouns like any other column argument", {
   got <- rid_from_coupons(id, own, c(.data$cp1, .data$cp2), data = cp)
   expect_equal(got, rid_from_coupons(id, own, c(cp1, cp2), data = cp))
 })
+
+test_that("a missing coupon column says which name is missing, not which is present", {
+  # The message used to read "`coupons` names column(s) `nope1`, `nope2`, but
+  # `data` has `nope1`, `nope2`." -- setdiff() returns what is MISSING, and
+  # the sentence claimed it was what was present.
+  expect_error(rid_from_coupons(id, own, c("nope1", "nope2"), data = cp),
+               "which are not in `data`")
+  expect_error(rid_from_coupons(id, own, c("nope1", "nope2"), data = cp),
+               "`nope1`, `nope2`")
+  expect_error(rid_from_coupons(id, own, c("cp1", "nope2"), data = cp),
+               "names column\\(s\\) `nope2`, which is not in `data`")
+})
+
+test_that("a column spec in a variable errors the same way as one written inline", {
+  # Same typo, two spellings. The variable form used to miss the name branch,
+  # be read as a 2-row column of coupon numbers, and report a LENGTH problem.
+  v <- c("nope1", "nope2")
+  inline <- tryCatch(rid_from_coupons(id, own, c("nope1", "nope2"), data = cp),
+                     error = conditionMessage)
+  viavar <- tryCatch(rid_from_coupons(id, own, v, data = cp),
+                     error = conditionMessage)
+  expect_equal(viavar, inline)
+  expect_false(grepl("entries but there are", viavar))
+})
+
+test_that("a character column of coupon values is still read as data", {
+  # The length test must not capture the legitimate one-column case: a vector
+  # with one entry per subject is coupon numbers, whatever it contains.
+  one <- rid_from_coupons(id, own, cp$cp1, data = cp)
+  expect_equal(one, rid_from_coupons(id, own, c(cp1), data = cp))
+})

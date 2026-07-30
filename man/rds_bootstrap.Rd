@@ -71,8 +71,7 @@ some other fit, use \code{\link[=hcg_replicates]{hcg_replicates()}}, which takes
 \code{fun}.
 
 \strong{Replicate refits are cheaper than the point fit.} Each replicate is
-refitted at \code{refit_nodes} and without per-subject weights, which the
-interval never reads.
+refitted at \code{refit_nodes}, a coarser quadrature than the point fit uses.
 
 \strong{The design effect} is the bootstrap variance over the variance a simple
 random sample of the same size would have given: \code{p(1-p)/n} for a

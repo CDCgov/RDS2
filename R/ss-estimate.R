@@ -148,11 +148,17 @@
     sd = spread, quantiles = quantiles,
     weights = w,
     excluded = excl,
+    # The reason half of `excluded`: TRUE where the subject was held out by
+    # `subset` rather than by a missing outcome. Carried because the
+    # bootstrap has to rebuild a generating fit that splits the two the same
+    # way this estimate did (see .ss_generator()).
+    masked = prep$masked[r],
     ids = ids,
     # Same contract as the hcg branch: the estimand and the degree in the
     # user's row order, with exclusion folded into the VALUE exactly as a
     # replicate carries it (NA for continuous, the reserved level otherwise).
-    estimand = .estimand_with_exclusion(raw, excl, prep$is_continuous),
+    estimand = .estimand_with_exclusion(raw, excl, prep$is_continuous,
+                                        prep$masked[r]),
     degrees = deg,
     subset_share = subset_share,
     n_missing = sum(excl & !prep$masked[r]),

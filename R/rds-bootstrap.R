@@ -69,8 +69,7 @@
 #' `fun`.
 #'
 #' **Replicate refits are cheaper than the point fit.** Each replicate is
-#' refitted at `refit_nodes` and without per-subject weights, which the
-#' interval never reads.
+#' refitted at `refit_nodes`, a coarser quadrature than the point fit uses.
 #'
 #' **The design effect** is the bootstrap variance over the variance a simple
 #' random sample of the same size would have given: `p(1-p)/n` for a
@@ -169,11 +168,20 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 # inherited, hence the one place hcg_params can act.
 .ss_generator <- function(estimate, hcg_params = list()) {
   d <- estimate$data
+  # The generating fit has to split missing from subset-masked exactly as the
+  # estimate did, because rds_replicate_weights() matches a replicate unit to
+  # an original respondent on (estimand value, degree) and the two reserved
+  # levels are distinct values. `raw_outcome` already carries NA where the
+  # outcome was missing, so the fit re-derives those itself; only the masked
+  # subjects need `subset` to say so. Handing it `!excluded` -- both reasons
+  # at once -- labels the missing subjects as masked, and every replicate
+  # unit drawn into that group then matches nothing.
+  masked <- estimate$masked
   args <- list(
     outcome = estimate$raw_outcome, id = d$id, recruiter_id = d$recruiter_id,
     degree = d$degree, time = estimate$times,
     population_size = estimate$recipe$population_size,
-    subset = !estimate$excluded, weights = TRUE)
+    subset = if (any(masked)) !masked else NULL, weights = TRUE)
   if (length(hcg_params)) {
     if (is.null(names(hcg_params)) || any(!nzchar(names(hcg_params)))) {
       stop("`hcg_params` must be a named list.", call. = FALSE)
@@ -283,9 +291,26 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 # plus whether its own fit converged, so a run that quietly failed to converge
 # on half its replicates can say so once rather than 500 times.
 .bootstrap_refit <- function(estimate, refit_nodes = NULL) {
-  # weights = FALSE: only $estimate and $fit$converged are read here, and the
-  # per-subject weights are ~17% of an HCG refit. rds_replicate_weights() is
-  # the consumer that needs them, and it asks for its own closure.
+  # weights = FALSE: only $estimate and $fit$converged are read here, so the
+  # refit result should not carry an n-vector nothing reads.
+  #
+  # It does NOT make the refit faster, and the flag cannot be made to.
+  # .rds_estimate_fit() derives the estimate from `fit$weights`, so it calls
+  # hcg(weights = TRUE) unconditionally and every replicate computes weights
+  # it then discards. Measured cost inside hcg(): 15% of the fit at 128
+  # nodes, 5% at the 64 the refits use.
+  #
+  # Recoverable in principle, for CATEGORICAL outcomes only: the estimate is
+  # exactly fit$y renormalised over the non-reserved groups (verified to
+  # machine precision with a missing group, with a subset, and with both). It
+  # is left alone because the other two consumers are not group-level -- a
+  # continuous outcome needs a Hajek mean of the raw values, and
+  # `subset_share` splits the excluded mass by weight when rare-group pooling
+  # has merged the two reserved levels into one fitted group. Worth ~5% of a
+  # bootstrap against the 1.44x already taken by refit_nodes.
+  #
+  # rds_replicate_weights() is the consumer that needs the weights, and it
+  # asks for its own closure.
   est_fun <- .replicate_estimator(estimate, weights = FALSE,
                                   refit_nodes = refit_nodes)
   function(b) {

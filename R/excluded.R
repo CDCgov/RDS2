@@ -94,6 +94,23 @@
   e
 }
 
+# `breaks` reaches .cut_quantile as a bin count, where anything below 2 makes
+# the binning meaningless rather than merely coarse -- and does so silently,
+# because seq(0, 1, length.out = breaks + 1) degenerates instead of failing.
+# Left unchecked, `breaks = 0` and `breaks = -1` fall through to factor(x) and
+# fit one group per distinct value, `breaks = 1` fits a single group, and
+# `breaks = NA` surfaces as "missing value where TRUE/FALSE needed" from the
+# short-circuit below. Checked here so the message names the argument.
+.check_breaks <- function(breaks) {
+  ok <- length(breaks) == 1L && is.numeric(breaks) && !is.na(breaks) &&
+    is.finite(breaks) && breaks == round(breaks) && breaks >= 2
+  if (!ok) {
+    stop(sprintf("`breaks` must be a single whole number >= 2; got %s. It is the number of quantile bins a continuous outcome is cut into, and fewer than two bins leaves nothing to compare.",
+                 paste(deparse(breaks), collapse = "")), call. = FALSE)
+  }
+  invisible(breaks)
+}
+
 # Quantile binning for a continuous outcome. Replaces Hmisc::cut2, which is
 # RDS's only Hmisc call site (RDS/R/utils.R:70-76), with base quantile + cut,
 # keeping the "<= g distinct values means it is already categorical"

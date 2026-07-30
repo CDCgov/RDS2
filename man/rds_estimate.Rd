@@ -59,10 +59,12 @@ was given.}
 \item{subset}{Logical vector; subjects outside it are held out of the
 estimate but kept in the recruitment tree, exactly as missing outcomes are.}
 
-\item{weights}{If \code{TRUE} (default) compute per-subject sample weights,
-returned by \code{weights()} in the original row order. Excluded subjects
-carry weight zero and the rest total the fitted size of the denominator
-population -- see Details.}
+\item{weights}{If \code{TRUE} (default) the result carries per-subject sample
+weights, returned by \code{weights()} in the original row order. Excluded
+subjects carry weight zero and the rest total the fitted size of the
+denominator population -- see Details. \code{FALSE} drops them from the
+result; it does not make the fit cheaper, since the estimate is computed
+from those weights either way.}
 
 \item{impute_degree}{Impute missing degrees with the within-group median.
 Applies identically under both methods -- they share one preparation
@@ -71,6 +73,12 @@ pipeline.}
 \item{...}{Estimator-specific options, validated against the selected
 method's known set and \strong{never silently ignored} -- an option belonging
 to the other method errors, naming which method it applies to.
+
+Fitting options are checked against the regime as well as the method,
+since the small-fraction and Volz-Heckathorn forms have no quadrature or
+fixed point to configure. Asking for one there errors when the regime was
+your choice (\code{small_fraction = TRUE}, or no \code{population_size}), and warns
+when the package selected it for you on \code{n / N}, saying how to override.
 
 For \code{method = "hcg"}: \code{breaks} (quantile bins for a continuous outcome,
 default 2), \code{transition_combine_rare_groups} (default \code{TRUE}; pool groups

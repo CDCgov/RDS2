@@ -36,16 +36,24 @@
 #'   was given.
 #' @param subset Logical vector; subjects outside it are held out of the
 #'   estimate but kept in the recruitment tree, exactly as missing outcomes are.
-#' @param weights If `TRUE` (default) compute per-subject sample weights,
-#'   returned by `weights()` in the original row order. Excluded subjects
-#'   carry weight zero and the rest total the fitted size of the denominator
-#'   population -- see Details.
+#' @param weights If `TRUE` (default) the result carries per-subject sample
+#'   weights, returned by `weights()` in the original row order. Excluded
+#'   subjects carry weight zero and the rest total the fitted size of the
+#'   denominator population -- see Details. `FALSE` drops them from the
+#'   result; it does not make the fit cheaper, since the estimate is computed
+#'   from those weights either way.
 #' @param impute_degree Impute missing degrees with the within-group median.
 #'   Applies identically under both methods -- they share one preparation
 #'   pipeline.
 #' @param ... Estimator-specific options, validated against the selected
 #'   method's known set and **never silently ignored** -- an option belonging
 #'   to the other method errors, naming which method it applies to.
+#'
+#'   Fitting options are checked against the regime as well as the method,
+#'   since the small-fraction and Volz-Heckathorn forms have no quadrature or
+#'   fixed point to configure. Asking for one there errors when the regime was
+#'   your choice (`small_fraction = TRUE`, or no `population_size`), and warns
+#'   when the package selected it for you on `n / N`, saying how to override.
 #'
 #'   For `method = "hcg"`: `breaks` (quantile bins for a continuous outcome,
 #'   default 2), `transition_combine_rare_groups` (default `TRUE`; pool groups
@@ -254,6 +262,11 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   subset_label <- .arg_label(q_subset)
   subset <- .mask_eval(q_subset, data)
 
+  # Deferred until here, unlike the name check above, because whether an
+  # option applies depends on the sampling fraction and so on `n`.
+  dots <- .check_dots_apply(dots, method, length(outcome), population_size,
+                            small_fraction, has_fit = !is.null(dots$fit))
+
   out <- if (method == "ss") {
     .estimate_ss(
       outcome = outcome, id = id, recruiter_id = recruiter_id,
@@ -318,6 +331,67 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                paste0("`", known, "`", collapse = ", ")), call. = FALSE)
 }
 
+# Options that exist only on ONE branch of their estimator. Both estimators
+# have a reduced form -- hcg's small-fraction closed form, ss's
+# Volz-Heckathorn 1/degree -- that takes none of them.
+.branch_only_dots <- list(
+  hcg = c("nodes", "tol", "max_iterations", "verbose"),
+  ss  = c("inclusion", "nodes", "tol", "damping", "max_iterations")
+)
+
+# `...` promises each option is either honoured or refused. An option that is
+# neither -- accepted by name, then dropped because the call took the branch
+# that has no such knob -- breaks that promise silently, and the user gets a
+# result identical to not having passed it. Name validation alone cannot see
+# this: which branch runs depends on `population_size`, `small_fraction`, `n`
+# and (for ss) whether a `fit` was supplied, none of which are names.
+.check_dots_apply <- function(dots, method, n, population_size,
+                              small_fraction, has_fit) {
+  hit <- intersect(names(dots), .branch_only_dots[[method]])
+  if (!length(hit)) return(dots)
+  argl <- paste0("`", hit, "`", collapse = ", ")
+  verb <- if (length(hit) > 1) "do" else "does"
+
+  # A supplied `fit` is .estimate_ss()'s to refuse: it already rejects every
+  # ss_fixed_point option in that case, and its message says where to set them
+  # instead. Checking here too would only replace a better error with a worse
+  # one, and would fire first.
+  if (method == "ss" && has_fit) return(dots)
+
+  # ss has no automatic rule: it drops to Volz-Heckathorn only when the caller
+  # leaves out `population_size` or asks for it. hcg also selects the reduced
+  # form on its own when the sampling fraction is tiny.
+  reduced <- if (method == "ss") {
+    if (is.null(small_fraction)) is.null(population_size) else
+      isTRUE(small_fraction)
+  } else {
+    .use_small_fraction(n, population_size, small_fraction)
+  }
+  if (!reduced) return(dots)
+
+  what <- if (method == "ss") {
+    "Volz-Heckathorn weights are 1/degree, so there is no fixed point to configure"
+  } else {
+    "the small-fraction closed form has no quadrature or inner iteration to configure"
+  }
+
+  # A contradiction the caller wrote is an error; a branch the package chose
+  # for them is not their mistake, so it warns and says how to override.
+  if (isTRUE(small_fraction) || is.null(population_size)) {
+    why <- if (isTRUE(small_fraction)) "you passed small_fraction = TRUE" else
+      "no `population_size` was given, which leaves this the only estimator available"
+    stop(sprintf("rds_estimate(): %s %s not apply here -- %s, and %s.",
+                 argl, verb, why, what), call. = FALSE)
+  }
+  warning(sprintf("rds_estimate(): %s %s nothing here. The sampling fraction is %.2g, so the small-fraction estimator was selected automatically, and %s. Pass small_fraction = FALSE to use the finite-population estimator.",
+                  argl, if (length(hit) > 1) "change" else "changes",
+                  n / population_size, what), call. = FALSE)
+  # Dropped, not just reported: a warning has to let the call go through, and
+  # these names would otherwise reach an estimator that has no such formal and
+  # raise a bare "unused argument" on the way out.
+  dots[setdiff(names(dots), hit)]
+}
+
 # The estimator proper, on plain vectors.
 #
 # rds_estimate() above is a resolution shell and nothing else. The split
@@ -364,6 +438,13 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # prep has already sorted into recruitment order, so the kernel's order
   # contract is satisfied by construction; pass the prepared time so its
   # assertion is a real check rather than a formality.
+  #
+  # `weights = TRUE` regardless of the caller's `weights`, and this is not an
+  # oversight: the estimate itself is a weighted mean of the per-subject
+  # weights (see `w <- fit$weights` below), so there is no branch that can
+  # skip computing them. `weights = FALSE` is a statement about what the
+  # RESULT carries, not a request to do less work -- measured at 128 and 64
+  # nodes it is not faster, and the fit keeps its own copy either way.
   fit <- do.call(hcg, c(list(
     outcome = prep$outcome, id = prep$id, recruiter_id = prep$recruiter_id,
     degree = prep$degree, time = prep$time,
@@ -435,6 +516,10 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     sd = spread, quantiles = quantiles,
     weights = w[prep$restore],                     # original row order
     excluded = prep$excluded[prep$restore],
+    # The reason half of `excluded`: TRUE where `subset` held the subject out
+    # rather than a missing outcome. Both estimators record it, so anything
+    # that has to reproduce the split reads one field on either.
+    masked = prep$masked[prep$restore],
     # Subject ids in the ORIGINAL row order. This is the key that maps a
     # replicate row (which is in recruitment order) back to the row the user
     # passed in -- see rds_replicate_weights(), whose whole contract is that

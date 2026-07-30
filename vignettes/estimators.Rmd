@@ -102,8 +102,7 @@ Three implementation details:
 - The inclusion probabilities are computed, not simulated. `pi_d(K)` has no
   closed form, but it can be evaluated deterministically by quadrature (a
   Normal/Edgeworth approximation of the sequential draw, accurate to about
-  `1e-6` relative; `inclusion = "exact"` uses an exact binomial convolution
-  instead, at considerable cost).
+  `1e-6` relative).
 - The iteration is damped and runs to convergence. Each pass moves the
   counts part of the way toward the update, with the step size adapting to
   the residual, and iteration stops when no class count moves by more than

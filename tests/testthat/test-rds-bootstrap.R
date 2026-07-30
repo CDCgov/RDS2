@@ -351,6 +351,57 @@ test_that(".estimand_with_exclusion is what the fit records for replicates", {
   expect_equal(recorded, e$estimand[e$order])
 })
 
+test_that("the bootstrap generator labels exclusion the way the estimate does", {
+  # rds_replicate_weights() matches a replicate unit to an original respondent
+  # on (estimand value, degree). The generating fit supplies the value and the
+  # estimate supplies the table, so a subject the two label DIFFERENTLY
+  # matches no cell and no group margin, and its weight is dropped from the
+  # column. Both reserved levels are ordinary values to that match, which is
+  # why the two reasons have to agree and not merely both mean "out".
+  #
+  # The hcg generator is the estimate's own fit, so it agrees by
+  # construction. The ss generator is built fresh -- that is the one that can
+  # drift, and did.
+  d <- rdsmadrona
+  d$time <- seq_len(nrow(d))
+  set.seed(5)
+  d$todiseased[sample(nrow(d), 20)] <- NA
+
+  for (m in c("hcg", "ss")) {
+    e <- suppressWarnings(rds_estimate(todiseased, data = d, time = time,
+                                       method = m, population_size = 1000))
+    gen <- suppressWarnings(RDS2:::.bootstrap_generator(e, list()))
+    lab <- as.character(gen$data$outcome_original)[match(e$ids, gen$data$id)]
+    expect_equal(lab, as.character(e$estimand), info = m)
+
+    # And the consequence, end to end: with no `subset` the retained weights
+    # total the whole population, so a replicate column that lost units to a
+    # failed match would come up short.
+    set.seed(2)
+    rw <- suppressWarnings(rds_replicate_weights(e, n_samples = 5))
+    expect_equal(unname(colSums(rw[-1])), rep(1000, 5), tolerance = 1e-8,
+                 info = m)
+  }
+})
+
+test_that("the generator splits masked from missing, not just excluded", {
+  # A subset and a missing outcome are different reserved levels, and an
+  # estimate carrying both must hand the generator both.
+  d <- rdscascade1000
+  set.seed(11)
+  d$diagnosed[sample(nrow(d), 15)] <- NA
+
+  e <- suppressWarnings(rds_estimate(diagnosed, data = d, method = "ss",
+                                     population_size = 1000,
+                                     subset = degree > 3))
+  expect_true(any(e$masked))
+  expect_true(any(e$excluded & !e$masked))
+  gen <- suppressWarnings(RDS2:::.bootstrap_generator(e, list()))
+  lab <- as.character(gen$data$outcome_original)[match(e$ids, gen$data$id)]
+  expect_equal(lab, as.character(e$estimand))
+  expect_true(all(c(RDS2:::.rds_excluded, RDS2:::.rds_excluded_subset) %in% lab))
+})
+
 test_that(".attach_bootstrap fills unsampled groups with zero, not NA", {
   e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   reps <- list(list(est = c("0" = 0.8, "1" = 0.2), converged = TRUE),
@@ -420,7 +471,7 @@ test_that("start= no longer exists anywhere in the hcg family", {
                "unused argument")
 })
 
-test_that("bootstrap refits run at nodes = 64 and without weights", {
+test_that("bootstrap refits run at nodes = 64 and drop the weight vector", {
   d <- rdscascade1000
   est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000))
   set.seed(4)
