@@ -4,12 +4,7 @@
 \alias{rds_pool}
 \title{Pool estimates across disjoint RDS samples}
 \usage{
-rds_pool(
-  ...,
-  population_size = NULL,
-  subset_population = FALSE,
-  n_draws = 2000
-)
+rds_pool(..., population_size = NULL, subset_population = FALSE)
 }
 \arguments{
 \item{...}{Estimates from \code{\link[=rds_estimate]{rds_estimate()}}, or a single
@@ -35,9 +30,6 @@ be passed for a conditional estimand and still weight it correctly.
 programmatic data rather than estimated from the survey. Ignored when
 \code{population_size} is not supplied, and a no-op for an unconditional
 estimand, whose share is 1.}
-
-\item{n_draws}{Size of the pooled replicate distribution. Only used when
-every site carries bootstrap replicates.}
 }
 \value{
 An \code{rds_pool} object with \verb{$estimate}, \verb{$se}, \verb{$ci}, \verb{$sites},
@@ -54,14 +46,15 @@ is a separate population and \code{N_h} is its size. It is not a way to combine
 several samples from the \emph{same} population, which needs a different
 construction entirely.
 
-\strong{The interval.} Sites are independent, so replicate \emph{b} of one site has
-nothing to do with replicate \emph{b} of another and pairing them by index would
-be arbitrary. The pooled distribution is instead built by drawing
-independently from each site's replicates, which handles unequal replicate
-counts natively and discards none of them. If any site has no replicates,
-the standard errors are combined analytically instead --
-\verb{Var = sum_h N_h^2 Var_h / (sum_h N_h)^2} -- which gives the same variance
-but no pooled distribution.
+\strong{The interval is closed form.} Sites are independent, so
+\verb{Var = sum_h N_h^2 Var_h / (sum_h N_h)^2} exactly, and the site variances
+come from each site's own bootstrap. Nothing is simulated, so the same
+inputs always give the same interval.
+
+\verb{$replicates} carries the pooled distribution for anyone who wants it,
+pairing each site's replicate \emph{i} and truncated to the site with the
+fewest. Any pairing is valid under independence; this one is deterministic.
+Its spread is \strong{not} what the standard error is computed from.
 
 \strong{Categorical outcomes must share their groups.} Pooling is per level, and
 a level missing from one site is treated as prevalence zero there, which is

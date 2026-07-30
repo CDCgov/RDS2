@@ -8,27 +8,24 @@
 #
 #   p_hat = sum_h N_h p_hat_h / sum_h N_h
 #
-# The interval is where the design decision is. Sites are INDEPENDENT samples,
-# so replicate b of site 1 has no relationship to replicate b of site 2, and
-# pairing them by index is arbitrary. The obvious implementation -- resample
-# every site down to min(B_h) and add the columns -- therefore throws away
-# replicates for no gain, and worse, its answer depends on an ordering that
-# carries no information.
+# The interval is closed form. Sites are INDEPENDENT, so
 #
-# So the pooled draw is built by sampling INDEPENDENTLY from each site's
-# replicate distribution:
+#   Var(p_hat) = sum_h (N_h/N)^2 Var_h
 #
-#   p^(i) = sum_h N_h p_h^(b_h(i)) / sum_h N_h,   b_h(i) drawn iid from site h
+# exactly, and the per-site variances are already in hand from each site's own
+# bootstrap. There is nothing to simulate.
 #
-# This handles unequal B_h natively, discards nothing, and makes the number of
-# pooled draws a free choice rather than a consequence of the smallest site.
-# It is exact under independence in the sense that matters: the pooled draw's
-# variance converges to sum_h (N_h/N)^2 Var_h, which is what independence
-# implies.
+# An earlier version built a pooled distribution by drawing independently from
+# each site's replicates and took its sd. That estimates a quantity the line
+# above computes, and estimates it noisily -- at 2000 draws the pooled se moved
+# about 5% run to run on identical inputs, so an interval depended on the RNG
+# state. The draw is gone.
 #
-# The analytic fallback -- combining the per-site standard errors directly --
-# is used when a site has no replicates. It gives the same variance; what it
-# cannot give is a pooled DISTRIBUTION, which is why the draw is preferred.
+# `$replicates` is still returned for anyone wanting the pooled DISTRIBUTION
+# rather than its second moment. It pairs each site's replicate i, truncated to
+# the shortest site. Any pairing is valid, because independence makes every
+# combination of one draw per site a legitimate pooled draw; the index pairing
+# is chosen because it is deterministic.
 
 #' Pool estimates across disjoint RDS samples
 #'
@@ -56,8 +53,6 @@
 #'   programmatic data rather than estimated from the survey. Ignored when
 #'   `population_size` is not supplied, and a no-op for an unconditional
 #'   estimand, whose share is 1.
-#' @param n_draws Size of the pooled replicate distribution. Only used when
-#'   every site carries bootstrap replicates.
 #' @return An `rds_pool` object with `$estimate`, `$se`, `$ci`, `$sites`,
 #'   `$population_size` and, when replicates were available, `$replicates`.
 #'   `as.data.frame()` extracts the pooled estimate table.
@@ -67,14 +62,15 @@
 #' several samples from the *same* population, which needs a different
 #' construction entirely.
 #'
-#' **The interval.** Sites are independent, so replicate *b* of one site has
-#' nothing to do with replicate *b* of another and pairing them by index would
-#' be arbitrary. The pooled distribution is instead built by drawing
-#' independently from each site's replicates, which handles unequal replicate
-#' counts natively and discards none of them. If any site has no replicates,
-#' the standard errors are combined analytically instead --
-#' `Var = sum_h N_h^2 Var_h / (sum_h N_h)^2` -- which gives the same variance
-#' but no pooled distribution.
+#' **The interval is closed form.** Sites are independent, so
+#' `Var = sum_h N_h^2 Var_h / (sum_h N_h)^2` exactly, and the site variances
+#' come from each site's own bootstrap. Nothing is simulated, so the same
+#' inputs always give the same interval.
+#'
+#' `$replicates` carries the pooled distribution for anyone who wants it,
+#' pairing each site's replicate *i* and truncated to the site with the
+#' fewest. Any pairing is valid under independence; this one is deterministic.
+#' Its spread is **not** what the standard error is computed from.
 #'
 #' **Categorical outcomes must share their groups.** Pooling is per level, and
 #' a level missing from one site is treated as prevalence zero there, which is
@@ -99,8 +95,8 @@
 #' @seealso [rds_pool_weights()] for the weight-level version, which supports
 #'   regression and anything else `survey` can express.
 #' @export
-rds_pool <- function(..., population_size = NULL, subset_population = FALSE,
-                     n_draws = 2000) {
+rds_pool <- function(..., population_size = NULL,
+                     subset_population = FALSE) {
   ests <- .pool_collect(...)
   k <- length(ests)
 
@@ -173,33 +169,38 @@ rds_pool <- function(..., population_size = NULL, subset_population = FALSE,
   estimate <- as.numeric(per_site %*% share)
   names(estimate) <- nm
 
-  # Pooled distribution by independent draws, when every site has replicates.
+  # The pooled REPLICATES, when every site has them. Row i combines each
+  # site's replicate i, truncated to the shortest site. The sites are
+  # independent, so any pairing of their replicates is a valid draw from the
+  # pooled distribution and the index one is as good as another -- with the
+  # advantage of being deterministic.
   has_reps <- vapply(ests, function(e) !is.null(e$replicates), logical(1))
   replicates <- NULL
   if (all(has_reps)) {
-    n_draws <- as.integer(n_draws)
-    if (is.na(n_draws) || n_draws < 2) {
-      stop("`n_draws` must be at least 2.", call. = FALSE)
-    }
-    replicates <- matrix(0, nrow = n_draws, ncol = length(estimate),
+    B <- min(vapply(ests, function(e) nrow(e$replicates), numeric(1)))
+    replicates <- matrix(0, nrow = B, ncol = length(estimate),
                          dimnames = list(NULL, nm))
     for (h in seq_len(k)) {
-      R <- ests[[h]]$replicates
-      # Independent draws, not a paired index: see the file header.
-      pick <- sample.int(nrow(R), n_draws, replace = TRUE)
-      Rh <- R[pick, , drop = FALSE]
+      R <- ests[[h]]$replicates[seq_len(B), , drop = FALSE]
       if (!continuous) {
-        aligned <- matrix(0, nrow = n_draws, ncol = length(nm),
+        aligned <- matrix(0, nrow = B, ncol = length(nm),
                           dimnames = list(NULL, nm))
         hit <- intersect(colnames(R), nm)
-        aligned[, hit] <- Rh[, hit, drop = FALSE]
-        Rh <- aligned
+        aligned[, hit] <- R[, hit, drop = FALSE]
+        R <- aligned
       }
-      replicates <- replicates + share[h] * Rh
+      replicates <- replicates + share[h] * R
     }
-    se <- apply(replicates, 2L, stats::sd)
-    var_source <- "pooled replicate draws"
-  } else {
+  }
+
+  # The standard error is ALWAYS the closed form, never the spread of the
+  # replicates above. Under independence Var = sum_h share_h^2 Var_h exactly,
+  # so taking the sd of a pooled draw would be estimating a quantity already
+  # in hand -- and estimating it noisily: at 2000 draws the pooled se wobbled
+  # by about 5% run to run on identical inputs, which made an interval depend
+  # on the RNG state. The replicates are still returned, for anyone wanting
+  # the pooled distribution itself.
+  {
     ses <- lapply(ests, function(e) if (is.null(e$se)) NULL else align(e$se))
     no_se <- vapply(ses, is.null, logical(1))
     if (all(no_se)) {
@@ -217,7 +218,7 @@ rds_pool <- function(..., population_size = NULL, subset_population = FALSE,
       v <- vapply(ses, identity, numeric(length(estimate)))
       if (is.null(dim(v))) v <- matrix(v, nrow = 1L)
       se <- sqrt(as.numeric(v^2 %*% share^2))
-      var_source <- "analytic (site standard errors combined)"
+      var_source <- "site standard errors combined analytically"
     }
   }
   names(se) <- nm
@@ -228,7 +229,7 @@ rds_pool <- function(..., population_size = NULL, subset_population = FALSE,
   out <- list(
     estimate = estimate, se = se, ci = ci,
     outcome_type = types[[1]],
-    replicates = replicates, n_draws = if (is.null(replicates)) NULL else nrow(replicates),
+    replicates = replicates,
     variance_source = var_source,
     sites = data.frame(site = names(ests), population_size = N,
                        share = share, n = vapply(ests, function(e) e$n,

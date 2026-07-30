@@ -191,3 +191,75 @@ rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
   lab <- rlang::as_label(rlang::quo_get_expr(quo))
   if (identical(lab, "NULL")) NULL else lab
 }
+
+#' Recruitment diagnostics for a tree
+#'
+#' Four views of how recruitment actually went: how the sample accumulated,
+#' whether network size drifted as chains lengthened, whether recruitment was
+#' dying out, and how evenly the seeds contributed.
+#'
+#' @inheritParams rds_validate_tree
+#' @param degree Network size. Resolved from a `degree` column of `data` when
+#'   not supplied.
+#' @return A `ggplot` object.
+#' @details
+#' Read the third panel against the first: mean recruits per subject falling
+#' below one means each wave is smaller than the last and the chains are
+#' burning out, which caps how far the sample can travel from its seeds. The
+#' fourth panel is the seed-level version of the same worry -- a sample whose
+#' mass sits on one or two chains has less independent information than its
+#' `n` suggests.
+#'
+#' This describes the recruitment tree, not any fitted model, so it takes the
+#' tree directly. Pair it with [rds_tree_plot()], which shows the same
+#' structure subject by subject rather than in aggregate.
+#' @seealso [rds_tree_plot()], [rds_convergence_plot()]
+#' @examples
+#' data(rdswest)
+#' rds_recruitment_plot(id, recruiter_id, degree, data = rdswest)
+#' @export
+rds_recruitment_plot <- function(id, recruiter_id, degree, data = NULL) {
+  .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
+          degree = missing(degree))
+  id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          enquo(recruiter_id), data, "recruiter_id")
+  degree <- .getvar(if (.m[["degree"]]) NULL else enquo(degree), data,
+                    "degree")
+  .validate_tree(id, recruiter_id)
+
+  wave <- .tree_wave(id, recruiter_id)
+  n_rec <- .tree_n_recruits(id, recruiter_id)
+  seed <- .tree_seed_id(id, recruiter_id)
+
+  waves <- sort(unique(wave))
+  chain <- sort(table(seed), decreasing = TRUE)
+  by_wave <- function(v, fn) vapply(split(v, wave), fn, numeric(1))[
+    as.character(waves)]
+
+  # x is DISCRETE throughout: the by-wave panels are indexed by wave, an
+  # integer, and a continuous axis would put breaks at 2.5 waves. It also lets
+  # the last panel carry seed ids on the same column. Levels are set
+  # explicitly because "10" sorts before "2" as a string, and because the
+  # seeds are ordered by chain size rather than by name.
+  lev <- c(as.character(waves), names(chain))
+  panel <- function(lab, xx, yy) {
+    data.frame(panel = lab, x = factor(as.character(xx), levels = lev),
+               y = as.numeric(yy))
+  }
+  dat <- rbind(
+    panel("Subjects recruited, by wave", waves, table(wave)[as.character(waves)]),
+    panel("Mean network size, by wave", waves, by_wave(degree, mean)),
+    panel("Mean recruits per subject, by wave", waves, by_wave(n_rec, mean)),
+    panel("Chain size, by seed", names(chain), chain))
+  dat$panel <- factor(dat$panel, levels = unique(dat$panel))
+
+  ggplot2::ggplot(dat, ggplot2::aes(x = .data$x, y = .data$y)) +
+    ggplot2::geom_col(fill = "grey35") +
+    ggplot2::facet_wrap(~ .data$panel, scales = "free") +
+    ggplot2::labs(x = NULL, y = NULL,
+                  title = sprintf("Recruitment diagnostics: n = %d, %d seeds, %d waves",
+                                  length(id), length(chain), max(wave))) +
+    ggplot2::theme_bw() +
+    ggplot2::theme(axis.text.x = ggplot2::element_text(size = 7))
+}

@@ -478,7 +478,6 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   out
 }
 
-#' @export
 # The printed estimate table as a data frame: one row per reported level
 # ("mean" for a continuous outcome), interval columns present only when a
 # bootstrap has been attached. Every print method in this package is context

@@ -61,51 +61,45 @@ test_that("estimates can be passed as a list, named or not", {
 
 # ---- the interval ----------------------------------------------------------
 
-test_that("the analytic standard error is the independence formula", {
-  a2 <- pool_ab; a2$replicates <- NULL       # force the analytic branch
-  b2 <- pool_bb; b2$replicates <- NULL
-  p <- rds_pool(north = a2, south = b2)
-  expect_equal(p$variance_source, "analytic (site standard errors combined)")
+test_that("the standard error is the independence formula", {
+  # Now the only route, replicates present or not.
+  p <- rds_pool(north = pool_ab, south = pool_bb)
+  expect_equal(p$variance_source, "site standard errors combined analytically")
   expect_equal(unname(p$se[["1"]]),
                sqrt((0.6 * pool_ab$se[["1"]])^2 +
                     (0.4 * pool_bb$se[["1"]])^2))
 })
 
-test_that("the independent-draw interval agrees with the analytic one", {
-  set.seed(62)
-  p_draw <- rds_pool(north = pool_ab, south = pool_bb, n_draws = 20000)
+test_that("removing the replicates does not change the interval", {
+  # The se never came from their spread, so dropping them is inert.
   a2 <- pool_ab; a2$replicates <- NULL
   b2 <- pool_bb; b2$replicates <- NULL
-  p_an <- rds_pool(north = a2, south = b2)
-  expect_equal(p_draw$variance_source, "pooled replicate draws")
-  # Both estimate the same variance; at 20000 draws the Monte Carlo error in
-  # the draw version is small next to the 40-replicate error already in both.
-  expect_equal(unname(p_draw$se[["1"]]), unname(p_an$se[["1"]]),
-               tolerance = 0.05)
+  expect_equal(rds_pool(north = a2, south = b2)$se,
+               rds_pool(north = pool_ab, south = pool_bb)$se)
 })
 
-test_that("the pooled draws are centred on the pooled estimate", {
-  set.seed(63)
-  p <- rds_pool(north = pool_ab, south = pool_bb, n_draws = 5000)
-  expect_lt(abs(mean(p$replicates[, "1"]) -
-                mean(0.6 * pool_ab$replicates[, "1"] +
-                     0.4 * pool_bb$replicates[, "1"])),
-            4 * p$se[["1"]] / sqrt(5000) + 0.01)
-  expect_equal(dim(p$replicates), c(5000L, 2L))
-  expect_equal(unname(rowSums(p$replicates)), rep(1, 5000), tolerance = 1e-8)
+test_that("pooled replicates pair by index and are proportions", {
+  p <- rds_pool(north = pool_ab, south = pool_bb)
+  expect_equal(unname(p$replicates[3, "1"]),
+               unname(0.6 * pool_ab$replicates[3, "1"] +
+                        0.4 * pool_bb$replicates[3, "1"]))
+  expect_equal(unname(rowSums(p$replicates)),
+               rep(1, nrow(p$replicates)), tolerance = 1e-8)
 })
 
-test_that("unequal replicate counts are handled without discarding any", {
+test_that("unequal replicate counts truncate to the shortest site", {
   set.seed(64)
   few <- rds_bootstrap(pool_b, n_samples = 11)
-  p <- rds_pool(north = pool_ab, south = few, n_draws = 500)
-  expect_equal(nrow(p$replicates), 500L)
-  expect_true(is.finite(p$se[["1"]]))
+  p <- rds_pool(north = pool_ab, south = few)
+  expect_equal(nrow(p$replicates), 11L)
+  # The se is unaffected by the truncation: it never reads the replicates.
+  expect_equal(unname(p$se[["1"]]),
+               sqrt((0.6 * pool_ab$se[["1"]])^2 + (0.4 * few$se[["1"]])^2))
 })
 
 test_that("the interval is estimate +/- 1.96 se and confint honours level", {
   set.seed(65)
-  p <- rds_pool(north = pool_ab, south = pool_bb, n_draws = 1000)
+  p <- rds_pool(north = pool_ab, south = pool_bb)
   expect_equal(unname(p$ci[, 1]), unname(p$estimate - 1.96 * p$se))
   expect_equal(unname(confint(p)), unname(p$ci), tolerance = 1e-3)
   expect_true(all(confint(p, level = 0.99)[, 2] > confint(p)[, 2]))
@@ -261,4 +255,60 @@ test_that(".pool_collect names unnamed sites and unwraps a list", {
   expect_equal(names(got), c("site1", "site2"))
   got2 <- RDS2:::.pool_collect(list(a = pool_a, pool_b))
   expect_equal(names(got2), c("a", "site2"))
+})
+
+# ---- the pooled variance is closed form -------------------------------------
+
+test_that("the pooled se is deterministic and matches the closed form", {
+  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+                                   population_size = 12000), n_samples = 40)
+  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+                                   population_size = 4000), n_samples = 40)
+  # Same inputs must give the same interval every time: no RNG in pooling.
+  a <- rds_pool(west = bw, north = bn)
+  b <- rds_pool(west = bw, north = bn)
+  expect_identical(a$se, b$se)
+
+  share <- c(12000, 4000) / 16000
+  expect_equal(unname(a$se[["Positive"]]),
+               sqrt(sum(share^2 * c(bw$se[["Positive"]],
+                                    bn$se[["Positive"]])^2)))
+})
+
+test_that("pooled replicates truncate to the shortest site", {
+  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+                                   population_size = 12000), n_samples = 40)
+  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+                                   population_size = 4000), n_samples = 25)
+  p <- rds_pool(west = bw, north = bn)
+  expect_equal(nrow(p$replicates), 25L)
+  # Row i is the share-weighted combination of each site's replicate i.
+  share <- c(12000, 4000) / 16000
+  expect_equal(unname(p$replicates[1, "Positive"]),
+               unname(share[1] * bw$replicates[1, "Positive"] +
+                        share[2] * bn$replicates[1, "Positive"]))
+})
+
+test_that("the replicates are returned but do not drive the se", {
+  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+                                   population_size = 12000), n_samples = 40)
+  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+                                   population_size = 4000), n_samples = 40)
+  p <- rds_pool(west = bw, north = bn)
+  expect_false(is.null(p$replicates))
+  # Not equal in general: one is exact, the other a 40-draw sample estimate.
+  expect_false(isTRUE(all.equal(unname(p$se[["Positive"]]),
+                               sd(p$replicates[, "Positive"]))))
+})
+
+test_that("n_draws is gone", {
+  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+                                   population_size = 12000), n_samples = 40)
+  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+                                   population_size = 4000), n_samples = 40)
+  # Swallowed by `...` and refused by the estimate check, rather than
+  # silently ignored.
+  expect_error(rds_pool(west = bw, north = bn, n_draws = 500),
+               "are not estimates")
+  expect_null(rds_pool(west = bw, north = bn)$n_draws)
 })

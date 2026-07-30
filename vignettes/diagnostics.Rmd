@@ -151,6 +151,34 @@ record the recruiter as `NA`: the package refuses `NA` recruiters
 precisely because a missing linkage is an absence of information, not a
 statement that the subject was a seed.
 
+# How recruitment actually went
+
+Before any estimate, it is worth looking at the recruitment itself.
+`rds_recruitment_plot()` gives four views of the tree:
+
+```{r fig.height = 5}
+rds_recruitment_plot(id, recruiter_id, degree, data = d)
+```
+
+Read the third panel against the first. Mean recruits per subject falls
+below one partway through, which is why the first panel turns over: each
+wave is smaller than the last and the chains are burning out. That caps how
+far the sample can travel from its seeds, and it is the same story the
+convergence plot tells later in estimator terms.
+
+The x-axis on the first three panels is the recruitment **wave**, not a
+count of recruits -- worth saying because the third panel invites the
+misreading. Its *height* is recruits per subject, and it cannot exceed the
+study's coupon limit.
+
+The fourth panel is the seeds, largest chain first. A study whose mass sits
+on one or two chains carries less independent information than its `n`
+suggests, and the seeds contributing almost nothing are the ones to ask the
+field team about.
+
+For the same structure subject by subject rather than in aggregate, use
+`rds_tree_plot()`.
+
 # What the design costs
 
 With the data sound, the next question is what the recruitment design did

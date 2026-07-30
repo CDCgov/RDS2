@@ -225,18 +225,51 @@ test_that("short chains are dropped with a message naming how many", {
                  "seed\\(s\\) dropped")
 })
 
-# ---- plot.rds_fit ----------------------------------------------------------
+# ---- rds_recruitment_plot --------------------------------------------------
 
-test_that("plot.rds_fit renders four panels", {
-  fit <- suppressMessages(rds_estimate(hiv, data = rdscascade5000, time = seq_len(nrow(rdscascade5000)),
-                                       population_size = 5000))$fit
-  p <- plot(fit)
+test_that("rds_recruitment_plot renders four panels", {
+  p <- rds_recruitment_plot(id, recruiter_id, degree, data = rdscascade5000)
   renders(p)
   built <- ggplot2::ggplot_build(p)
   expect_equal(length(unique(built$data[[1]]$PANEL)), 4L)
 })
 
-test_that("plot.rds_fit refuses a fit carrying no data", {
-  expect_error(plot(structure(list(y_hat = c(a = 1)), class = "rds_fit")),
-               "no `data`")
+test_that("the by-wave panels use integer wave labels, not a continuous axis", {
+  # A continuous axis would put breaks at 2.5 waves, and the wave axis on the
+  # "recruits per subject" panel reads as a recruit count if it is not
+  # obviously discrete.
+  p <- rds_recruitment_plot(id, recruiter_id, degree, data = rdswest)
+  built <- ggplot2::ggplot_build(p)
+  labs <- built$layout$panel_params[[1]]$x$get_labels()
+  labs <- labs[!is.na(labs)]
+  expect_true(all(grepl("^[0-9]+$", labs)))
+  waves <- rds_wave(id, recruiter_id, data = rdswest)
+  expect_setequal(as.integer(labs), sort(unique(waves)))
+})
+
+test_that("the last panel is labelled by seed id, largest chain first", {
+  p <- rds_recruitment_plot(id, recruiter_id, degree, data = rdswest)
+  built <- ggplot2::ggplot_build(p)
+  labs <- built$layout$panel_params[[4]]$x$get_labels()
+  labs <- labs[!is.na(labs)]
+  chain <- sort(table(rds_seed_id(id, recruiter_id, data = rdswest)),
+                decreasing = TRUE)
+  expect_equal(labs, names(chain))
+})
+
+test_that("no panel claims more recruits than the coupon limit allows", {
+  # The "mean recruits per subject" panel is y, not x -- the misreading this
+  # discrete axis is meant to prevent.
+  p <- rds_recruitment_plot(id, recruiter_id, degree, data = rdswest)
+  d <- ggplot2::ggplot_build(p)$data[[1]]
+  expect_lte(max(d$y[d$PANEL == 3]), 3)
+})
+
+test_that("rds_recruitment_plot takes raw vectors and validates the tree", {
+  d <- rdscascade1000
+  expect_s3_class(rds_recruitment_plot(d$id, d$recruiter_id, d$degree),
+                  "ggplot")
+  bad <- d; bad$id[3] <- bad$id[2]
+  expect_error(rds_recruitment_plot(id, recruiter_id, degree, data = bad),
+               "not unique")
 })
