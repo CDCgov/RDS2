@@ -54,7 +54,8 @@ print.rds_fit <- function(x, ...) {
               n, format(n_seed), length(x$y_hat),
               x$estimation_mode %||% "?"))
   N <- if (!is.null(x$group_size)) sum(x$group_size) else NULL
-  if (!is.null(N)) cat(sprintf("  population size = %s\n", format(N)))
+  cat(sprintf("  population size = %s\n",
+              if (is.null(N)) "Assumed large" else format(N)))
   if (!is.null(x$converged)) {
     cat(sprintf("  converged = %s (%s iterations)\n", x$converged,
                 format(x$iterations %||% NA)))
@@ -108,8 +109,9 @@ print.summary.rds_fit <- function(x, ...) {
   cat(sprintf("  n = %d (%s seeds)   mode = %s   converged = %s\n",
               x$n, format(x$n_seeds), x$estimation_mode %||% "?",
               format(x$converged)))
-  if (!is.null(x$population_size))
-    cat(sprintf("  population size = %s\n", format(x$population_size)))
+  cat(sprintf("  population size = %s\n",
+              if (is.null(x$population_size)) "Assumed large"
+              else format(x$population_size)))
   cat("\nPrevalence:\n"); print(round(x$estimate, 4))
   if (!is.null(x$mean_degree)) {
     cat("\nMean degree by group:\n"); print(round(x$mean_degree, 2))

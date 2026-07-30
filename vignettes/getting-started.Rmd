@@ -181,62 +181,25 @@ wrapping it in `factor()` asks for proportions instead. The estimand follows
 the declared type of what you pass, never the data inside it. (`hiv` needed no
 wrapper because it is already a labelled factor.)
 
-### When a name means two things
-
-Because `data` is searched first, a column **shadows** anything of the same
-name in your own environment. That is what makes `hiv` mean the column, and it
-is the behaviour you want almost always. Occasionally it is not:
-
-```{r}
-x <- d$hiv          # the vector you want
-d2 <- d
-d2$x <- 1           # an unrelated column that happens to be called x
-rds_estimate(x, data = d2, population_size = 10000)$estimate
-```
-
-That is `1` — the mean of `d$x` — not a prevalence at all. Nothing errored,
-because nothing was wrong: `x` resolved to a column, exactly as documented.
-
-Four spellings let you say which one you meant. Tidyverse users already know
-them:
-
-```{r}
-v <- "hiv"
-
-c(pronoun  = rds_estimate(.data$hiv,  data = d2, population_size = 10000)$estimate[["Positive"]],
-  by_name  = rds_estimate(.data[[v]], data = d2, population_size = 10000)$estimate[["Positive"]],
-  from_env = rds_estimate(.env$x,     data = d2, population_size = 10000)$estimate[["Positive"]],
-  injected = rds_estimate(!!x,        data = d2, population_size = 10000)$estimate[["Positive"]])
-```
-
-- **`.data$hiv`** — the column, always. It also *errors* if there is no such
-  column, so it catches a typo that a bare name would quietly resolve against
-  some leftover object in your workspace.
-- **`.data[[v]]`** — the column named by your `v`. This is the programmatic
-  form. Prefer it to `d[[v]]`, which breaks if `data` has a column called `v`.
-- **`.env$x`** — your variable, always.
-- **`!!x`** — inject the value before evaluation.
-
-```{r error = TRUE}
-rds_estimate(.data$hvi, data = d, population_size = 10000)   # typo
-```
-
-For scripts and package code, `.data[[v]]` and `.env$x` are the forms that
-cannot be captured by a column name. Passing plain vectors with no `data` at
-all — the very first call in this section — is equally safe, because then there
-is no mask to capture anything.
 
 ### What else that call decided
 
 ```{r}
 est <- rds_estimate(hiv, data = d, population_size = 10000)
+est
+cat("----\n")
+rds_estimate(hiv, data = d)
 ```
 
 `population_size = 10000` against n = 500 selected the **finite-population**
 estimator, which reads the sample as a sequence and therefore needed `time`.
 Leave `population_size` out and you get the small-fraction estimator, which is
-order-free and needs no time at all. `method = "ss"` would select the
-successive-sampling family instead — see `vignette("estimators")`.
+an asymptotic approximation that is exact as population size goes to infinity. 
+Note the estimates here are similar as our sample fraction (500/10000 = 5%) is 
+fairly small.
+
+`method = "ss"` would select the successive-sampling family instead — see 
+`vignette("estimators")`.
 
 The per-subject weights come back aligned to the rows you passed in, on the
 population scale:

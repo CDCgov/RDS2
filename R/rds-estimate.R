@@ -440,9 +440,12 @@ print.rds_estimate <- function(x, ...) {
     cat(sprintf("\n  recruitment order from %s", x$time_source))
   }
   cat("\n")
-  if (!is.null(x$population_size)) {
-    cat(sprintf("  population size = %s\n", format(x$population_size)))
-  }
+  # Said explicitly rather than left blank: a missing N is a modelling
+  # assumption -- the small-fraction limit, where n/N is treated as ~0 -- not
+  # an absent field, and the reader should see which of the two they got.
+  cat(sprintf("  population size = %s\n",
+              if (is.null(x$population_size)) "Assumed large"
+              else format(x$population_size)))
   # Only shown when it failed: a clean fit needs no announcement, but an
   # unconverged one must not be discoverable only by digging into $fit.
   if (isFALSE(x$fit$converged)) {
@@ -472,7 +475,6 @@ print.rds_estimate <- function(x, ...) {
     cat(if (x$outcome_type == "continuous") "\nWeighted mean:\n" else
         "\nPrevalence:\n")
     print(round(tab, 4))
-    cat("\nIntervals are estimate +/- 1.96 se.\n")
   }
   invisible(x)
 }

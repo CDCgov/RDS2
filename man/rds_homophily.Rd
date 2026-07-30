@@ -4,18 +4,50 @@
 \alias{rds_homophily}
 \title{Recruitment homophily}
 \usage{
-rds_homophily(fit, basis = c("model", "recruitment"))
+rds_homophily(
+  outcome,
+  id,
+  recruiter_id,
+  degree,
+  time,
+  data = NULL,
+  method = c("observed", "hcg"),
+  population_size = NULL,
+  fit = NULL,
+  ...
+)
 }
 \arguments{
-\item{fit}{A fit from \code{\link[=hcg]{hcg()}} or \code{rds_estimate()$fit}.}
+\item{outcome}{The grouping variable.}
 
-\item{basis}{Which mixing table to read. \code{"model"} (default) uses the
-fitted population flow, \code{"recruitment"} the observed recruitment counts.
-See Details -- they answer different questions.}
+\item{id, recruiter_id}{The recruitment tree. Resolved from same-named
+columns of \code{data} when not supplied.}
+
+\item{degree, time}{Network size and recruitment time. Required for
+\code{method = "hcg"}, ignored otherwise. \code{time} is needed whenever the
+finite-population estimator will run, which refuses to substitute wave
+for it.}
+
+\item{data}{Optional data frame the variables are resolved against.}
+
+\item{method}{Which mixing table to read. \code{"observed"} (default) is the
+recruiter-by-recruit crosstab of the sample; \code{"hcg"} is the fitted
+population flow. See Details -- they answer different questions.}
+
+\item{population_size}{Population size N, passed to the fit under
+\code{method = "hcg"}.}
+
+\item{fit}{Optional fit to read instead of refitting -- either an
+\code{rds_estimate} or the \code{hcg} fit inside one, so both
+\code{rds_homophily(fit = est)} and \code{rds_homophily(fit = est$fit)} work. When
+given, the column arguments are not needed and are ignored.}
+
+\item{...}{Passed to the fitting function.}
 }
 \value{
 An \code{rds_homophily} object with \code{assortativity}, \code{coleman} (per
-group), \code{ratio}, the mixing table used, and \code{basis}.
+group), \code{ratio}, \code{lambda2}, \code{deff_lower}, the mixing table used, and
+\code{method}.
 }
 \description{
 How much more often recruitment stays within a group than chance would
@@ -39,20 +71,42 @@ which groups are doing the clustering rather than summarising over them.
 reports. Unbounded above and marginal-dependent, so it is included for
 continuity rather than recommended.
 
-\strong{Which basis.} \code{"recruitment"} describes \emph{this sample's chain}: it is
+\strong{\code{lambda2} and \code{deff_lower}} put a floor on the price the design charges.
+\code{lambda2} is the subdominant eigenvalue of the row-normalised mixing table --
+the chain's slowest-mixing direction, and for two groups exactly the
+assortativity. It is selected by modulus but reported \strong{signed}, because
+disassortative recruitment deflates rather than inflates the variance of a
+chain mean. The Markov-chain variance inflation for a stationary chain mean
+follows:
+\deqn{\mathrm{deff} \ge \frac{1 + \lambda_2}{1 - \lambda_2}}
+It is a \strong{lower} estimate rather than an approximation that could land
+either side, because it counts only the autocorrelation along a chain and
+ignores unequal weighting, seed placement and tree structure -- each of which
+adds variance.
+
+It needs no replicates, so unlike a bootstrap design effect it is available
+while planning a sample. \code{\link[=rds_bootstrap]{rds_bootstrap()}} gives the authoritative number
+once there is a sample to resample.
+
+\strong{Which method.} \code{"observed"} describes \emph{this sample's chain}: it is
 confounded with differential activity and with RDS's size-biased group
 shares, because a high-degree group is reached more often whatever the
-mixing. \code{"model"} uses the fitted flow matrix, which is symmetric by
+mixing. \code{"hcg"} uses the fitted flow matrix, which is symmetric by
 construction, so row and column shares coincide and \emph{r} is exactly Newman's
-assortativity for the estimated \strong{population} network. That is the
-statistically meaningful one and the reason it is the default.
+assortativity for the estimated \strong{population} network. \code{"observed"} needs
+no \code{degree}, no \code{time} and no \code{population_size}; \code{"hcg"} needs them because
+it fits.
 }
 \examples{
-data(rdscascade100k)
-fit <- rds_estimate(hiv, data = rdscascade100k,
-                    population_size = 1e5)$fit
-rds_homophily(fit)
-rds_homophily(fit, basis = "recruitment")
+data(rdscascade10000)
+# The sample as observed -- no fit required ...
+rds_homophily(hiv, data = rdscascade10000)
+# ... and corrected to the population.
+rds_homophily(hiv, data = rdscascade10000, method = "hcg",
+              population_size = 10000)
+# Reading an estimate you already have, rather than refitting.
+est <- rds_estimate(hiv, data = rdscascade10000, population_size = 10000)
+rds_homophily(method = "hcg", fit = est)
 }
 \seealso{
 \code{\link[=rds_differential_activity]{rds_differential_activity()}} for the other half.

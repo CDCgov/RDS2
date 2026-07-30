@@ -450,8 +450,9 @@ print.summary.rds_estimate <- function(x, ...) {
                      ss = "successive sampling", x$estimator)))
   cat(sprintf("  n = %d", x$n))
   if (x$n_excluded) cat(sprintf("  (%d excluded)", x$n_excluded))
-  if (!is.null(x$population_size))
-    cat(sprintf("   population size = %s", format(x$population_size)))
+  cat(sprintf("   population size = %s",
+              if (is.null(x$population_size)) "Assumed large"
+              else format(x$population_size)))
   cat("\n")
   if (is.null(x$se)) {
     cat("\nEstimate:\n"); print(round(x$estimate, 4))
@@ -465,7 +466,7 @@ print.summary.rds_estimate <- function(x, ...) {
     cat(sprintf("  (%d did not converge)", x$n_unconverged))
   cat("\n\n")
   print(round(tab, 4))
-  cat("\nIntervals are estimate +/- 1.96 se. deff is bootstrap variance over",
-      "\nthe SRS variance at the same n; n_eff is n / deff.\n")
+  cat("\ndeff is bootstrap variance over the SRS variance at the same n;",
+      "\nn_eff is n / deff.\n")
   invisible(x)
 }

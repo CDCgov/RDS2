@@ -6,7 +6,11 @@
 # DIFFERENTIAL ACTIVITY is who has more ties. It biases the unweighted
 # estimate, and is what the weights exist to undo.
 #
-# Both come off a fitted model rather than being re-estimated here.
+# Both take respondent columns and fit internally, with the same
+# method = "observed" / model-based split, so a reader compares like with like.
+# Homophily has no method = "ss" because an SS fit carries no mixing matrix.
+# Both also accept a `fit` to read instead, since asking for a diagnostic on an
+# estimate you already hold should not cost a second fit.
 #
 # On the headline statistic: RDS reports observed/expected on the diagonal
 # (homophily.R:237-238), which is unbounded above and whose scale depends on
@@ -25,12 +29,27 @@
 #' How much more often recruitment stays within a group than chance would
 #' give. Three statistics from one mixing table.
 #'
-#' @param fit A fit from [hcg()] or `rds_estimate()$fit`.
-#' @param basis Which mixing table to read. `"model"` (default) uses the
-#'   fitted population flow, `"recruitment"` the observed recruitment counts.
-#'   See Details -- they answer different questions.
+#' @param outcome The grouping variable.
+#' @param id,recruiter_id The recruitment tree. Resolved from same-named
+#'   columns of `data` when not supplied.
+#' @param degree,time Network size and recruitment time. Required for
+#'   `method = "hcg"`, ignored otherwise. `time` is needed whenever the
+#'   finite-population estimator will run, which refuses to substitute wave
+#'   for it.
+#' @param data Optional data frame the variables are resolved against.
+#' @param method Which mixing table to read. `"observed"` (default) is the
+#'   recruiter-by-recruit crosstab of the sample; `"hcg"` is the fitted
+#'   population flow. See Details -- they answer different questions.
+#' @param population_size Population size N, passed to the fit under
+#'   `method = "hcg"`.
+#' @param fit Optional fit to read instead of refitting -- either an
+#'   `rds_estimate` or the `hcg` fit inside one, so both
+#'   `rds_homophily(fit = est)` and `rds_homophily(fit = est$fit)` work. When
+#'   given, the column arguments are not needed and are ignored.
+#' @param ... Passed to the fitting function.
 #' @return An `rds_homophily` object with `assortativity`, `coleman` (per
-#'   group), `ratio`, the mixing table used, and `basis`.
+#'   group), `ratio`, `lambda2`, `deff_lower`, the mixing table used, and
+#'   `method`.
 #' @details
 #' **`assortativity`** is Newman's *r*, on a mixing table `P` with row shares
 #' `a` and column shares `b`:
@@ -49,36 +68,151 @@
 #' reports. Unbounded above and marginal-dependent, so it is included for
 #' continuity rather than recommended.
 #'
-#' **Which basis.** `"recruitment"` describes *this sample's chain*: it is
+#' **`lambda2` and `deff_lower`** put a floor on the price the design charges.
+#' `lambda2` is the subdominant eigenvalue of the row-normalised mixing table --
+#' the chain's slowest-mixing direction, and for two groups exactly the
+#' assortativity. It is selected by modulus but reported **signed**, because
+#' disassortative recruitment deflates rather than inflates the variance of a
+#' chain mean. The Markov-chain variance inflation for a stationary chain mean
+#' follows:
+#' \deqn{\mathrm{deff} \ge \frac{1 + \lambda_2}{1 - \lambda_2}}
+#' It is a **lower** estimate rather than an approximation that could land
+#' either side, because it counts only the autocorrelation along a chain and
+#' ignores unequal weighting, seed placement and tree structure -- each of which
+#' adds variance.
+#'
+#' It needs no replicates, so unlike a bootstrap design effect it is available
+#' while planning a sample. [rds_bootstrap()] gives the authoritative number
+#' once there is a sample to resample.
+#'
+#' **Which method.** `"observed"` describes *this sample's chain*: it is
 #' confounded with differential activity and with RDS's size-biased group
 #' shares, because a high-degree group is reached more often whatever the
-#' mixing. `"model"` uses the fitted flow matrix, which is symmetric by
+#' mixing. `"hcg"` uses the fitted flow matrix, which is symmetric by
 #' construction, so row and column shares coincide and *r* is exactly Newman's
-#' assortativity for the estimated **population** network. That is the
-#' statistically meaningful one and the reason it is the default.
+#' assortativity for the estimated **population** network. `"observed"` needs
+#' no `degree`, no `time` and no `population_size`; `"hcg"` needs them because
+#' it fits.
 #' @seealso [rds_differential_activity()] for the other half.
 #' @examples
-#' data(rdscascade100k)
-#' fit <- rds_estimate(hiv, data = rdscascade100k,
-#'                     population_size = 1e5)$fit
-#' rds_homophily(fit)
-#' rds_homophily(fit, basis = "recruitment")
+#' data(rdscascade10000)
+#' # The sample as observed -- no fit required ...
+#' rds_homophily(hiv, data = rdscascade10000)
+#' # ... and corrected to the population.
+#' rds_homophily(hiv, data = rdscascade10000, method = "hcg",
+#'               population_size = 10000)
+#' # Reading an estimate you already have, rather than refitting.
+#' est <- rds_estimate(hiv, data = rdscascade10000, population_size = 10000)
+#' rds_homophily(method = "hcg", fit = est)
 #' @export
-rds_homophily <- function(fit, basis = c("model", "recruitment")) {
-  basis <- match.arg(basis)
-  if (!is.list(fit)) stop("`fit` must be a fitted model.", call. = FALSE)
-  tab <- switch(basis,
-    model = .fit_flow(fit),
-    recruitment = {
-      t <- fit$transition_counts
-      if (is.null(t)) {
-        stop("this fit carries no `transition_counts`; homophily on the recruitment basis needs them.",
-             call. = FALSE)
-      }
-      as.matrix(unclass(t))
-    })
+rds_homophily <- function(outcome, id, recruiter_id, degree, time,
+                          data = NULL,
+                          method = c("observed", "hcg"),
+                          population_size = NULL, fit = NULL, ...) {
+  method <- match.arg(method)
+  .m <- c(outcome = missing(outcome), id = missing(id),
+          recruiter_id = missing(recruiter_id), degree = missing(degree),
+          time = missing(time))
 
-  .homophily_stats(tab, basis)
+  # A supplied fit already carries both tables, so nothing needs resolving and
+  # nothing needs refitting. This is the path the vignettes take: the reader
+  # has an estimate in hand and asking for its homophily should not silently
+  # cost a second HCG fit.
+  if (!is.null(fit)) {
+    fit <- .as_hcg_fit(fit)
+    tab <- switch(method,
+      observed = {
+        t <- fit$transition_counts
+        if (is.null(t)) {
+          stop("this fit carries no `transition_counts`; homophily on the observed method needs them. Pass the columns instead of `fit`.",
+               call. = FALSE)
+        }
+        as.matrix(unclass(t))
+      },
+      hcg = .fit_flow(fit))
+    return(.homophily_stats(.drop_excluded_table(tab), method))
+  }
+
+  outcome <- .getvar(if (.m[["outcome"]]) NULL else enquo(outcome), data,
+                     "outcome")
+  id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
+  recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
+                          enquo(recruiter_id), data, "recruiter_id")
+
+  tab <- if (method == "observed") {
+    .recruit_crosstab(outcome, id, recruiter_id)
+  } else {
+    degree <- .getvar(if (.m[["degree"]]) NULL else enquo(degree), data,
+                      "degree")
+    tm <- .optvar(if (.m[["time"]]) NULL else enquo(time), data, "time",
+                  supplied = !.m[["time"]])
+    f <- .rds_estimate_fit(outcome = outcome, id = id,
+                           recruiter_id = recruiter_id, degree = degree,
+                           time = tm, population_size = population_size,
+                           weights = TRUE, hcg_args = list(...))$fit
+    .fit_flow(f)
+  }
+  .homophily_stats(.drop_excluded_table(tab), method)
+}
+
+# Drop the reserved missing-outcome level from a mixing table, ROW AND COLUMN,
+# leaving the pairs with a real group at both ends.
+#
+# Subjects with a missing outcome are a real group while FITTING -- that is how
+# the recruitment tree stays intact -- but they are never reported, and a
+# mixing table is output. Left in, `~~~excluded~~~` appears as a group in the
+# Coleman table and drags the assortativity toward whatever the missing
+# subjects happened to recruit. Deleting the row and column is exactly the
+# "drop and renormalize" rule used everywhere else, because .homophily_stats()
+# divides by sum(tab): removing the cells renormalizes the remainder.
+.drop_excluded_table <- function(tab) {
+  rn <- rownames(tab)
+  cn <- colnames(tab)
+  if (is.null(rn) || is.null(cn)) return(tab)
+  keep_r <- rn != .rds_excluded
+  keep_c <- cn != .rds_excluded
+  if (all(keep_r) && all(keep_c)) return(tab)
+  if (!any(keep_r) || !any(keep_c)) {
+    stop("every group is the reserved missing-outcome level; there is no mixing table to describe.",
+         call. = FALSE)
+  }
+  tab[keep_r, keep_c, drop = FALSE]
+}
+
+# Accept either an rds_estimate or the hcg fit inside one, so a reader who has
+# `est` in hand need not remember which of the two carries the mixing tables.
+.as_hcg_fit <- function(x) {
+  if (inherits(x, "rds_estimate")) {
+    if (is.null(x$fit)) {
+      stop("this `rds_estimate` carries no fit to read homophily from.",
+           call. = FALSE)
+    }
+    return(x$fit)
+  }
+  if (!is.list(x)) {
+    stop("`fit` must be a fitted model or an `rds_estimate`.", call. = FALSE)
+  }
+  x
+}
+
+# The observed recruiter-by-recruit table, straight off the tree. Verified
+# identical to a fitted `transition_counts` on the same data, which is why the
+# observed method needs no fit: it was never a model quantity.
+.recruit_crosstab <- function(outcome, id, recruiter_id) {
+  .validate_tree(id, recruiter_id)
+  g <- factor(outcome)
+  lev <- levels(droplevels(g))
+  parent <- match(as.character(recruiter_id), as.character(id))
+  # Seeds have no recruiter, and a pair is only informative when both ends
+  # have a group; those are dropped rather than pooled into a level.
+  ok <- !is.na(parent) & !is.na(g) & !is.na(g[parent])
+  if (!any(ok)) {
+    stop("no recruitment pair has a group at both ends; there is no mixing table to describe.",
+         call. = FALSE)
+  }
+  tab <- table(recruiter_outcome = factor(as.character(g[parent[ok]]), lev),
+               outcome = factor(as.character(g[ok]), lev))
+  as.matrix(unclass(tab))
 }
 
 # The fitted population flow matrix, symmetric with row sums equal to the
@@ -113,7 +247,7 @@ rds_homophily <- function(fit, basis = c("model", "recruitment")) {
 
 # The three statistics off a mixing table. Split out so it can be tested
 # directly against hand-computed tables rather than only through a fit.
-.homophily_stats <- function(tab, basis = "model") {
+.homophily_stats <- function(tab, method = "observed") {
   total <- sum(tab)
   if (!isTRUE(total > 0)) {
     stop("the mixing table is empty; there are no recruitments to describe.",
@@ -140,28 +274,90 @@ rds_homophily <- function(fit, basis = c("model", "recruitment")) {
   s <- sum(a * b)
   ratio <- if (s > 0) sum(diag(P)) / s else NA_real_
 
+  lambda2 <- .chain_lambda(tab)
   out <- list(assortativity = assortativity,
               coleman = coleman,
               ratio = ratio,
+              lambda2 = lambda2,
+              deff_lower = .deff_from_lambda(lambda2),
               table = tab,
-              basis = basis,
+              method = method,
               n_groups = nrow(tab))
   class(out) <- c("rds_homophily", "list")
   out
 }
 
+# The slowest-mixing direction of the recruitment chain: the subdominant
+# eigenvalue of the row-normalised mixing table, SIGNED.
+#
+# Selection is by modulus -- among the non-leading eigenvalues, the one furthest
+# from zero is the direction the chain forgets slowest, which for m > 2 groups
+# is the conservative choice over averaging across directions. But the VALUE
+# kept is signed, not its modulus. (1+L)/(1-L) is derived for the signed lag-1
+# autocorrelation, and disassortative recruitment (L < 0) genuinely deflates the
+# variance of a chain mean: taking |L| would turn a design effect of 0.11 into
+# 9 and destroy the lower-estimate guarantee in the one direction it can fail.
+#
+# A row-stochastic matrix has leading eigenvalue exactly 1, so dropping the
+# largest-modulus eigenvalue drops that one. Two eigenvalues at modulus 1 means
+# a reducible chain (disjoint recruiting classes) and correctly yields Inf.
+# Complex pairs can arise for m >= 3; the real part is what enters the variance,
+# and conjugates share it.
+#
+# Groups that recruited nobody have an all-zero row and no transition
+# distribution at all; they are dropped rather than given an arbitrary one.
+.chain_lambda <- function(tab) {
+  keep <- rowSums(tab) > 0 & colSums(tab) > 0
+  if (sum(keep) < 2L) return(NA_real_)
+  sub <- tab[keep, keep, drop = FALSE]
+  rs <- rowSums(sub)
+  if (any(rs <= 0)) return(NA_real_)
+  # `m / v` in R recycles down columns, so this divides row i by rs[i].
+  ev <- eigen(sub / rs, only.values = TRUE)$values
+  ev <- ev[order(Mod(ev), decreasing = TRUE)][-1L]
+  Re(ev[[1L]])
+}
+
+# Markov-chain variance inflation for a stationary chain mean, (1+L)/(1-L).
+#
+# A LOWER estimate of the design effect, not an approximation that could land
+# either side: it counts only the within-chain autocorrelation, and ignores
+# unequal weighting, seed placement and tree structure -- each of which adds
+# variance. Disassortative mixing (lambda < 0) genuinely deflates a chain mean,
+# so values below 1 are returned rather than clamped.
+#
+# Measured against rds_bootstrap(n_samples = 120) on hiv across the four
+# rdscascade datasets, this floor held with room to spare:
+#   deff_lower  0.96  1.62  1.51  2.40
+#   bootstrap   1.43  1.82  2.08  3.34
+# Multiplying by the Kish term 1 + CV^2(w) was tried and rejected: it overshot
+# the bootstrap on three of the four (2.55 vs 1.82, 2.56 vs 2.08, 4.35 vs 3.34),
+# because the same degree clustering drives both inflations, so the product
+# double-counts the overlap and stops being a bound.
+.deff_from_lambda <- function(lambda) {
+  if (!isTRUE(is.finite(lambda))) return(NA_real_)
+  if (lambda >= 1 - 1e-12) return(Inf)     # reducible: never mixes
+  (1 + lambda) / (1 - lambda)
+}
+
 #' @export
 print.rds_homophily <- function(x, ...) {
-  cat(sprintf("Recruitment homophily (%s basis)\n", x$basis))
+  cat(sprintf("Recruitment homophily (%s)\n",
+              switch(x$method, observed = "observed recruitments",
+                     hcg = "fitted population flow", x$method)))
   cat(sprintf("  assortativity = %+.4f   (0 = random mixing, 1 = never crosses groups)\n",
               x$assortativity))
   cat(sprintf("  RDS ratio     = %.4f   (observed/expected on the diagonal)\n",
               x$ratio))
+  if (!is.na(x$deff_lower)) {
+    cat(sprintf("  deff >= %.2f   (chain mixing only, lambda2 = %+.4f)\n",
+                x$deff_lower, x$lambda2))
+  }
   cat("\nColeman index by group:\n")
   print(round(x$coleman, 4))
-  if (identical(x$basis, "recruitment")) {
-    cat("\nNote: the recruitment basis is confounded with differential activity\n",
-        "and with size-biased group shares. Use basis = \"model\" for the\n",
+  if (identical(x$method, "observed")) {
+    cat("\nNote: the observed table is confounded with differential activity\n",
+        "and with size-biased group shares. Use method = \"hcg\" for the\n",
         "population quantity.\n", sep = "")
   }
   invisible(x)
