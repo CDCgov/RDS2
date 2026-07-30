@@ -67,9 +67,10 @@ of groups.
 recruiter in group \emph{k} recruits into \emph{k}. Same scale as \emph{r}, but it says
 which groups are doing the clustering rather than summarising over them.
 
-\strong{\code{ratio}} is the observed-over-expected diagonal that \code{RDS::homophily}
-reports. Unbounded above and marginal-dependent, so it is included for
-continuity rather than recommended.
+\strong{\code{ratio}} is the observed-over-expected diagonal, \eqn{\sum_k P_{kk}}
+divided by \eqn{\sum_k a_k b_k}. It is the statistic \code{RDS::homophily}
+reports, and unlike the two above it is unbounded and depends on the
+marginals, so it is not comparable across variables.
 
 \strong{\code{lambda2} and \code{deff_lower}} put a floor on the price the design charges.
 \code{lambda2} is the subdominant eigenvalue of the row-normalised mixing table --

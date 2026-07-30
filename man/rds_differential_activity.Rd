@@ -49,10 +49,10 @@ biases an unweighted RDS estimate: a group with more ties is reached more
 often, whatever the recruitment mixing does.
 }
 \details{
-\strong{Every group, not just two.} \code{RDS::differential.activity.estimates}
-reduces the outcome to its two most common levels and reports a single
-ratio (\code{differential-activity.R:94-99}); a five-level cascade comes back as
-one number describing two of the levels. This reports the whole matrix.
+\strong{Every group, not just two.} \code{mean_degree} and \code{ratio_to_overall} carry one
+entry per level of \code{outcome}, and \code{pairwise} is the full matrix of ratios
+between them, so a five-level cascade is described by five means and a 5x5
+matrix rather than a single number.
 
 \strong{\code{"observed"} is a description, not an estimate.} The sample's mean
 degree in a group is size-biased upward, and by more in groups with more

@@ -64,9 +64,10 @@
 #' recruiter in group *k* recruits into *k*. Same scale as *r*, but it says
 #' which groups are doing the clustering rather than summarising over them.
 #'
-#' **`ratio`** is the observed-over-expected diagonal that `RDS::homophily`
-#' reports. Unbounded above and marginal-dependent, so it is included for
-#' continuity rather than recommended.
+#' **`ratio`** is the observed-over-expected diagonal, \eqn{\sum_k P_{kk}}
+#' divided by \eqn{\sum_k a_k b_k}. It is the statistic `RDS::homophily`
+#' reports, and unlike the two above it is unbounded and depends on the
+#' marginals, so it is not comparable across variables.
 #'
 #' **`lambda2` and `deff_lower`** put a floor on the price the design charges.
 #' `lambda2` is the subdominant eigenvalue of the row-normalised mixing table --
@@ -389,10 +390,10 @@ print.rds_homophily <- function(x, ...) {
 #' @return An `rds_differential_activity` object: `mean_degree` per group,
 #'   `ratio_to_overall`, and the full `pairwise` ratio matrix.
 #' @details
-#' **Every group, not just two.** `RDS::differential.activity.estimates`
-#' reduces the outcome to its two most common levels and reports a single
-#' ratio (`differential-activity.R:94-99`); a five-level cascade comes back as
-#' one number describing two of the levels. This reports the whole matrix.
+#' **Every group, not just two.** `mean_degree` and `ratio_to_overall` carry one
+#' entry per level of `outcome`, and `pairwise` is the full matrix of ratios
+#' between them, so a five-level cascade is described by five means and a 5x5
+#' matrix rather than a single number.
 #'
 #' **`"observed"` is a description, not an estimate.** The sample's mean
 #' degree in a group is size-biased upward, and by more in groups with more

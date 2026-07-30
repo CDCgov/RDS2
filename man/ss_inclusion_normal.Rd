@@ -27,21 +27,14 @@ Bernoulli contribution) rather than a full unit.}
 
 \item{n}{Sample size.}
 
-\item{nodes}{Simpson nodes across the transition region. Default 128.}
+\item{nodes}{Simpson nodes across the transition region. Default 128. Do
+not lower it below about 64: accuracy falls away sharply near a census.}
 
-\item{sd_width}{Half-width of the bracket in standard deviations.}
+\item{sd_width}{Half-width of the bracket in standard deviations.
+Default 7.}
 
 \item{edgeworth}{If \code{TRUE}, apply the Edgeworth correction to the
-normal approximation.
-Default 7. The (128, 7) defaults are CERTIFIED over 128 cases spanning
-mild/power-law/heavy-tailed/gapped degree distributions, hard corners,
-and a randomized sweep (studies/integration/R/certify_grid.R,
-2026-07-22): worst-case relative error 3.4e-3 (small-N near-census
-resonance cells), <= 1e-5 everywhere outside that block, at 1.54x the
-speed of the previous (200, 12). The previous defaults carried a
-2.4e-1 worst case (wide-bracket aliasing, found by the randomized
-sweep); width 12 was strictly harmful. Do not lower nodes below ~64:
-the near-census error cliff (13\% at 50 nodes) is one step down.}
+normal approximation.}
 }
 \value{
 Per-unit inclusion probability for each class.

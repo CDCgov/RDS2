@@ -21,14 +21,10 @@ vector and seed design weights it returns the ungrouped (no-outcome)
 analogue for designs with randomly selected, design-weighted seeds.
 }
 \details{
-Weights are not a by-product of fitting -- this does real work (per-group
-successive-sampling inclusion, then calibration) -- which is why the
-estimators take \code{weights = FALSE} by default. Call this directly, or refit
+Weights are not a by-product of fitting: computing them means per-group
+successive-sampling inclusion followed by calibration, so the estimators
+take \code{weights = FALSE} by default. To get them, call this on a fit, refit
 with \code{weights = TRUE}, or use \code{weights(fit)}.
-
-Before Phase 1 the two branches were separate exported functions
-(\code{hcg_sample_weights} and \code{rds_seed_weights}) with different conventions for
-identifying seeds. They are one generic now.
 }
 \examples{
 data(rdsmadrona)

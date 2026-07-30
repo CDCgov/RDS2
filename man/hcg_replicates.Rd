@@ -36,12 +36,11 @@ the unweighted sample quantity, not the weighted one.}
 
 \item{...}{Internal and testing options, validated against a known set:
 \code{engine} (\code{"cpp"}/\code{"r"}), \code{seed_groups}, \code{seed_depletion},
-\code{max_retries}, \code{allow_unidentified}, \code{rng}. \code{engine} lives here rather
-than in the public signature because the R reference implementation
-exists to cross-check the compiled one, not to be chosen by users.
-\code{rng = "stream"} reverts to drawing every replicate from one continuous
-stream, which is what makes a run bit-identical to \code{RDS::HCG.bootstrap}
-and is used only by that cross-check.}
+\code{max_retries}, \code{allow_unidentified}, \code{rng}. \code{engine = "r"} selects the R
+reference implementation of the compiled draw. \code{rng = "stream"} draws
+every replicate from one continuous stream instead of from a
+per-replicate seed, so results stop matching between \code{parallel = TRUE}
+and \code{FALSE}.}
 }
 \value{
 List of length \code{n_samples} holding \code{fun}'s value for each
@@ -79,12 +78,6 @@ forked worker reproduces exactly what a serial run would have produced in
 that slot. Nothing about the session's RNG is changed: the generator kind
 is untouched, and \code{.Random.seed} is left where drawing the seeds put it,
 identically in both modes.
-
-The textbook answer to forked streams is \code{RNGkind("L'Ecuyer-CMRG")}, and
-this deliberately is not that. Switching the generator would discard the
-seed the caller had just set and impose a generator choice on them for the
-rest of the session; pre-drawing seeds gets reproducibility under the
-caller's own generator instead.
 
 The bootstrap holds the observed recruitment tree fixed and re-draws each
 recruit's group from the fitted transition matrix and their degree from the

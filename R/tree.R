@@ -179,11 +179,10 @@ rds_seed_id <- function(id, recruiter_id, data = NULL) {
 #' @return Numeric vector of conditioned degrees, with attribute `n_raised`
 #'   giving how many were increased.
 #' @details
-#' Deliberately a separate function that the user calls explicitly, rather
-#' than something folded into imputation. RDS applies this floor inside
-#' `impute.degree()` (`RDS/R/impute-degree.R:39-40`), where it silently edits
-#' *observed* data as a side effect of filling in missing data. Keeping it
-#' separate means the change is visible and countable.
+#' This edits *observed* data, so it is a separate step you call rather than
+#' part of imputation: apply it when you know the degree question did not count
+#' recruiters. The `n_raised` attribute counts how many degrees moved, so the
+#' change is visible.
 #' @examples
 #' data(rdsmadrona)
 #' d <- condition_degree(degree, id, recruiter_id, data = rdsmadrona)

@@ -80,25 +80,21 @@ a factorial design.
 }
 
 
-\strong{The two knobs do different jobs, and the same table cannot show both.}
-Differential activity \emph{biases} the unweighted estimate; homophily inflates
-its \emph{variance} and leaves the expected value alone. Measured over 30
-replicate studies per scenario:\tabular{llllll}{
+The two knobs do different jobs: differential activity \emph{biases} the
+unweighted estimate, while homophily inflates its \emph{variance}. On the shipped
+data, where HIV prevalence is 0.400 in every population:\tabular{llllll}{
    dataset \tab HIV+/HIV- degree \tab naive \tab HCG \tab lambda2 \tab deff \cr
-   \code{rdscascade1000} \tab 0.98 \tab 0.396 \tab 0.400 \tab 0.00 \tab 1.61 \cr
-   \code{rdscascade2500} \tab 1.23 \tab 0.444 \tab 0.401 \tab 0.00 \tab 1.53 \cr
-   \code{rdscascade5000} \tab 1.55 \tab 0.494 \tab 0.395 \tab 0.20 \tab 1.98 \cr
-   \code{rdscascade10000} \tab 2.03 \tab 0.558 \tab 0.401 \tab 0.20 \tab 2.01 \cr
-   \code{rdscascade100k} \tab 2.02 \tab 0.578 \tab 0.398 \tab 0.36 \tab 2.64 \cr
+   \code{rdscascade1000} \tab 1.04 \tab 0.396 \tab 0.400 \tab -0.02 \tab 1.54 \cr
+   \code{rdscascade2500} \tab 1.17 \tab 0.450 \tab 0.418 \tab +0.03 \tab 1.62 \cr
+   \code{rdscascade5000} \tab 1.32 \tab 0.472 \tab 0.370 \tab +0.24 \tab 1.63 \cr
+   \code{rdscascade10000} \tab 2.31 \tab 0.576 \tab 0.391 \tab +0.20 \tab 2.26 \cr
+   \code{rdscascade100k} \tab 1.97 \tab 0.554 \tab 0.413 \tab +0.41 \tab 3.30 \cr
 }
 
 
-The truth is 0.400 throughout. Read the \emph{naive} column against the degree
-ratio -- that is differential activity, and it moves the unweighted
-estimate from 0.396 to 0.578 while the HCG estimate does not move at all.
-Read \emph{deff} against \code{lambda2}, the second eigenvalue of the fitted
-transition matrix -- that is homophily, worth about one unit of design
-effect on top of the 1.6 that differential activity alone contributes.
+Read \emph{naive} against the degree ratio for differential activity, and \emph{deff}
+against \code{lambda2} for homophily. \code{deff} is from \code{\link[=rds_bootstrap]{rds_bootstrap()}} at
+\code{n_samples = 200}; \code{lambda2} from \code{\link[=rds_homophily]{rds_homophily()}}.
 Looking for homophily in the point estimates will find nothing, because
 there is nothing there to find.
 
@@ -144,10 +140,8 @@ Each shipped dataset is the first simulation seed (scanned in a fixed
 order) whose HCG estimate of HIV prevalence lands within one sampling
 standard deviation of the truth and whose unweighted sample prevalence
 is within one standard deviation of its scenario's typical value. The
-estimator is unbiased in these scenarios (measured bias at most 0.007
-over pilot replications), so this rejects tail draws, not inconvenient
-ones. The consequence: \strong{do not use these datasets to assess estimator
-variability or interval coverage} -- they are centred by construction.
+consequence: \strong{do not use these datasets to assess estimator variability or
+interval coverage} -- they are centred by construction.
 Simulate fresh draws with \code{data-raw/rdscascade.R} for that.
 }
 

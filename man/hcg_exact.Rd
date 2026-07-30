@@ -67,8 +67,8 @@ form).
 
 \item{seed_weights}{Optional design weights for randomly selected seeds
 (see \code{hcg_small_fraction} for the contract and warnings).
-On the finite-population path the seed factor (SEED_WEIGHTS.md (S2))
-is added to block A's Eq. (4) objective, and the seeded reversible
+On the finite-population path the seed factor is added to block A's
+Eq. (4) objective, and the seeded reversible
 fixed point supplies block A's warm start; the return value gains
 \code{seed_tally}, \code{seed_n_eff}, and \code{seed_chi_sq}.}
 
@@ -85,8 +85,8 @@ diagnostics. The return value is a valid \code{start} for another call.
 Estimates HCG prevalence by alternating the per-group successive-sampling
 degree MLE (block B) with the transition MLE (block A) until the group
 mean degrees stabilize; block B runs first so block A always sees a
-depletion-aware mean degree (feasibility assurance, HCG_REVERSIBLE_THETA.md
-§6.7). When the sampling fraction is small this reduces to the closed-form
+depletion-aware mean degree. When the sampling fraction is small this
+reduces to the closed-form
 \code{hcg_small_fraction}, which the function delegates to. Inputs must
 be in recruitment order (order by recruitment time, then wave, before
 calling). Seeds are detected as subjects whose recruiter id is not among

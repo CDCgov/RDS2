@@ -513,8 +513,8 @@ hcg_transition_ml <- function(flow_start,
 #'   and estimated at exactly zero prevalence).
 #' @param population_size Optional known N; used only to report `group_size`
 #'   (the prevalence estimate itself is scale-free).
-#' @param seed_weights Optional design weights for RANDOMLY SELECTED seeds
-#'   (SEED_WEIGHTS.md): a vector with one entry per subject, a positive
+#' @param seed_weights Optional design weights for RANDOMLY SELECTED seeds:
+#'   a vector with one entry per subject, a positive
 #'   weight at every seed position and NA at every non-seed position.
 #'   Supplying weights asserts the seeds are a probability sample from the
 #'   target population -- a strictly stronger design assumption, NOT a free
@@ -679,8 +679,8 @@ hcg_small_fraction <- function(outcome,
 #' Estimates HCG prevalence by alternating the per-group successive-sampling
 #' degree MLE (block B) with the transition MLE (block A) until the group
 #' mean degrees stabilize; block B runs first so block A always sees a
-#' depletion-aware mean degree (feasibility assurance, HCG_REVERSIBLE_THETA.md
-#' §6.7). When the sampling fraction is small this reduces to the closed-form
+#' depletion-aware mean degree. When the sampling fraction is small this
+#' reduces to the closed-form
 #' `hcg_small_fraction`, which the function delegates to. Inputs must
 #' be in recruitment order (order by recruitment time, then wave, before
 #' calling). Seeds are detected as subjects whose recruiter id is not among
@@ -724,8 +724,8 @@ hcg_small_fraction <- function(outcome,
 #'   @param nodes integration nodes for ss_inclusion_weights
 #' @param seed_weights Optional design weights for randomly selected seeds
 #'   (see `hcg_small_fraction` for the contract and warnings).
-#'   On the finite-population path the seed factor (SEED_WEIGHTS.md (S2))
-#'   is added to block A's Eq. (4) objective, and the seeded reversible
+#'   On the finite-population path the seed factor is added to block A's
+#'   Eq. (4) objective, and the seeded reversible
 #'   fixed point supplies block A's warm start; the return value gains
 #'   `seed_tally`, `seed_n_eff`, and `seed_chi_sq`.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,

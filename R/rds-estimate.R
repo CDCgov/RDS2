@@ -45,10 +45,9 @@
 #'   For `method = "hcg"`: `breaks` (quantile bins for a continuous outcome,
 #'   default 2), `transition_combine_rare_groups` (default `TRUE`; pool groups
 #'   smaller than `transition_rare_group_count_limit`, default 10, for fitting
-#'   the transition matrix only -- a matrix estimated on thin groups is a
-#'   large variance liability, measured at a 16-fold design effect at 40
-#'   groups on n = 300 against 3-fold with pooling),
-#'   `transition_pooling_min_groups` (default 5; pooling is not attempted
+#'   the transition matrix only; the pooled groups are still reported
+#'   separately), `transition_pooling_min_groups` (default 5; pooling is not
+#'   attempted
 #'   below this many groups, so a negative/positive/indeterminate coding is
 #'   never collapsed merely because two levels are rare), `seed_weights`
 #'   (design weights for randomly selected seeds; HCG-only -- the seeded
@@ -116,8 +115,8 @@
 #' meant changes the answer under an unchanged call. So a missing `time` is an
 #' error when the finite-population estimator will run, and simply not needed
 #' when the order-free one will. If your rows are already in recruitment
-#' order, say so explicitly with `time = seq_along(id)`; if you genuinely want
-#' wave ordering, pass `time = rds_wave(id, recruiter_id)` and own the choice.
+#' order, say so explicitly with `time = seq_along(id)`. To order by wave, pass
+#' `time = rds_wave(id, recruiter_id)`.
 #'
 #' @section Column arguments:
 #'

@@ -23,12 +23,10 @@ successive-sampling weights. Kept as a comparator and as a component of the
 contingency test's null weighting.
 }
 \details{
-Differs deliberately from \code{RDS::vh.weights} in two ways. A degree of zero
-is a hard \strong{error} rather than being silently rewritten to 1: a
-zero-degree respondent who was nonetheless recruited is a contradiction,
-not a missing value, and it almost always means the questionnaire did not
-count recruiters. Missing degrees are likewise an error rather than being
-silently given weight 0 -- imputation is the caller's decision.
+A degree of zero is an \strong{error}: a zero-degree respondent who was
+nonetheless recruited is a contradiction, not a missing value, and it
+usually means the questionnaire did not count recruiters. A missing degree
+is also an error -- impute it first, with \code{\link[=rds_estimate]{rds_estimate()}} or by hand.
 
 The scale is fixed on the WEIGHTS, so they sum to \code{n} (mean weight 1), or
 to \code{population_size} when one is given. This is a no-op for the Hajek

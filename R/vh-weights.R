@@ -10,12 +10,10 @@
 #'   otherwise they sum to the sample size.
 #' @return Numeric vector of weights.
 #' @details
-#' Differs deliberately from `RDS::vh.weights` in two ways. A degree of zero
-#' is a hard **error** rather than being silently rewritten to 1: a
-#' zero-degree respondent who was nonetheless recruited is a contradiction,
-#' not a missing value, and it almost always means the questionnaire did not
-#' count recruiters. Missing degrees are likewise an error rather than being
-#' silently given weight 0 -- imputation is the caller's decision.
+#' A degree of zero is an **error**: a zero-degree respondent who was
+#' nonetheless recruited is a contradiction, not a missing value, and it
+#' usually means the questionnaire did not count recruiters. A missing degree
+#' is also an error -- impute it first, with [rds_estimate()] or by hand.
 #'
 #' The scale is fixed on the WEIGHTS, so they sum to `n` (mean weight 1), or
 #' to `population_size` when one is given. This is a no-op for the Hajek

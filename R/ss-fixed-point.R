@@ -20,18 +20,11 @@
 #' where \eqn{\pi_d(K)} is the per-class inclusion probability under
 #' \code{length(degrees)} PPSWOR draws from population \code{K}, computed
 #' deterministically (no Monte Carlo). This is the estimand of
-#' \code{RDS::gile.ss.weights}, solved as a damped fixed point instead of by
-#' a fixed odd number of undamped, simulation-noisy passes.
+#' \code{RDS::gile.ss.weights}, solved here as a damped fixed point.
 #'
-#' Compared to the retired per-group successive-sampling NPMLE: this
-#' estimator is design-based
-#' (per-class Hajek), not likelihood-based. It is the recommended choice for
-#' heavy-tailed degree distributions at small sampling fraction, where the
-#' NPMLE is downward-biased on mean degree because a large share of edge-end
-#' mass sits at unsampled degree values (SS_MLE_SOLVER.md section 9.2-9.4).
-#' On well-behaved and on gapped degree distributions the two agree; the MC
-#' Gile implementation's limit-cycle failures on gapped distributions do not
-#' occur here.
+#' The estimator is design-based -- a per-class Hajek ratio -- so it needs no
+#' likelihood and makes no assumption about the shape of the degree
+#' distribution.
 #'
 #' @param degrees Sampled degrees (order irrelevant; the estimating equation
 #'   uses only the per-degree tallies).
@@ -43,15 +36,13 @@
 #'   `NULL` uses its default.
 #' @param inclusion How to compute the inclusion probabilities:
 #'   \code{"normal"} (fast Normal/Edgeworth approximation, default;
-#'   sub-millisecond and accurate to ~1e-6 relative, see
-#'   SS_WEIGHTS_ACCURACY.md) or \code{"exact"} (exact binomial convolution;
+#'   sub-millisecond and accurate to ~1e-6 relative) or
+#'   \code{"exact"} (exact binomial convolution;
 #'   counts are rounded to integers each pass, and each pass is orders of
 #'   magnitude slower).
 #' @param tol Convergence tolerance, in PERSONS: converged when the undamped
 #'   fixed-point update moves no class count by more than \code{tol}.
-#'   \code{ss_inclusion_normal} accepts real-valued counts (2026-07-22), so
-#'   the map is smooth and converges to machine-level fixed points in tens of
-#'   iterations; the default is far below statistical error.
+#'   The default is far below statistical error.
 #' @param max_iterations Iteration cap.
 #' @param damping Initial damping factor in (0, 1]; adapted automatically
 #'   (reduced when the residual grows, grown when it contracts).
@@ -63,14 +54,12 @@
 #'
 #' @details Admissibility is enforced by clipping: every iterate satisfies
 #'   \eqn{K_d \ge n_d} (a class's population count can never be below its
-#'   sample count — the constraint the NPMLE enforced through its likelihood
-#'   domain). Each fixed-point target is projected onto the constrained
+#'   sample count). Each fixed-point target is projected onto the constrained
 #'   simplex by an active-set clip-and-renormalize: bound classes sit at
 #'   their sample-count floor, free classes are rescaled so the total stays
-#'   \code{population_size}. The constrained problem is always feasible
-#'   (the floors sum to \eqn{n \le N}), so unlike the block-A transition
-#'   fit there is no refusal case. Where no floor binds the fixed point is
-#'   unchanged.
+#'   \code{population_size}. The constrained problem is always feasible,
+#'   since the floors sum to \eqn{n \le N}. Where no floor binds the fixed
+#'   point is unchanged.
 #' @return A list:
 #'   \item{degree_value, population_count}{the fitted degree classes and
 #'     (real-valued) population counts, summing to \code{population_size},
@@ -96,8 +85,7 @@
 #'     expected-sample-size identity (holds for any K, clipped or not) —
 #'     a check on the inclusion-probability computation, not on the fit.}
 #'   \item{n_at_floor}{number of classes clipped to their sample-count
-#'     floor (replaces the pre-clipping \code{n_below_sample} diagnostic;
-#'     nonzero only near census).}
+#'     floor; nonzero only near census.}
 #'   \item{degrees, population_size, recipe}{the inputs and settings this fit
 #'     was produced under. `rds_estimate(method = "ss")` reads them, so that bootstrapping
 #'     refits the same estimator on each replicate rather than a

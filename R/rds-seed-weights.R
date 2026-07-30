@@ -40,7 +40,7 @@
 #'   NA at every non-seed position (the NA pattern IS the seed
 #'   indicator). Only the relative weights matter. Supplying weights
 #'   asserts the seeds are a probability sample from the target
-#'   population (SEED_WEIGHTS.md section 1.1).
+#'   population.
 #' @param population_size Known N. NULL (default) gives the VH
 #'   small-fraction limit, which needs no numeric N; a value switches the
 #'   recruitment channel to the exact successive-sampling inclusion at
@@ -51,12 +51,7 @@
 #'   the N-scaled channel components `pi_recruit` and `pi_seed_channel`,
 #'   `is_seed`, `seed_mass_share` (fraction of total weight mass on the
 #'   seed stratum), `mean_degree` (the VH harmonic estimate, or the SS
-#'   fit's), `method`, and `coverage`. (A recruit-stratum design-effect
-#'   knob was implemented, measured, and REMOVED: under the combined
-#'   multiplicity weights the stratum means are individually biased and
-#'   positively correlated -- recruits partially mirror the seed draw --
-#'   so no value of it beat the pure construction on MSE in either seed
-#'   regime tested; see studies/random_seed/weights_out/study_deff.R.)
+#'   fit's), `method`, and `coverage`.
 #' @examples
 #' data(rdsmadrona)
 #' # Seeds carry a design weight; everyone else is NA.

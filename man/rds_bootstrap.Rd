@@ -20,9 +20,7 @@ rds_bootstrap(estimate, n_samples = 500, ...)
 \item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}}, either method.}
 
 \item{n_samples}{Number of bootstrap replicates. A few hundred is enough
-for a standard error; because only the \code{normal} interval is formed, there
-is no tail order statistic to stabilise and the thousands a percentile
-interval would want are unnecessary.}
+for a standard error.}
 
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}; internal and testing options only,
 validated against a known set.}
@@ -49,99 +47,35 @@ recomputes the estimate on each, and attaches a standard error, a
 confidence interval and a design effect to the estimate object.
 }
 \details{
-\strong{The interval is \verb{estimate +/- 1.96 * se}.} Only the normal form is
-implemented. Pivotal, percentile and proportion intervals are all
-reasonable and none of them has been asked for; adding one later is a small
-change, and carrying four interval types before anyone needs a second is
-not.
+\strong{The interval is \verb{estimate +/- 1.96 * se}.}
 
 \strong{\code{mean(x$replicates)} will not equal \code{x$estimate}, and that is correct.}
 Replicates are drawn from the \emph{fitted} population, so they centre on
-\verb{E[estimator | fitted population]} rather than on the point estimate -- a
-measured gap of about 0.4 sd when bootstrapping an SS estimator under an
-HCG generator. The two quantities estimate different things. Anchoring the
-interval on the point estimate and taking only the \emph{spread} from the
-bootstrap does not propagate that shift, which is the conservative choice.
+\verb{E[estimator | fitted population]} rather than on the point estimate. The
+interval is anchored on the point estimate and takes only the \emph{spread} from
+the bootstrap.
 
 \strong{Where replicates come from.} Always an HCG fitted to this estimate's own
-outcome. An \code{\link[=rds_estimate]{rds_estimate()}} already carries one, so it is used directly; an
-a \code{method = "ss"} estimate has no recruitment model of its own -- successive sampling
-is a design-based weighting that never says who recruited whom -- so one is
-fitted on its outcome and tree at the same population size.
-
-There is deliberately no way to generate under a \emph{different} variable.
-Doing so (a rare trait under a well-measured correlate, to dodge the thin
-transition counts a rare group gives) does not measure the rare trait's
-variance more precisely; it measures a different quantity, because
-resampling the trait within (correlate, degree) cells assumes the trait
-drives recruitment only through the correlate -- and the trait's own
-homophily is what the interval is meant to reflect. For methods work on
-alternative generating processes, \code{\link[=hcg_replicates]{hcg_replicates()}} is exported and takes
-any fit.
+outcome. An \code{method = "hcg"} estimate already carries one, so it is used
+directly; a \code{method = "ss"} estimate carries no recruitment model, so one is
+fitted on its outcome and tree at the same population size. To generate from
+some other fit, use \code{\link[=hcg_replicates]{hcg_replicates()}}, which takes any fit and an arbitrary
+\code{fun}.
 
 \strong{The design effect} is the bootstrap variance over the variance a simple
 random sample of the same size would have given: \code{p(1-p)/n} for a
 proportion, \code{s^2/n} for a mean, with \code{n} the number of subjects actually
 contributing, and times the finite-population correction \code{1 - n/N} when a
-\code{population_size} is known. The correction is not optional: at a finite
-sampling fraction the replicate draw depletes as it walks the tree, so the
-bootstrap spread already reflects sampling without replacement, and an
-uncorrected reference would report the sampling fraction as though it were
-a property of the design.
+\code{population_size} is known.
 
-This is the authoritative design effect. The \code{lambda2} approximation from
-the transition matrix ignores tree structure, and the unequal-weighting
-term reported by \code{summary()} on a \emph{fit} is only the weighting component.
+The package reports three design effects and this is the one to quote. The
+\code{deff_lower} from \code{\link[=rds_homophily]{rds_homophily()}} covers chain mixing only; the
+unequal-weighting figure from \code{summary()} on a \emph{fit} covers the weights
+only.
 
-\strong{Calibration.} The authoritative reference is the simulation study in
-\code{studies/bootstrap}, which sweeps homophily, degree spread, sampling
-fraction and seed design against known truth. Its metric is \code{SD(z)}, the
-standard deviation of the per-dataset studentized error
-\verb{(estimate - truth) / bootstrap se}: 1 means the standard errors are
-right-sized, and unlike a mean-se-to-true-sd ratio its Monte Carlo error
-does not inherit the kurtosis of the estimator's sampling distribution.
-Across 240 finite-population cell-groups the study reports median \code{SD(z)}
-1.02 with normal-interval coverage median 0.944, and every exceedance
-beyond 1.15 confined to the strongest-homophily corner.
-
-\strong{This code reproduces the study.} The study's grid is entirely
-three-group, so its published \code{lambda = 1.0}, \code{f = 0.30}, \code{same}-degrees
-finite-population cell (n = 400, N = 1332, Poisson(10) + 1 degrees, 6
-unbiased seeds, sizes proportional to 2:3:4) was re-run through the shipped
-pipeline at S = 300, B = 200:
-
-\tabular{lrr}{
-\tab \strong{SD(z)} \tab \strong{coverage} \cr
-study, published \tab 1.00 / 0.96 / 1.05 \tab median 0.944 \cr
-this code \tab 1.07 / 0.94 / 1.03 \tab 0.95 / 0.95 / 0.93
-}
-
-Bias is 0.001 or below in both. Repeating with the group count as the only
-change -- two groups at p = 0.5, everything else identical -- gives
-\code{SD(z)} 1.02 and coverage 0.93. \strong{Two-group outcomes are calibrated},
-which is what theory predicts: reversibility leaves m = 2 with one free
-transition parameter against three at m = 3, so there is less parameter
-error for a parametric bootstrap to fail to propagate, not more.
-
-\strong{A note on reading these numbers.} The nominal Monte Carlo band on
-\code{SD(z)}, \verb{1 +/- 2 / sqrt(2(S-1))}, assumes \code{z} is normal and is optimistic
-when per-dataset standard errors are skewed. Measured directly on one
-two-group configuration at S = 200, five independent seed streams gave
-\code{SD(z)} of 1.164, 0.975, 1.020, 1.025 and 1.025 with coverage 0.890 to
-0.955 -- the first of those is a 3-sigma stream, and pooling to S = 800
-returns 1.006 with coverage 0.941. A single run at S = 200 is not enough to
-call a deviation of 0.1 in \code{SD(z)} real; the study uses S = 500.
-
-Separately, the bootstrap holds the observed recruitment tree fixed and, by
-default, holds the seeds at their observed groups. Both are genuine sources
-of variance in a real study that these replicates do not reproduce, so the
-design effect is a lower bound on the full one.
-
-Where calibration does break down is documented in
-\code{studies/bootstrap/FRACTION_STUDY2.md}: the deepest strong-homophily corner
-(\code{lambda = 0.3} at a 0.90 sampling fraction with biased seeds), and data
-where a group is never recruited into from outside, which this function
-refuses outright rather than manufacture uncertainty for.
+The replicates hold the observed recruitment tree fixed and, by default,
+hold the seeds at their observed groups. Both are real sources of variance
+in a study, so this design effect is a lower bound on the full one.
 }
 \examples{
 data(rdsmadrona)

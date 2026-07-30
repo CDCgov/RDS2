@@ -79,12 +79,6 @@
 #' is untouched, and `.Random.seed` is left where drawing the seeds put it,
 #' identically in both modes.
 #'
-#' The textbook answer to forked streams is `RNGkind("L'Ecuyer-CMRG")`, and
-#' this deliberately is not that. Switching the generator would discard the
-#' seed the caller had just set and impose a generator choice on them for the
-#' rest of the session; pre-drawing seeds gets reproducibility under the
-#' caller's own generator instead.
-#'
 #' @param fit A fitted model: an `rds_fit` from [hcg()], [hcg_exact()] or
 #'   `rds_estimate()$fit`. Everything the bootstrap needs comes from here --
 #'   the transition matrix, the prevalences, the per-group degree tables, the
@@ -102,12 +96,11 @@
 #' @param ncores Number of processes when `parallel = TRUE`.
 #' @param ... Internal and testing options, validated against a known set:
 #'   `engine` (`"cpp"`/`"r"`), `seed_groups`, `seed_depletion`,
-#'   `max_retries`, `allow_unidentified`, `rng`. `engine` lives here rather
-#'   than in the public signature because the R reference implementation
-#'   exists to cross-check the compiled one, not to be chosen by users.
-#'   `rng = "stream"` reverts to drawing every replicate from one continuous
-#'   stream, which is what makes a run bit-identical to `RDS::HCG.bootstrap`
-#'   and is used only by that cross-check.
+#'   `max_retries`, `allow_unidentified`, `rng`. `engine = "r"` selects the R
+#'   reference implementation of the compiled draw. `rng = "stream"` draws
+#'   every replicate from one continuous stream instead of from a
+#'   per-replicate seed, so results stop matching between `parallel = TRUE`
+#'   and `FALSE`.
 #' @return List of length `n_samples` holding `fun`'s value for each
 #'   replicate, with attributes `retries` and -- when the fit records its
 #'   pre-recoding outcome -- `reconstruction_fallbacks`.

@@ -24,11 +24,10 @@ recruiter if they are not a seed. This returns the degree vector with that
 floor applied.
 }
 \details{
-Deliberately a separate function that the user calls explicitly, rather
-than something folded into imputation. RDS applies this floor inside
-\code{impute.degree()} (\code{RDS/R/impute-degree.R:39-40}), where it silently edits
-\emph{observed} data as a side effect of filling in missing data. Keeping it
-separate means the change is visible and countable.
+This edits \emph{observed} data, so it is a separate step you call rather than
+part of imputation: apply it when you know the degree question did not count
+recruiters. The \code{n_raised} attribute counts how many degrees moved, so the
+change is visible.
 }
 \examples{
 data(rdsmadrona)

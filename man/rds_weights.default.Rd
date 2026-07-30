@@ -21,7 +21,7 @@ one entry per subject, a positive weight at every seed position and
 NA at every non-seed position (the NA pattern IS the seed
 indicator). Only the relative weights matter. Supplying weights
 asserts the seeds are a probability sample from the target
-population (SEED_WEIGHTS.md section 1.1).}
+population.}
 
 \item{data}{Optional data frame that the variable arguments are resolved
 against. Absent, or lacking the named column, they resolve in the caller,
@@ -42,12 +42,7 @@ List with \code{weights} (summing to N, or n when N is absent),
 the N-scaled channel components \code{pi_recruit} and \code{pi_seed_channel},
 \code{is_seed}, \code{seed_mass_share} (fraction of total weight mass on the
 seed stratum), \code{mean_degree} (the VH harmonic estimate, or the SS
-fit's), \code{method}, and \code{coverage}. (A recruit-stratum design-effect
-knob was implemented, measured, and REMOVED: under the combined
-multiplicity weights the stratum means are individually biased and
-positively correlated -- recruits partially mirror the seed draw --
-so no value of it beat the pure construction on MSE in either seed
-regime tested; see studies/random_seed/weights_out/study_deff.R.)
+fit's), \code{method}, and \code{coverage}.
 }
 \description{
 Sample weights for SS/VH estimators with design-weighted random seeds

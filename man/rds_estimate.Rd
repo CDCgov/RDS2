@@ -70,10 +70,9 @@ to the other method errors, naming which method it applies to.
 For \code{method = "hcg"}: \code{breaks} (quantile bins for a continuous outcome,
 default 2), \code{transition_combine_rare_groups} (default \code{TRUE}; pool groups
 smaller than \code{transition_rare_group_count_limit}, default 10, for fitting
-the transition matrix only -- a matrix estimated on thin groups is a
-large variance liability, measured at a 16-fold design effect at 40
-groups on n = 300 against 3-fold with pooling),
-\code{transition_pooling_min_groups} (default 5; pooling is not attempted
+the transition matrix only; the pooled groups are still reported
+separately), \code{transition_pooling_min_groups} (default 5; pooling is not
+attempted
 below this many groups, so a negative/positive/indeterminate coding is
 never collapsed merely because two levels are rare), \code{seed_weights}
 (design weights for randomly selected seeds; HCG-only -- the seeded
@@ -151,8 +150,8 @@ depth and time is elapsed recruitment; using the first where the second was
 meant changes the answer under an unchanged call. So a missing \code{time} is an
 error when the finite-population estimator will run, and simply not needed
 when the order-free one will. If your rows are already in recruitment
-order, say so explicitly with \code{time = seq_along(id)}; if you genuinely want
-wave ordering, pass \code{time = rds_wave(id, recruiter_id)} and own the choice.
+order, say so explicitly with \code{time = seq_along(id)}. To order by wave, pass
+\code{time = rds_wave(id, recruiter_id)}.
 }
 \section{Column arguments}{
 

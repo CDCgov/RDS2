@@ -9,14 +9,10 @@
 #' @param ... Passed to the method.
 #' @return A list with `weights` and the inclusion-probability components.
 #' @details
-#' Weights are not a by-product of fitting -- this does real work (per-group
-#' successive-sampling inclusion, then calibration) -- which is why the
-#' estimators take `weights = FALSE` by default. Call this directly, or refit
+#' Weights are not a by-product of fitting: computing them means per-group
+#' successive-sampling inclusion followed by calibration, so the estimators
+#' take `weights = FALSE` by default. To get them, call this on a fit, refit
 #' with `weights = TRUE`, or use `weights(fit)`.
-#'
-#' Before Phase 1 the two branches were separate exported functions
-#' (`hcg_sample_weights` and `rds_seed_weights`) with different conventions for
-#' identifying seeds. They are one generic now.
 #' @examples
 #' data(rdsmadrona)
 #' fit <- rds_estimate(disease, data = rdsmadrona,

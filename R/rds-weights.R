@@ -37,12 +37,10 @@
 #' @param x The fitted model.
 #' @param ... Unused.
 #' @param coverage The assumed frame coverage phi = N_frame / N in
-#'   (0, 1]. The shipped assumption is 1 (full coverage); sweeping it
-#'   down scales the seeds' TLS inclusion up by 1/phi, shrinking the seed
-#'   stratum's weight share. NOTE (measured,
-#'   studies/random_seed/weights_out): this sweep is a sensitivity
-#'   DIAGNOSTIC -- most frame-coverage bias enters through the fitted
-#'   y_hat itself, which weights cannot repair.
+#'   (0, 1]; 1 (full coverage) by default. Lowering it scales the seeds' TLS
+#'   inclusion up by 1/phi, which shrinks the seed stratum's weight share.
+#'   Treat a sweep over it as a sensitivity check: frame-coverage bias also
+#'   enters through the fitted `y_hat`, which the weights cannot repair.
 #' @return List with `weights` (calibrated so group totals are
 #'   `N * y_hat[k]`, or `n * y_hat[k]` shares when the fit has no
 #'   population size), the channel components `pi_recruit` and

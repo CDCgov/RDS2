@@ -31,8 +31,8 @@ which is the raw-vector call style.}
 \item{population_size}{Optional known N; used only to report \code{group_size}
 (the prevalence estimate itself is scale-free).}
 
-\item{seed_weights}{Optional design weights for RANDOMLY SELECTED seeds
-(SEED_WEIGHTS.md): a vector with one entry per subject, a positive
+\item{seed_weights}{Optional design weights for RANDOMLY SELECTED seeds:
+a vector with one entry per subject, a positive
 weight at every seed position and NA at every non-seed position.
 Supplying weights asserts the seeds are a probability sample from the
 target population -- a strictly stronger design assumption, NOT a free
