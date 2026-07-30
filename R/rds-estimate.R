@@ -65,6 +65,11 @@
 #'   options (`inclusion`, `nodes`, `tol`, `damping`, `max_iterations`).
 #' @return An `rds_estimate` object: the estimate, per-subject `weights` and
 #'   `excluded` flags in the **original row order**, and the underlying fit.
+#'   `n_missing` counts subjects with a missing outcome and `n_excluded` adds
+#'   those held out by `subset`; the printed preamble reports them separately
+#'   so a subset does not hide item non-response. Under `subset`, also
+#'   `subset_label` (the condition as written) and `subset_share` (the fitted
+#'   share of the population it keeps), both shown in the preamble.
 #'   `as.data.frame()` extracts the printed estimate table.
 #' @details
 #' **Missing outcomes are not dropped.** A subject with a missing outcome (or
@@ -86,11 +91,12 @@
 #' "missing distributes like observed" assumption the renormalised
 #' proportions already make. Weights and proportions therefore agree.
 #'
-#' Within the excluded group the per-subject weights are its successive-
-#' sampling inclusion weights, so when a subject is both masked and missing
-#' the split of that group's mass between the two reasons is *estimated* from
-#' those weights rather than counted. Rescaling is a common factor, so it
-#' never moves the reported estimate -- a Hajek ratio is scale-free.
+#' The two reasons are separate reserved groups in the fit, so a subject
+#' who is both masked and missing is counted under one of them rather than
+#' having the split estimated: masked wins, since subset membership is a
+#' statement about the denominator and missingness is not. Rescaling is a
+#' common factor, so it never moves the reported estimate -- a Hajek ratio is
+#' scale-free.
 #'
 #' **Continuous outcomes are binned to fit the model, but the estimate is
 #' exact in the raw values.** Because the weights are calibrated so that each
@@ -241,33 +247,42 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # against 0.4000 by time.) Passing `time = NULL` explicitly still opts out.
   time <- .optvar(if (.m[["time"]]) NULL else enquo(time), data,
                   "time", supplied = !.m[["time"]])
-  subset <- .mask_eval(enquo(subset), data)
+  # Kept as written, for the printed preamble: an estimate conditional on
+  # something should say what, and a proportion is not interpretable without
+  # its denominator.
+  q_subset <- enquo(subset)
+  subset_label <- .arg_label(q_subset)
+  subset <- .mask_eval(q_subset, data)
 
-  if (method == "ss") {
-    return(.estimate_ss(
+  out <- if (method == "ss") {
+    .estimate_ss(
       outcome = outcome, id = id, recruiter_id = recruiter_id,
       degree = degree, time = time, population_size = population_size,
       small_fraction = small_fraction, subset = subset, weights = weights,
       impute_degree = impute_degree, fit = dots$fit,
-      ss_opts = dots[setdiff(names(dots), "fit")]))
+      ss_opts = dots[setdiff(names(dots), "fit")])
+  } else {
+    .rds_estimate_fit(
+      outcome = outcome, id = id, recruiter_id = recruiter_id, degree = degree,
+      time = time, population_size = population_size,
+      small_fraction = small_fraction, subset = subset,
+      breaks = .dot(dots, "breaks", 2), weights = weights,
+      impute_degree = impute_degree,
+      transition_combine_rare_groups =
+        .dot(dots, "transition_combine_rare_groups", TRUE),
+      transition_rare_group_count_limit =
+        .dot(dots, "transition_rare_group_count_limit", 10),
+      transition_pooling_min_groups =
+        .dot(dots, "transition_pooling_min_groups", 5),
+      hcg_args = dots[setdiff(names(dots),
+                              c("breaks", "transition_combine_rare_groups",
+                                "transition_rare_group_count_limit",
+                                "transition_pooling_min_groups"))])
   }
-
-  .rds_estimate_fit(
-    outcome = outcome, id = id, recruiter_id = recruiter_id, degree = degree,
-    time = time, population_size = population_size,
-    small_fraction = small_fraction, subset = subset,
-    breaks = .dot(dots, "breaks", 2), weights = weights,
-    impute_degree = impute_degree,
-    transition_combine_rare_groups =
-      .dot(dots, "transition_combine_rare_groups", TRUE),
-    transition_rare_group_count_limit =
-      .dot(dots, "transition_rare_group_count_limit", 10),
-    transition_pooling_min_groups =
-      .dot(dots, "transition_pooling_min_groups", 5),
-    hcg_args = dots[setdiff(names(dots),
-                            c("breaks", "transition_combine_rare_groups",
-                              "transition_rare_group_count_limit",
-                              "transition_pooling_min_groups"))])
+  # Only the front door knows how the subset was written; the internal fit
+  # functions take an evaluated logical vector.
+  out$subset_label <- subset_label
+  out
 }
 
 # Validate `...` against the selected method's known set. The point of doing
@@ -325,7 +340,6 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                               transition_combine_rare_groups = TRUE,
                               transition_rare_group_count_limit = 10,
                               transition_pooling_min_groups = 5,
-                              excluded_are_masked = FALSE,
                               hcg_args = list()) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
@@ -346,14 +360,6 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     transition_combine_rare_groups = transition_combine_rare_groups,
     transition_rare_group_count_limit = transition_rare_group_count_limit,
     transition_pooling_min_groups = transition_pooling_min_groups)
-
-  # A bootstrap replicate is a different set of people, so a `subset`
-  # expression cannot be re-evaluated on it -- exclusion instead travels with
-  # the value (an excluded unit draws the reserved level). That loses the
-  # REASON, so the recipe carries it: when the point estimate used a subset,
-  # its replicates treat every exclusion as masked, and the replicate weights
-  # land on the same denominator scale as the point estimate's.
-  if (isTRUE(excluded_are_masked)) prep$masked <- prep$excluded
 
   # prep has already sorted into recruitment order, so the kernel's order
   # contract is satisfied by construction; pass the prepared time so its
@@ -379,7 +385,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # original respondent on (value, degree) with excluded units matching each
   # other, rather than needing a parallel exclusion vector threaded alongside.
   orig <- .estimand_with_exclusion(prep$raw_outcome, prep$excluded,
-                                   prep$is_continuous)
+                                   prep$is_continuous, prep$masked)
   fit$data$outcome_original <- orig
 
   w <- fit$weights
@@ -392,9 +398,14 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # Within the excluded group the per-subject weights are its PPSWOR inclusion
   # weights, so the masked/missing split of the group's mass is estimated
   # from them, not counted.
+  subset_share <- NULL
   if (any(prep$excluded)) {
     total <- sum(w)
     masked_mass <- sum(w[prep$masked])
+    # The fitted share of the population inside the subset. Taken here rather
+    # than from sum(weights)/N so it means the same thing on every branch,
+    # including the small-fraction ones that have no numeric N.
+    if (any(prep$masked) && total > 0) subset_share <- 1 - masked_mass / total
     w[prep$excluded] <- 0
     retained <- sum(w)
     if (retained > 0) w <- w * ((total - masked_mass) / retained)
@@ -436,6 +447,11 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     # on (value, degree) without consulting the fit.
     estimand = orig[prep$restore],
     degrees = prep$degree[prep$restore],
+    subset_share = subset_share,
+    # n_excluded is every subject out of the estimate, which is what the
+    # design effect divides by. n_missing is the missing-outcome part alone,
+    # reported separately so a `subset` does not hide item non-response.
+    n_missing = sum(prep$excluded & !prep$masked),
     n = prep$n, n_excluded = sum(prep$excluded),
     population_size = population_size,
     time_source = prep$time_source,
@@ -455,7 +471,6 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
       transition_combine_rare_groups = transition_combine_rare_groups,
       transition_rare_group_count_limit = transition_rare_group_count_limit,
       transition_pooling_min_groups = transition_pooling_min_groups,
-      excluded_are_masked = !is.null(subset),
       hcg_args = hcg_args)
   )
   if (!isTRUE(weights)) out$weights <- NULL
@@ -489,6 +504,20 @@ as.data.frame.rds_estimate <- function(x, ...) {
   .estimate_table(x$estimate, x$se, x$ci, x$deff)
 }
 
+# The subset line for the printed preamble. An estimate conditional on
+# something has a different denominator from one that is not, so both the
+# condition and the share of the population it keeps are reported: a
+# proportion of a subpopulation is not comparable to one of the whole.
+.cat_subset <- function(x) {
+  if (is.null(x$subset_label)) return(invisible(NULL))
+  cat(sprintf("  subset = %s", x$subset_label))
+  if (!is.null(x$subset_share)) {
+    cat(sprintf("   (%.1f%% of the population)", 100 * x$subset_share))
+  }
+  cat("\n")
+  invisible(NULL)
+}
+
 #' @export
 print.rds_estimate <- function(x, ...) {
   cat(sprintf("RDS estimate (%s)\n",
@@ -498,9 +527,8 @@ print.rds_estimate <- function(x, ...) {
                        "Volz-Heckathorn" else "successive sampling",
                      x$recipe$estimator)))
   cat(sprintf("  n = %d", x$n))
-  if (x$n_excluded) {
-    cat(sprintf("  (%d excluded: missing outcome or outside subset)", x$n_excluded))
-  }
+  n_miss <- x$n_missing %||% x$n_excluded
+  if (n_miss) cat(sprintf("  (%d with a missing outcome)", n_miss))
   cat(sprintf("\n  outcome = %s", x$outcome_type))
   if (!is.null(x$breaks)) cat(sprintf(" (%d bins for fitting)", x$breaks))
   if (length(x$pooled_groups)) {
@@ -517,6 +545,8 @@ print.rds_estimate <- function(x, ...) {
   cat(sprintf("  population size = %s\n",
               if (is.null(x$population_size)) "Assumed large"
               else format(x$population_size)))
+  # After the population size, since the share is a share OF it.
+  .cat_subset(x)
   # Only shown when it failed: a clean fit needs no announcement, but an
   # unconverged one must not be discoverable only by digging into $fit.
   if (isFALSE(x$fit$converged)) {

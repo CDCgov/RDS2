@@ -16,11 +16,20 @@
 # defined (excluded-level.R:76) and never called -- all six strip sites are
 # hand-inlined, which is how they drifted apart.
 
+# Two reserved levels, because exclusion has two REASONS and they are handled
+# differently downstream. A subject held out by `subset` is not in the
+# estimand's denominator; a subject whose outcome is missing is, and their
+# fitted mass is redistributed over the retained groups. Keeping the reason in
+# the VALUE (and so in the fitted group) rather than in a parallel vector is
+# what lets a bootstrap replicate inherit it: the replicate draws a group, and
+# the group says which kind of exclusion it is.
 .rds_excluded <- "~~~excluded~~~"
+.rds_excluded_subset <- "~~~excluded subset~~~"
+.rds_reserved <- c(.rds_excluded, .rds_excluded_subset)
 
 # TRUE where a subject is excluded.
 .excluded_mask <- function(outcome, subset = NULL) {
-  m <- is.na(outcome) | as.character(outcome) %in% .rds_excluded
+  m <- is.na(outcome) | as.character(outcome) %in% .rds_reserved
   if (!is.null(subset)) {
     if (length(subset) != length(outcome)) {
       stop(sprintf("`subset` has length %d but there are %d subjects",
@@ -31,19 +40,32 @@
   m
 }
 
+# TRUE where a subject is excluded BECAUSE OF `subset` rather than because
+# their outcome is missing. Read from the value as well as from `subset`, so a
+# bootstrap replicate carrying the reserved subset level is recognised even
+# when no `subset` expression is in play.
+.masked_mask <- function(outcome, subset = NULL) {
+  m <- as.character(outcome) %in% .rds_excluded_subset
+  if (!is.null(subset)) m <- m | !(subset %in% TRUE)
+  m
+}
+
 # Recode masked subjects into the reserved level, appended last. Returns the
 # input unchanged when nothing is masked, so complete-data analyses are
 # bit-identical to not having this machinery at all.
-.mint_excluded <- function(outcome, mask) {
+.mint_excluded <- function(outcome, mask, masked = NULL) {
   if (!any(mask)) return(outcome)
+  if (is.null(masked)) masked <- rep(FALSE, length(mask))
   x <- as.character(outcome)
-  x[mask] <- .rds_excluded
+  x[mask & !masked] <- .rds_excluded
+  x[mask & masked] <- .rds_excluded_subset
   lev <- if (is.factor(outcome)) {
-    levels(outcome)[levels(outcome) %in% x[!mask] & levels(outcome) != .rds_excluded]
+    levels(outcome)[levels(outcome) %in% x[!mask] &
+                    !(levels(outcome) %in% .rds_reserved)]
   } else {
     sort(unique(x[!mask]))
   }
-  factor(x, levels = c(lev, .rds_excluded))
+  factor(x, levels = c(lev, intersect(.rds_reserved, x[mask])))
 }
 
 # Keep the observed levels in their declared order, reserved level last.
@@ -58,14 +80,14 @@
 # last. Everything downstream matches levels by NAME, never by position.
 .excluded_last <- function(f) {
   lev <- levels(f)
-  obs <- lev[lev != .rds_excluded]
-  factor(f, levels = if (.rds_excluded %in% lev) c(obs, .rds_excluded) else obs)
+  obs <- lev[!(lev %in% .rds_reserved)]
+  factor(f, levels = c(obs, intersect(.rds_reserved, lev)))
 }
 
 # Drop the reserved entry from a named vector, renormalising a proportion.
 .drop_excluded <- function(est, renormalize = TRUE) {
   if (is.null(names(est))) return(est)
-  keep <- names(est) != .rds_excluded
+  keep <- !(names(est) %in% .rds_reserved)
   if (all(keep)) return(est)
   e <- est[keep]
   if (renormalize && isTRUE(sum(e) > 0)) e <- e / sum(e)
@@ -87,13 +109,15 @@
 # Bin a continuous outcome using ONLY retained values for the breakpoints, so
 # excluded subjects cannot shift the cut points, then recode them to the
 # reserved level.
-.cut_excluded <- function(x, breaks, mask) {
+.cut_excluded <- function(x, breaks, mask, masked = NULL) {
   if (!any(mask)) return(.cut_quantile(x, breaks))
+  if (is.null(masked)) masked <- rep(FALSE, length(mask))
   f <- rep(NA_character_, length(x))
   cf <- .cut_quantile(x[!mask], breaks)
   f[!mask] <- as.character(cf)
-  f[mask] <- .rds_excluded
-  factor(f, levels = c(levels(cf), .rds_excluded))
+  f[mask & !masked] <- .rds_excluded
+  f[mask & masked] <- .rds_excluded_subset
+  factor(f, levels = c(levels(cf), intersect(.rds_reserved, f[mask])))
 }
 
 # The estimand with exclusion folded into the VALUE rather than kept in a
@@ -105,12 +129,15 @@
 # refit on a replicate re-derives exclusion by the ordinary missing-outcome
 # rule, and rds_replicate_weights() can match a replicate unit to an original
 # respondent on (value, degree) with excluded units matching each other.
-.estimand_with_exclusion <- function(outcome, mask, is_continuous) {
+.estimand_with_exclusion <- function(outcome, mask, is_continuous,
+                                     masked = NULL) {
   if (is_continuous) {
+    # A numeric has no room for a reason, so a continuous replicate learns it
+    # from the drawn group instead -- see .replicate_estimator().
     outcome[mask] <- NA
     outcome
   } else {
-    .excluded_last(.mint_excluded(factor(outcome), mask))
+    .excluded_last(.mint_excluded(factor(outcome), mask, masked))
   }
 }
 
@@ -155,7 +182,7 @@
                               enabled = TRUE) {
   none <- list(group = group, pooled = character(0), n_pooled = 0L)
   if (!enabled || is.null(limit) || limit <= 1) return(none)
-  lev <- setdiff(levels(group), .rds_excluded)
+  lev <- setdiff(levels(group), .rds_reserved)
   if (length(lev) < min_groups) return(none)
   cnt <- table(group)[lev]
   rare <- names(cnt)[cnt < limit]
@@ -164,7 +191,7 @@
   hit <- x %in% rare
   x[hit] <- .rds_pooled
   keep_lev <- c(setdiff(lev, rare), .rds_pooled)
-  if (.rds_excluded %in% levels(group)) keep_lev <- c(keep_lev, .rds_excluded)
+  keep_lev <- c(keep_lev, intersect(.rds_reserved, levels(group)))
   list(group = factor(x, levels = keep_lev), pooled = rare,
        n_pooled = sum(hit))
 }

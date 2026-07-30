@@ -34,7 +34,6 @@
                          time = NULL, population_size = NULL,
                          small_fraction = NULL, subset = NULL,
                          weights = TRUE, impute_degree = TRUE,
-                         excluded_are_masked = FALSE,
                          fit = NULL, ss_opts = list()) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
@@ -120,12 +119,12 @@
   # Same denominator rescale as the hcg branch (see .rds_estimate_fit): the
   # design weights of missing-outcome subjects are redistributed over the
   # retained sample; the mass of subset-masked subjects is dropped.
+  subset_share <- NULL
   if (any(excl)) {
-    # See .rds_estimate_fit(): a replicate cannot re-evaluate a `subset`, so
-    # the recipe carries whether the exclusions were masked.
-    masked <- if (isTRUE(excluded_are_masked)) excl else prep$masked[r]
+    masked <- prep$masked[r]
     total <- sum(w)
     masked_mass <- sum(w[masked])
+    if (any(masked) && total > 0) subset_share <- 1 - masked_mass / total
     w[excl] <- 0
     retained <- sum(w)
     if (retained > 0) w <- w * ((total - masked_mass) / retained)
@@ -155,6 +154,8 @@
     # replicate carries it (NA for continuous, the reserved level otherwise).
     estimand = .estimand_with_exclusion(raw, excl, prep$is_continuous),
     degrees = deg,
+    subset_share = subset_share,
+    n_missing = sum(excl & !prep$masked[r]),
     n = n, n_excluded = sum(excl),
     population_size = fit$population_size,
     # NULL, not a string: this estimator never sorts. It reads per-degree
@@ -178,7 +179,6 @@
     recipe = list(estimator = "ss",
                   weights = if (identical(fit$recipe$kind, "vh")) "vh" else "ss",
                   population_size = fit$population_size,
-                  excluded_are_masked = excluded_are_masked,
                   ss = fit$recipe)
   )
   if (!isTRUE(weights)) out$weights <- NULL

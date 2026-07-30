@@ -179,8 +179,11 @@
   # redistributed over the retained groups (the same reading the renormalised
   # proportions assert). When both apply, masked wins: subset membership is a
   # statement about the denominator, missingness is not.
-  masked <- if (is.null(subset)) rep(FALSE, length(outcome)) else
-    !(subset %in% TRUE)
+  #
+  # The reason then travels in the VALUE, as a second reserved level, so the
+  # fitted groups carry it and a bootstrap replicate inherits it from the
+  # group it was drawn into.
+  masked <- .masked_mask(outcome, subset) & mask
 
   # The estimand is decided by the DECLARED TYPE of the outcome and nothing
   # else. Numeric means a weighted mean; factor or character means
@@ -221,9 +224,9 @@
   }
 
   if (is_continuous) {
-    group <- .cut_excluded(outcome, breaks, mask)
+    group <- .cut_excluded(outcome, breaks, mask, masked)
   } else {
-    group <- .mint_excluded(factor(outcome), mask)
+    group <- .mint_excluded(factor(outcome), mask, masked)
   }
   group <- .excluded_last(group)
 

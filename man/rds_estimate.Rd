@@ -92,6 +92,11 @@ options (\code{inclusion}, \code{nodes}, \code{tol}, \code{damping}, \code{max_i
 \value{
 An \code{rds_estimate} object: the estimate, per-subject \code{weights} and
 \code{excluded} flags in the \strong{original row order}, and the underlying fit.
+\code{n_missing} counts subjects with a missing outcome and \code{n_excluded} adds
+those held out by \code{subset}; the printed preamble reports them separately
+so a subset does not hide item non-response. Under \code{subset}, also
+\code{subset_label} (the condition as written) and \code{subset_share} (the fitted
+share of the population it keeps), both shown in the preamble.
 \code{as.data.frame()} extracts the printed estimate table.
 }
 \description{
@@ -121,11 +126,12 @@ redistributed over the retained groups rather than dropped: the same
 "missing distributes like observed" assumption the renormalised
 proportions already make. Weights and proportions therefore agree.
 
-Within the excluded group the per-subject weights are its successive-
-sampling inclusion weights, so when a subject is both masked and missing
-the split of that group's mass between the two reasons is \emph{estimated} from
-those weights rather than counted. Rescaling is a common factor, so it
-never moves the reported estimate -- a Hajek ratio is scale-free.
+The two reasons are separate reserved groups in the fit, so a subject
+who is both masked and missing is counted under one of them rather than
+having the split estimated: masked wins, since subset membership is a
+statement about the denominator and missingness is not. Rescaling is a
+common factor, so it never moves the reported estimate -- a Hajek ratio is
+scale-free.
 
 \strong{Continuous outcomes are binned to fit the model, but the estimate is
 exact in the raw values.} Because the weights are calibrated so that each

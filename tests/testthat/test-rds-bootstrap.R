@@ -320,12 +320,27 @@ test_that("exclusion is folded into the estimand's VALUE, not kept beside it", {
   sub <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000,
                       subset = rdsmadrona$degree > 2)
   expect_true(all(is.na(sub$estimand[rdsmadrona$degree <= 2])))
-  # categorical: the reserved level rather than NA
+  # categorical: a reserved level rather than NA, and the level names the
+  # REASON -- subset-masked and missing are different downstream, so they are
+  # different values.
   cat_e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                         population_size = 1000,
                         subset = rdsmadrona$degree > 2)
   expect_true(all(as.character(cat_e$estimand)[rdsmadrona$degree <= 2] ==
-                  RDS2:::.rds_excluded))
+                  RDS2:::.rds_excluded_subset))
+
+  d2 <- rdsmadrona
+  d2$disease[c(3, 9)] <- NA
+  both <- rds_estimate(factor(disease), data = d2, time = seq_len(nrow(d2)),
+                       population_size = 1000, subset = d2$degree > 2)
+  est <- as.character(both$estimand)
+  # A subject who is both masked and missing reads as masked: subset
+  # membership is a statement about the denominator, missingness is not.
+  missing_only <- c(3, 9)[d2$degree[c(3, 9)] > 2]
+  if (length(missing_only)) {
+    expect_true(all(est[missing_only] == RDS2:::.rds_excluded))
+  }
+  expect_true(all(est[d2$degree <= 2] == RDS2:::.rds_excluded_subset))
 })
 
 test_that(".estimand_with_exclusion is what the fit records for replicates", {

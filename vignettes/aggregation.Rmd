@@ -129,10 +129,15 @@ of 1,000 is a thin subsample at a 50% sampling fraction, and a few
 replicate refits do not settle. It is worth heeding rather than hiding --
 that county's contribution is the least certain of the three.)
 
-The same reasoning applies to **structured missingness** with no `subset` at
-all. `diagnosed` is `NA` for every HIV-negative subject, so an estimate of
-it is already conditional on being HIV-positive, and its weights total the
-fitted HIV-positive population. Pooling weights each county by that.
+`subset` is how you tell the package that a subject is outside the
+denominator. A bare `NA` says something different -- that the subject is in
+the denominator and their outcome was not observed -- so its mass is
+redistributed and the total stays at `N`. That distinction matters for
+cascade variables with structural `NA`s: `diagnosed` is `NA` for every
+HIV-negative subject, and estimating it without a `subset` gives weights
+totalling the whole population rather than the HIV-positive one. Write
+`subset = hiv == "Positive"` to pool it correctly. The reported proportion
+is identical either way; only the denominator differs.
 
 ### Two routes to a denominator
 

@@ -227,6 +227,15 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   }
   switch(r$estimator %||% "hcg",
     hcg = function(b) {
+      # Reconstruct the point estimate's `subset` from the group each
+      # replicate unit was drawn into. A categorical replicate carries the
+      # reserved level in its VALUE and would be recognised anyway; a
+      # continuous one cannot (a numeric has no room for a reason), so the
+      # drawn group is the general channel. `outcome_group` is set by
+      # hcg_replicates() for every replicate it produces.
+      sub <- if (!is.null(b$outcome_group)) {
+        as.character(b$outcome_group) != .rds_excluded_subset
+      } else NULL
       # Rows arrive in recruitment order (hcg_replicates walks the observed
       # tree), so the row index IS the order; say so rather than making the
       # preparation layer re-derive it from a wave.
@@ -240,13 +249,12 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       suppressWarnings(suppressMessages(.rds_estimate_fit(
         outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
         degree = b$degree, time = seq_len(nrow(b)),
-        population_size = r$population_size,
+        population_size = r$population_size, subset = sub,
         small_fraction = r$small_fraction, breaks = r$breaks,
         weights = weights, impute_degree = r$impute_degree,
         transition_combine_rare_groups = r$transition_combine_rare_groups,
         transition_rare_group_count_limit = r$transition_rare_group_count_limit,
         transition_pooling_min_groups = r$transition_pooling_min_groups,
-        excluded_are_masked = isTRUE(r$excluded_are_masked),
         hcg_args = hcg_args)))
     },
     ss = function(b) {
@@ -263,7 +271,9 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
         nodes = refit_nodes %||% ss$nodes %||% 64)))
       suppressWarnings(suppressMessages(
         .estimate_ss(b$outcome, b$id, b$recruiter_id, fit = f,
-                     excluded_are_masked = isTRUE(r$excluded_are_masked))))
+                     subset = if (!is.null(b$outcome_group))
+                       as.character(b$outcome_group) != .rds_excluded_subset
+                     else NULL)))
     },
     stop(sprintf("no replicate estimator for '%s'", r$estimator),
          call. = FALSE))
@@ -405,6 +415,8 @@ summary.rds_estimate <- function(object, ...) {
     outcome_type = object$outcome_type,
     n = object$n, n_excluded = object$n_excluded,
     population_size = object$population_size,
+    subset_label = object$subset_label, subset_share = object$subset_share,
+    n_missing = object$n_missing,
     estimator = object$recipe$estimator %||% "hcg",
     pooled_groups = object$pooled_groups,
     se = object$se, ci = object$ci, deff = object$deff,
@@ -431,11 +443,13 @@ print.summary.rds_estimate <- function(x, ...) {
               switch(x$estimator, hcg = "homophily configuration graph",
                      ss = "successive sampling", x$estimator)))
   cat(sprintf("  n = %d", x$n))
-  if (x$n_excluded) cat(sprintf("  (%d excluded)", x$n_excluded))
+  n_miss <- x$n_missing %||% x$n_excluded
+  if (n_miss) cat(sprintf("  (%d with a missing outcome)", n_miss))
   cat(sprintf("   population size = %s",
               if (is.null(x$population_size)) "Assumed large"
               else format(x$population_size)))
   cat("\n")
+  .cat_subset(x)
   if (is.null(x$se)) {
     cat("\nEstimate:\n"); print(round(x$estimate, 4))
     return(invisible(x))

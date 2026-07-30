@@ -171,8 +171,8 @@ rds_homophily <- function(outcome, id, recruiter_id, degree, time,
   rn <- rownames(tab)
   cn <- colnames(tab)
   if (is.null(rn) || is.null(cn)) return(tab)
-  keep_r <- rn != .rds_excluded
-  keep_c <- cn != .rds_excluded
+  keep_r <- !(rn %in% .rds_reserved)
+  keep_c <- !(cn %in% .rds_reserved)
   if (all(keep_r) && all(keep_c)) return(tab)
   if (!any(keep_r) || !any(keep_c)) {
     stop("every group is the reserved missing-outcome level; there is no mixing table to describe.",

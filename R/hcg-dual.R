@@ -63,8 +63,8 @@ warn_structural_degeneracies <- function(transition_counts, sampled_counts,
   # The reserved missing-data level is an internal device; naming it in a
   # user-facing warning ("group ~~~excluded~~~ recruited only within itself")
   # is noise about a group the user never created and never sees in output.
-  never_in <- never_in[colnames(counts)[never_in] != "~~~excluded~~~"]
-  never_out <- never_out[rownames(counts)[never_out] != "~~~excluded~~~"]
+  never_in <- never_in[!(colnames(counts)[never_in] %in% .rds_reserved)]
+  never_out <- never_out[!(rownames(counts)[never_out] %in% .rds_reserved)]
   if (length(never_in)) {
     warning(
       "group(s) ", paste(colnames(counts)[never_in], collapse = ", "),
