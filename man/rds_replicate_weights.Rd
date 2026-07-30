@@ -11,6 +11,7 @@ rds_replicate_weights(
   parallel = FALSE,
   ncores = parallel::detectCores(),
   hcg_params = list(),
+  refit_nodes = NULL,
   ...
 )
 }
@@ -31,6 +32,9 @@ columns describe the design the estimate was actually produced under.}
 
 \item{hcg_params}{Named list of settings for the generating HCG fit; see
 \code{\link[=rds_bootstrap]{rds_bootstrap()}}.}
+
+\item{refit_nodes}{Quadrature nodes for the per-replicate refits; same
+contract as in \code{\link[=rds_bootstrap]{rds_bootstrap()}}.}
 
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}.}
 }

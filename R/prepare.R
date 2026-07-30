@@ -103,10 +103,22 @@
   # 3. isolated
   if (anyNA(time)) time[is.na(time)] <- stats::median(time, na.rm = TRUE)
 
-  # 4. repair, downward
+  # 4. repair, downward. Counted and reported: moving a subject forward changes
+  # the order the estimator reads, and therefore the answer, so it must not
+  # happen silently. Each subject sits in exactly one wave, so this counts
+  # subjects moved.
+  n_repaired <- 0L
   for (w in sort(unique(wave))) {
     at <- which(wave == w & !is.na(parent))
-    if (length(at)) time[at] <- pmax(time[at], time[parent[at]])
+    if (length(at)) {
+      fixed <- pmax(time[at], time[parent[at]])
+      n_repaired <- n_repaired + sum(fixed != time[at])
+      time[at] <- fixed
+    }
+  }
+  if (n_repaired) {
+    warning(sprintf("%d subject(s) had a recruitment time earlier than the recruiter who enrolled them; moved forward to the recruiter's time so the sample has a well-defined order. rds_validate_tree(id, recruiter_id, time) names the rows.",
+                    n_repaired), call. = FALSE)
   }
   if (any(miss0)) {
     warning(sprintf("%d of %d subject(s) are missing a recruitment time; imputed from the recruitment tree.",

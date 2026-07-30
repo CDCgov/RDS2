@@ -77,13 +77,12 @@ below this many groups, so a negative/positive/indeterminate coding is
 never collapsed merely because two levels are rare), \code{seed_weights}
 (design weights for randomly selected seeds; HCG-only -- the seeded
 estimator and its bootstrap are HCG machinery), and \code{\link[=hcg]{hcg()}}'s fitting
-options (\code{tol}, \code{max_iterations}, \code{start}, \code{verbose}, \code{nodes}).
+options (\code{tol}, \code{max_iterations}, \code{verbose}, \code{nodes}).
 
 For \code{method = "ss"}: \code{fit} (a prior \code{\link[=ss_fixed_point]{ss_fixed_point()}} result, so one
 degree fit can serve several outcomes; the fit's degrees are checked
 against \code{degree} when both are given) and \code{\link[=ss_fixed_point]{ss_fixed_point()}}'s fitting
-options (\code{inclusion}, \code{nodes}, \code{tol}, \code{damping}, \code{max_iterations},
-\code{start}).}
+options (\code{inclusion}, \code{nodes}, \code{tol}, \code{damping}, \code{max_iterations}).}
 }
 \value{
 An \code{rds_estimate} object: the estimate, per-subject \code{weights} and

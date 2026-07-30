@@ -21,19 +21,35 @@
 #' seed, and self-recruitment creates a zero-length cycle.
 #'
 #' @param id,recruiter_id Subject and recruiter identifiers.
+#' @param time Optional recruitment time. Resolved from a `time` column of
+#'   `data` when not supplied. Given one, this also checks that no subject was
+#'   interviewed before the recruiter who enrolled them.
 #' @param data Optional data frame the variables are resolved against.
 #' @return Invisibly `TRUE`; called for its errors.
+#' @details
+#' The time check is separate from the structural ones because a recruitment
+#' time that runs backwards down a chain does not corrupt the tree, it
+#' contradicts it. [rds_estimate()] moves such a subject forward to their
+#' recruiter's time so the sequence it reads is well defined, which changes the
+#' answer quietly; checking here is how you see it first.
 #' @examples
 #' data(rdsmadrona)
 #' rds_validate_tree(id, recruiter_id, data = rdsmadrona)
+#'
+#' # With a time, the ordering is checked against the tree as well.
+#' data(rdscascade1000)
+#' rds_validate_tree(id, recruiter_id, time, data = rdscascade1000)
 #' @export
-rds_validate_tree <- function(id, recruiter_id, data = NULL) {
+rds_validate_tree <- function(id, recruiter_id, time, data = NULL) {
+  .m <- c(time = missing(time))
   id <- .getvar(enquo(id), data, "id")
   recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
-  .validate_tree(id, recruiter_id)
+  tm <- .optvar(if (.m[["time"]]) NULL else enquo(time), data, "time",
+                supplied = !.m[["time"]])
+  .validate_tree(id, recruiter_id, tm)
 }
 
-.validate_tree <- function(id, recruiter_id) {
+.validate_tree <- function(id, recruiter_id, time = NULL) {
   if (length(id) != length(recruiter_id)) {
     stop(sprintf("id and recruiter_id have different lengths (%d vs %d)",
                  length(id), length(recruiter_id)), call. = FALSE)
@@ -78,6 +94,26 @@ rds_validate_tree <- function(id, recruiter_id, data = NULL) {
   if (!any(is_seed)) {
     stop("no seeds: every recruiter_id matches a subject in the sample, which cannot happen in a real recruitment tree (it implies a cycle).",
          call. = FALSE)
+  }
+  if (!is.null(time)) .validate_time(ids, rids, time)
+  invisible(TRUE)
+}
+
+# Recruitment time must not run backwards down a chain. Missing times are not
+# an error here -- they are imputed from the tree, with a warning, when an
+# estimator needs them.
+.validate_time <- function(ids, rids, time) {
+  if (length(time) != length(ids)) {
+    stop(sprintf("time has %d element(s) but id has %d", length(time),
+                 length(ids)), call. = FALSE)
+  }
+  parent <- match(rids, ids)
+  t <- as.numeric(time)
+  bad <- which(!is.na(parent) & !is.na(t) & !is.na(t[parent]) & t < t[parent])
+  if (length(bad)) {
+    stop(sprintf("%d subject(s) were interviewed before the recruiter who enrolled them (row%s %s). Recruitment time cannot run backwards down a chain. Check how the dates were parsed, or set the affected times to NA so they are imputed from the tree instead.",
+                 length(bad), if (length(bad) > 1) "s" else "",
+                 .row_list(bad)), call. = FALSE)
   }
   invisible(TRUE)
 }
@@ -165,6 +201,60 @@ rds_seed_id <- function(id, recruiter_id, data = NULL) {
     root[!is.na(up)] <- up[!is.na(up)]
   }
   ids[root]
+}
+
+#' Fill and repair recruitment times from the tree
+#'
+#' Returns a recruitment time with every missing value filled from the
+#' recruitment tree, and with any subject recorded as interviewed before their
+#' recruiter moved forward to the recruiter's time.
+#'
+#' @param time Recruitment time.
+#' @inheritParams rds_validate_tree
+#' @return Numeric vector of repaired times, with attributes `n_imputed` and
+#'   `n_repaired` giving how many values were filled and how many were moved
+#'   forward.
+#' @details
+#' Missing values are filled in three passes: a subject with a recruiter whose
+#' time is known takes that time; a subject who recruited others takes the
+#' earliest of their recruits' times; anyone still missing takes the median of
+#' the observed times. The repair pass then walks the tree from the seeds down
+#' and raises each subject to their recruiter's time where it is earlier.
+#'
+#' [rds_estimate()] does exactly this internally when it needs an order, and
+#' warns when it moves anyone. Call this yourself when you would rather see the
+#' result, compare it against the original and decide before estimating.
+#' Use [rds_validate_tree()] with a `time` to find out whether anything needs
+#' repairing at all.
+#' @seealso [condition_degree()], the same idea for network size.
+#' @examples
+#' data(rdscascade1000)
+#' d <- rdscascade1000
+#' # Record one subject as interviewed before their recruiter.
+#' child <- which(d$recruiter_id != "seed")[1]
+#' d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+#'
+#' tm <- repair_time(time, id, recruiter_id, data = d)
+#' attr(tm, "n_repaired")
+#' attr(tm, "n_imputed")
+#' @export
+repair_time <- function(time, id, recruiter_id, data = NULL) {
+  time <- .getvar(enquo(time), data, "time")
+  id <- .getvar(enquo(id), data, "id")
+  recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
+  .validate_tree(id, recruiter_id)
+  if (length(time) != length(id)) {
+    stop(sprintf("time has %d element(s) but id has %d", length(time),
+                 length(id)), call. = FALSE)
+  }
+  n_imputed <- sum(is.na(time))
+  # The counts come back as attributes, so the warnings .impute_time() raises
+  # for a caller who did not ask would only repeat what is already returned.
+  out <- suppressWarnings(
+    .impute_time(time, id, recruiter_id, .tree_wave(id, recruiter_id)))
+  attr(out, "n_imputed") <- n_imputed
+  attr(out, "n_repaired") <- sum(out != time & !is.na(time))
+  out
 }
 
 #' Floor degrees at their observed recruitment-tree degree

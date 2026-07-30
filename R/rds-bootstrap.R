@@ -41,6 +41,12 @@
 #'   it was computed from, and that is necessarily the fit replicates are drawn
 #'   from, so there is nothing here to configure. Names are checked against
 #'   [rds_estimate()]'s settings.
+#' @param refit_nodes Quadrature nodes for the replicate refits. `NULL`
+#'   (default): the estimate's own `nodes` when one was chosen, otherwise 64
+#'   -- certified for refit accuracy and noticeably faster than the point
+#'   fit's 128. Pass `128` for refits configured identically to the point
+#'   fit. Errors on estimators with no quadrature to configure (the
+#'   small-fraction closed form, Volz-Heckathorn).
 #' @param ... Passed to [hcg_replicates()]; internal and testing options only,
 #'   validated against a known set.
 #' @return The estimate object, with `$se`, `$ci`, `$deff`, `$n_samples` and
@@ -61,6 +67,10 @@
 #' fitted on its outcome and tree at the same population size. To generate from
 #' some other fit, use [hcg_replicates()], which takes any fit and an arbitrary
 #' `fun`.
+#'
+#' **Replicate refits are cheaper than the point fit.** Each replicate is
+#' refitted at `refit_nodes` and without per-subject weights, which the
+#' interval never reads.
 #'
 #' **The design effect** is the bootstrap variance over the variance a simple
 #' random sample of the same size would have given: `p(1-p)/n` for a
@@ -106,15 +116,21 @@ rds_bootstrap.default <- function(estimate, n_samples = 500, ...) {
 rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
                                        parallel = FALSE,
                                        ncores = parallel::detectCores(),
-                                       hcg_params = list(), ...) {
+                                       hcg_params = list(),
+                                       refit_nodes = NULL, ...) {
   if (!is.numeric(n_samples) || length(n_samples) != 1 || is.na(n_samples) ||
       n_samples < 2) {
     stop("`n_samples` must be a single number of at least 2; a standard error needs a spread to measure.",
          call. = FALSE)
   }
   n_samples <- as.integer(n_samples)
+  # Built before the generator on purpose: constructing the refit closure
+  # validates `refit_nodes`, and that error should arrive before any
+  # generation work is paid for -- R's lazy evaluation would otherwise defer
+  # it until hcg_replicates() forces `fun`, several replicates in.
+  refit_fun <- .bootstrap_refit(estimate, refit_nodes)
   gen <- .bootstrap_generator(estimate, hcg_params)
-  reps <- hcg_replicates(gen, n_samples, fun = .bootstrap_refit(estimate),
+  reps <- hcg_replicates(gen, n_samples, fun = refit_fun,
                          parallel = parallel, ncores = ncores, ...)
   .attach_bootstrap(estimate, reps, n_samples)
 }
@@ -186,8 +202,31 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 # rds_replicate_weights(), which keeps the weights. Both must be the estimator
 # the user actually ran -- replicate weights from a differently-configured fit
 # would be a plausible-looking wrong answer -- so they share one builder.
-.replicate_estimator <- function(estimate) {
+.replicate_estimator <- function(estimate, weights = TRUE,
+                                 refit_nodes = NULL) {
   r <- estimate$recipe
+  # Quadrature for the refits. NULL: the estimate's own `nodes` when one was
+  # chosen, otherwise 64 -- certified for refit accuracy and ~1.4x faster than
+  # the point fit's 128, with calibration under it validated in
+  # studies/bootstrap (FRACTION_STUDY2, the pre-registered gate). Estimators
+  # without a quadrature refuse the knob rather than ignore it.
+  is_hcg <- identical(r$estimator %||% "hcg", "hcg")
+  has_quadrature <- if (is_hcg) {
+    identical(estimate$fit$estimation_mode, "finite_population")
+  } else {
+    !identical(r$ss$kind, "vh")
+  }
+  if (!is.null(refit_nodes) && !has_quadrature) {
+    stop(if (is_hcg) {
+      "`refit_nodes` does not apply to this estimate: the small-fraction closed form has no quadrature to configure."
+    } else {
+      "`refit_nodes` does not apply to this estimate: Volz-Heckathorn weights are 1/degree, so there is nothing to integrate."
+    }, call. = FALSE)
+  }
+  hcg_args <- r$hcg_args
+  if (has_quadrature && is_hcg) {
+    hcg_args$nodes <- refit_nodes %||% hcg_args$nodes %||% 64
+  }
   switch(r$estimator %||% "hcg",
     hcg = function(b) {
       # Rows arrive in recruitment order (hcg_replicates walks the observed
@@ -205,11 +244,11 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
         degree = b$degree, time = seq_len(nrow(b)),
         population_size = r$population_size,
         small_fraction = r$small_fraction, breaks = r$breaks,
-        weights = TRUE, impute_degree = r$impute_degree,
+        weights = weights, impute_degree = r$impute_degree,
         transition_combine_rare_groups = r$transition_combine_rare_groups,
         transition_rare_group_count_limit = r$transition_rare_group_count_limit,
         transition_pooling_min_groups = r$transition_pooling_min_groups,
-        hcg_args = r$hcg_args)))
+        hcg_args = hcg_args)))
     },
     ss = function(b) {
       ss <- r$ss
@@ -222,7 +261,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
         degrees = b$degree, population_size = ss$population_size,
         inclusion = ss$inclusion, tol = ss$tol,
         max_iterations = ss$max_iterations, damping = ss$damping,
-        nodes = ss$nodes)))
+        nodes = refit_nodes %||% ss$nodes %||% 64)))
       suppressWarnings(suppressMessages(
         .estimate_ss(b$outcome, b$id, b$recruiter_id, fit = f)))
     },
@@ -233,8 +272,12 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 # The `fun` hcg_replicates() applies for a bootstrap: the replicate's estimate
 # plus whether its own fit converged, so a run that quietly failed to converge
 # on half its replicates can say so once rather than 500 times.
-.bootstrap_refit <- function(estimate) {
-  est_fun <- .replicate_estimator(estimate)
+.bootstrap_refit <- function(estimate, refit_nodes = NULL) {
+  # weights = FALSE: only $estimate and $fit$converged are read here, and the
+  # per-subject weights are ~17% of an HCG refit. rds_replicate_weights() is
+  # the consumer that needs them, and it asks for its own closure.
+  est_fun <- .replicate_estimator(estimate, weights = FALSE,
+                                  refit_nodes = refit_nodes)
   function(b) {
     e <- est_fun(b)
     list(est = e$estimate, converged = !isFALSE(e$fit$converged))

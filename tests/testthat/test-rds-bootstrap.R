@@ -290,7 +290,10 @@ test_that(".replicate_estimator rebuilds the configured estimator", {
   b <- data.frame(id = fd$id, recruiter_id = fd$recruiter_id,
                   degree = fd$degree, stringsAsFactors = FALSE)
   b$outcome <- fd$outcome_original
-  expect_equal(f(b)$estimate, e$estimate)
+  # Agreement to quadrature error, not bit-exact: refits deliberately run
+  # block B at nodes = 64 against the point fit's 128. Plumbing bugs (wrong
+  # column, wrong branch, wrong recipe option) move this by >1e-3.
+  expect_equal(f(b)$estimate, e$estimate, tolerance = 1e-6)
 })
 
 test_that("the estimate carries estimand and degrees in the user's row order", {
@@ -381,4 +384,102 @@ test_that("a replicate can be refitted with no renaming at all", {
   e <- rds_estimate(b$outcome, b$id, b$recruiter_id, b$degree,
                     time = seq_len(nrow(b)), population_size = 1000)
   expect_equal(sum(e$estimate), 1)
+})
+
+# ---- refit configuration ---------------------------------------------------
+
+test_that("start= no longer exists anywhere in the hcg family", {
+  # It was implemented, measured, and removed: a start from OTHER data is
+  # farther from a replicate's optimum than one cold pass on the replicate's
+  # own counts, and in slow-converging regimes the iteration count is set by
+  # the contraction rate, not the starting point.
+  d <- rdscascade1000
+  expect_error(rds_estimate(hiv, data = d, population_size = 1000,
+                            start = list(y_hat = 1)),
+               "unrecognized argument")
+  expect_error(rds_estimate(hiv, data = d, method = "ss",
+                            population_size = 1000, start = 1:3),
+               "unrecognized argument")
+  expect_error(hcg(hiv, data = d, population_size = 1000,
+                   time = seq_len(nrow(d)), start = list(y_hat = 1)),
+               "unused argument")
+})
+
+test_that("bootstrap refits run at nodes = 64 and without weights", {
+  d <- rdscascade1000
+  est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000))
+  set.seed(4)
+  b <- suppressWarnings(hcg_replicates(est$fit, n_samples = 1,
+                                       fun = function(x) x))[[1]]
+  got <- RDS2:::.replicate_estimator(est, weights = FALSE)(b)
+  ref64 <- suppressWarnings(RDS2:::.rds_estimate_fit(
+    outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
+    degree = b$degree, time = seq_len(nrow(b)), population_size = 1000,
+    weights = FALSE, hcg_args = list(nodes = 64)))
+  expect_identical(got$estimate, ref64$estimate)
+  expect_null(got$weights)
+})
+
+test_that("an explicit nodes on the estimate governs its refits too", {
+  d <- rdscascade1000
+  est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000,
+                                       nodes = 96))
+  set.seed(4)
+  b <- suppressWarnings(hcg_replicates(est$fit, n_samples = 1,
+                                       fun = function(x) x))[[1]]
+  got <- RDS2:::.replicate_estimator(est, weights = FALSE)(b)
+  ref96 <- suppressWarnings(RDS2:::.rds_estimate_fit(
+    outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
+    degree = b$degree, time = seq_len(nrow(b)), population_size = 1000,
+    weights = FALSE, hcg_args = list(nodes = 96)))
+  expect_identical(got$estimate, ref96$estimate)
+})
+
+test_that("refit_nodes overrides both the default and the estimate's nodes", {
+  d <- rdscascade1000
+  est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000,
+                                       nodes = 96))
+  set.seed(4)
+  b <- suppressWarnings(hcg_replicates(est$fit, n_samples = 1,
+                                       fun = function(x) x))[[1]]
+  got <- RDS2:::.replicate_estimator(est, weights = FALSE,
+                                     refit_nodes = 128)(b)
+  ref128 <- suppressWarnings(RDS2:::.rds_estimate_fit(
+    outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
+    degree = b$degree, time = seq_len(nrow(b)), population_size = 1000,
+    weights = FALSE, hcg_args = list(nodes = 128)))
+  expect_identical(got$estimate, ref128$estimate)
+})
+
+test_that("refit_nodes is refused where there is no quadrature", {
+  d <- rdscascade1000
+  # Small-fraction closed form: no block B.
+  sf <- suppressWarnings(rds_estimate(hiv, data = d))
+  expect_error(rds_bootstrap(sf, n_samples = 5, refit_nodes = 64),
+               "no quadrature")
+  # Volz-Heckathorn: weights are 1/degree.
+  vh <- suppressWarnings(rds_estimate(hiv, data = d, method = "ss"))
+  expect_error(rds_bootstrap(vh, n_samples = 5, refit_nodes = 64),
+               "nothing to integrate")
+})
+
+test_that("rds_bootstrap(refit_nodes = 64) reproduces the default exactly", {
+  d <- rdscascade1000
+  est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000))
+  set.seed(31); a <- suppressWarnings(rds_bootstrap(est, n_samples = 20))
+  set.seed(31); b <- suppressWarnings(rds_bootstrap(est, n_samples = 20,
+                                                    refit_nodes = 64))
+  expect_identical(a$replicates, b$replicates)
+})
+
+test_that("dropping refit weights leaves a continuous bootstrap se intact", {
+  # The continuous estimand is a Hajek mean, so the refit computes what it
+  # needs internally either way; weights = FALSE only skips the per-subject
+  # calibration the interval never reads.
+  d <- rdscascade1000
+  est <- suppressWarnings(rds_estimate(age, data = d, population_size = 1000))
+  set.seed(9)
+  bs <- suppressWarnings(rds_bootstrap(est, n_samples = 30))
+  expect_true(is.finite(bs$se) && bs$se > 0)
+  expect_equal(nrow(bs$replicates), 30)
 })

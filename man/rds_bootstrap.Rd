@@ -13,6 +13,7 @@ rds_bootstrap(estimate, n_samples = 500, ...)
   parallel = FALSE,
   ncores = parallel::detectCores(),
   hcg_params = list(),
+  refit_nodes = NULL,
   ...
 )
 }
@@ -35,6 +36,13 @@ which means \code{method = "ss"}: an HCG estimate already carries the fit
 it was computed from, and that is necessarily the fit replicates are drawn
 from, so there is nothing here to configure. Names are checked against
 \code{\link[=rds_estimate]{rds_estimate()}}'s settings.}
+
+\item{refit_nodes}{Quadrature nodes for the replicate refits. \code{NULL}
+(default): the estimate's own \code{nodes} when one was chosen, otherwise 64
+-- certified for refit accuracy and noticeably faster than the point
+fit's 128. Pass \code{128} for refits configured identically to the point
+fit. Errors on estimators with no quadrature to configure (the
+small-fraction closed form, Volz-Heckathorn).}
 }
 \value{
 The estimate object, with \verb{$se}, \verb{$ci}, \verb{$deff}, \verb{$n_samples} and
@@ -61,6 +69,10 @@ directly; a \code{method = "ss"} estimate carries no recruitment model, so one i
 fitted on its outcome and tree at the same population size. To generate from
 some other fit, use \code{\link[=hcg_replicates]{hcg_replicates()}}, which takes any fit and an arbitrary
 \code{fun}.
+
+\strong{Replicate refits are cheaper than the point fit.} Each replicate is
+refitted at \code{refit_nodes} and without per-subject weights, which the
+interval never reads.
 
 \strong{The design effect} is the bootstrap variance over the variance a simple
 random sample of the same size would have given: \code{p(1-p)/n} for a

@@ -52,13 +52,12 @@
 #'   never collapsed merely because two levels are rare), `seed_weights`
 #'   (design weights for randomly selected seeds; HCG-only -- the seeded
 #'   estimator and its bootstrap are HCG machinery), and [hcg()]'s fitting
-#'   options (`tol`, `max_iterations`, `start`, `verbose`, `nodes`).
+#'   options (`tol`, `max_iterations`, `verbose`, `nodes`).
 #'
 #'   For `method = "ss"`: `fit` (a prior [ss_fixed_point()] result, so one
 #'   degree fit can serve several outcomes; the fit's degrees are checked
 #'   against `degree` when both are given) and [ss_fixed_point()]'s fitting
-#'   options (`inclusion`, `nodes`, `tol`, `damping`, `max_iterations`,
-#'   `start`).
+#'   options (`inclusion`, `nodes`, `tol`, `damping`, `max_iterations`).
 #' @return An `rds_estimate` object: the estimate, per-subject `weights` and
 #'   `excluded` flags in the **original row order**, and the underlying fit.
 #' @details
@@ -256,9 +255,8 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   hcg = c("breaks", "transition_combine_rare_groups",
           "transition_rare_group_count_limit",
           "transition_pooling_min_groups", "seed_weights",
-          "tol", "max_iterations", "start", "verbose", "nodes"),
-  ss = c("fit", "inclusion", "nodes", "tol", "damping", "max_iterations",
-         "start")
+          "tol", "max_iterations", "verbose", "nodes"),
+  ss = c("fit", "inclusion", "nodes", "tol", "damping", "max_iterations")
 )
 
 .check_estimator_dots <- function(dots, method) {

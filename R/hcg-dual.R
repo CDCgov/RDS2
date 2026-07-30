@@ -710,18 +710,6 @@ hcg_small_fraction <- function(outcome,
 #' @param verbose If `TRUE`, report block-alternation progress.
 #' @param nodes Quadrature nodes passed to the block-B degree fit;
 #'   `NULL` uses its default.
-#' @param start Optional warm start: a previous `hcg_exact` fit (its
-#'   return value). Seeds the outer alternation with the fit's `y_hat`,
-#'   `mean_degree`, flow matrix (block A), and per-group degree counts
-#'   (block B's `ss_fixed_point` start: the start fit's per-class counts
-#'   are mapped onto the current data's observed degree support by NEAREST
-#'   degree value and aggregated, so the warm start engages for bootstrap
-#'   replicates and for datasets whose supports merely overlap -- exact
-#'   class agreement is not required). Pieces that are absent or
-#'   incompatible (e.g. different groups) are skipped individually and fall
-#'   back to the cold defaults. Ignored on the small-fraction path (closed
-#'   form).
-#'   @param nodes integration nodes for ss_inclusion_weights
 #' @param seed_weights Optional design weights for randomly selected seeds
 #'   (see `hcg_small_fraction` for the contract and warnings).
 #'   On the finite-population path the seed factor is added to block A's
@@ -730,7 +718,7 @@ hcg_small_fraction <- function(outcome,
 #'   `seed_tally`, `seed_n_eff`, and `seed_chi_sq`.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
-#'   diagnostics. The return value is a valid `start` for another call.
+#'   diagnostics.
 #' @examples
 #' data(rdsmadrona)
 #' # The finite-population branch, requested directly rather than via hcg().
@@ -749,7 +737,6 @@ hcg_exact <- function(outcome,
                       population_size,
                       tol = 1e-4,
                       max_iterations = 100L,
-                      start = NULL,
                       verbose = FALSE,
                       nodes = NULL,
                       seed_weights = NULL,
@@ -874,77 +861,14 @@ hcg_exact <- function(outcome,
   y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
   y_hat <- y_unnormalized / sum(y_unnormalized)
 
-  # Warm start from a previous fit: adopt each compatible piece, fall back
-  # to the cold defaults piecewise. Group alignment is by name when the
-  # start's y_hat is named, else by position (requiring equal length).
-  start_flow <- NULL
-  if (!is.null(start) && is.list(start) &&
-      !is.null(start$y_hat) && length(start$y_hat) == n_groups) {
-    ord <- seq_len(n_groups)
-    if (!is.null(names(start$y_hat))) {
-      if (setequal(names(start$y_hat), groups)) {
-        ord <- match(groups, names(start$y_hat))
-      } else {
-        ord <- NULL
-        warning("`start` has different groups than the data; ignoring it")
-      }
-    }
-    if (!is.null(ord)) {
-      y_start <- as.numeric(start$y_hat)[ord]
-      if (all(is.finite(y_start)) && all(y_start >= 0) && sum(y_start) > 0) {
-        y_hat <- y_start / sum(y_start)
-      }
-      if (!is.null(start$mean_degree) &&
-          length(start$mean_degree) == n_groups) {
-        md <- as.numeric(start$mean_degree)[ord]
-        use <- is.finite(md) & md > 0
-        mean_degree[use] <- md[use]
-      }
-      if (!is.null(start$flow) && is.matrix(start$flow) &&
-          all(dim(start$flow) == n_groups)) {
-        start_flow <- start$flow[ord, ord, drop = FALSE]
-      }
-      if (!is.null(start$degree_fits)) {
-        sdf <- start$degree_fits[ord]
-        for (g in seq_len(n_groups)) {
-          sf <- sdf[[g]]
-          if (is.null(sf) || is.null(sf$degree_value) ||
-              is.null(sf$population_count)) next
-          src_val <- as.numeric(sf$degree_value)
-          src_cnt <- as.numeric(sf$population_count)
-          keep <- is.finite(src_val) & is.finite(src_cnt) & src_cnt > 0
-          if (!any(keep)) next
-          src_val <- src_val[keep]; src_cnt <- src_cnt[keep]
-          deg_g <- degree[outcome == groups[g]]
-          cls_new <- sort(unique(deg_g))
-          # Map each SOURCE class's count to the NEAREST degree value in the
-          # TARGET support and aggregate: all of the start's mass carries
-          # over even when the supports differ (bootstrap replicates observe
-          # subsets; edited or jackknifed data may shift values). Only the
-          # shape matters downstream -- ss_fixed_point rescales its start
-          # to the target population size.
-          i <- findInterval(src_val, cls_new)
-          lo <- pmax(i, 1L)
-          hi <- pmin(i + 1L, length(cls_new))
-          nearest <- ifelse(
-            i < 1L, 1L,
-            ifelse(src_val - cls_new[lo] <= cls_new[hi] - src_val, lo, hi))
-          counts <- numeric(length(cls_new))
-          agg <- rowsum(src_cnt, nearest)
-          counts[as.integer(rownames(agg))] <- agg
-          # Positivity floor for target classes that received no mass: at
-          # least the observed sample tally (a class seen k times plausibly
-          # holds >= k members); keeps the start valid for
-          # ss_fixed_point (which requires strictly positive entries).
-          tally <- as.numeric(table(factor(deg_g, levels = cls_new)))
-          counts <- pmax(counts, tally)
-          # Picked up by block B's existing warm-start path (previous_fit).
-          degree_fits[[g]] <- list(degree_value = cls_new,
-                                   population_count = counts)
-        }
-      }
-    }
-  }
+  # There is deliberately NO warm start from a previous fit here. It was
+  # implemented, measured, and removed: the alternation cold-starts from
+  # quantities computed on THIS data (block A at the reversible-theta fixed
+  # point of these transition counts, block B at these degrees' VH shape),
+  # and one cold pass lands orders of magnitude closer to this dataset's
+  # optimum than any other dataset's fit does. In the slow-converging
+  # regimes the iteration count is set by the contraction rate of the map,
+  # which no starting point improves.
 
   # Initialization gate: each group's implied population must cover its
   # sample, y_hat_k * N >= n_k. The floors sum to n / N, so they fit on the
@@ -987,10 +911,6 @@ hcg_exact <- function(outcome,
   y_hat <- project_to_floor(y_hat)
 
   flow <- theta_fit$flow
-  if (!is.null(start_flow)) {
-    flow <- start_flow
-    row_flow <- rowSums(start_flow)
-  }
   group_size <- population_size * y_hat
   converged <- FALSE
   iterations <- 0L
@@ -1068,7 +988,7 @@ hcg_exact <- function(outcome,
     # and returns NULL only for degenerate support, where the reversible
     # theta is already the answer.
     transition_fit <- hcg_transition_ml(
-      flow_start = flow,#theta_fit$flow,
+      flow_start = flow,
       recruiter_group = recruiter_group,
       recruit_group = recruit_group,
       depletion_by_group = depletion_by_group,

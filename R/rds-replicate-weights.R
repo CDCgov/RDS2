@@ -59,6 +59,8 @@
 #' @param include_sample_weights If `TRUE` (default) the first column,
 #'   `weights`, holds the observed sample's weights -- what
 #'   `svrepdesign(weights = )` wants.
+#' @param refit_nodes Quadrature nodes for the per-replicate refits; same
+#'   contract as in [rds_bootstrap()].
 #' @param parallel Fork the replicates across processes.
 #' @param ncores Number of processes when `parallel = TRUE`.
 #' @param ... Passed to [hcg_replicates()].
@@ -108,7 +110,8 @@ rds_replicate_weights <- function(estimate, n_samples = 500,
                                   include_sample_weights = TRUE,
                                   parallel = FALSE,
                                   ncores = parallel::detectCores(),
-                                  hcg_params = list(), ...) {
+                                  hcg_params = list(),
+                                  refit_nodes = NULL, ...) {
   if (!inherits(estimate, "rds_estimate")) {
     stop("rds_replicate_weights() takes the result of rds_estimate().",
          call. = FALSE)
@@ -139,7 +142,7 @@ rds_replicate_weights <- function(estimate, n_samples = 500,
   # identity. It also makes this function independent of the generating model.
   cell <- .recon_table(estimate$estimand, estimate$degrees, seq_len(n))
 
-  est_fun <- .replicate_estimator(estimate)
+  est_fun <- .replicate_estimator(estimate, refit_nodes = refit_nodes)
   fun <- function(b) {
     e <- est_fun(b)
     w <- e$weights

@@ -14,7 +14,6 @@ hcg_exact(
   population_size,
   tol = 1e-04,
   max_iterations = 100L,
-  start = NULL,
   verbose = FALSE,
   nodes = NULL,
   seed_weights = NULL,
@@ -47,19 +46,6 @@ prevalence estimate \code{y_hat} between successive outer iterations.}
 
 \item{max_iterations}{Cap on block alternations.}
 
-\item{start}{Optional warm start: a previous \code{hcg_exact} fit (its
-return value). Seeds the outer alternation with the fit's \code{y_hat},
-\code{mean_degree}, flow matrix (block A), and per-group degree counts
-(block B's \code{ss_fixed_point} start: the start fit's per-class counts
-are mapped onto the current data's observed degree support by NEAREST
-degree value and aggregated, so the warm start engages for bootstrap
-replicates and for datasets whose supports merely overlap -- exact
-class agreement is not required). Pieces that are absent or
-incompatible (e.g. different groups) are skipped individually and fall
-back to the cold defaults. Ignored on the small-fraction path (closed
-form).
-@param nodes integration nodes for ss_inclusion_weights}
-
 \item{verbose}{If \code{TRUE}, report block-alternation progress.}
 
 \item{nodes}{Quadrature nodes passed to the block-B degree fit;
@@ -79,7 +65,7 @@ by-product of fitting.}
 \value{
 List with \code{theta}, \code{y_hat} (prevalence), \code{mean_degree},
 \code{group_size}, the fitted \code{flow} matrix, per-group \code{degree_fits}, and
-diagnostics. The return value is a valid \code{start} for another call.
+diagnostics.
 }
 \description{
 Estimates HCG prevalence by alternating the per-group successive-sampling

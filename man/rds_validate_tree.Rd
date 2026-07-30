@@ -4,10 +4,14 @@
 \alias{rds_validate_tree}
 \title{Structural checks on a recruitment tree}
 \usage{
-rds_validate_tree(id, recruiter_id, data = NULL)
+rds_validate_tree(id, recruiter_id, time, data = NULL)
 }
 \arguments{
 \item{id, recruiter_id}{Subject and recruiter identifiers.}
+
+\item{time}{Optional recruitment time. Resolved from a \code{time} column of
+\code{data} when not supplied. Given one, this also checks that no subject was
+interviewed before the recruiter who enrolled them.}
 
 \item{data}{Optional data frame the variables are resolved against.}
 }
@@ -21,7 +25,18 @@ corrupts an estimate rather than announcing itself: a duplicate id makes
 \code{recruiter_id \%in\% id} false so the subject is silently reclassified as a
 seed, and self-recruitment creates a zero-length cycle.
 }
+\details{
+The time check is separate from the structural ones because a recruitment
+time that runs backwards down a chain does not corrupt the tree, it
+contradicts it. \code{\link[=rds_estimate]{rds_estimate()}} moves such a subject forward to their
+recruiter's time so the sequence it reads is well defined, which changes the
+answer quietly; checking here is how you see it first.
+}
 \examples{
 data(rdsmadrona)
 rds_validate_tree(id, recruiter_id, data = rdsmadrona)
+
+# With a time, the ordering is checked against the tree as well.
+data(rdscascade1000)
+rds_validate_tree(id, recruiter_id, time, data = rdscascade1000)
 }

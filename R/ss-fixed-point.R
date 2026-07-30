@@ -111,6 +111,10 @@ ss_fixed_point <- function(degrees,
   # owns the word "method" for estimator choice, and this option must remain
   # reachable through its `...`.
   inclusion <- match.arg(inclusion)
+  # Kept pre-materialization for the recipe: NULL means "the default", and
+  # the bootstrap refit layer must distinguish a chosen 128 from a defaulted
+  # one -- refits drop to 64 nodes only when the user never chose.
+  nodes_arg <- nodes
   if(is.null(nodes))
     nodes <- 128
   stopifnot(
@@ -136,7 +140,7 @@ ss_fixed_point <- function(degrees,
   # thing that saw it.
   recipe <- list(kind = "ss", population_size = N, inclusion = inclusion,
                  tol = tol, max_iterations = max_iterations,
-                 damping = damping, nodes = nodes)
+                 damping = damping, nodes = nodes_arg)
 
   if (length(cls) == 1L) {
     # One class: the constraint determines everything.

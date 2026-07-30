@@ -238,7 +238,9 @@ test_that(".impute_time gives an isolated seed the median", {
 test_that(".impute_time repairs a recruit timed before its recruiter", {
   tm <- c(100, 50, 60, 70, 10)      # subject 2 precedes its recruiter 1
   w <- RDS2:::.tree_wave(tree$id, tree$recruiter_id)
-  out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w)
+  # The repair changes the order the estimator reads, so it is reported.
+  expect_warning(out <- RDS2:::.impute_time(tm, tree$id, tree$recruiter_id, w),
+                 "earlier than the recruiter")
   expect_true(all(out[c(2, 3)] >= out[1]))
   expect_true(out[4] >= out[2])
 })
@@ -352,4 +354,118 @@ test_that(".rds_prepare reports length mismatches naming the offender", {
     RDS2:::.rds_prepare(tree$outcome, tree$id, tree$recruiter_id,
                         tree$degree[1:3], time = seq_along(tree$id)),
     "degree has 3")
+})
+
+# ---- recruitment time against the tree -------------------------------------
+
+test_that("rds_validate_tree accepts a consistent time and stays silent", {
+  d <- rdscascade1000
+  expect_true(rds_validate_tree(id, recruiter_id, time, data = d))
+  expect_silent(rds_validate_tree(id, recruiter_id, time, data = d))
+})
+
+test_that("a time column is picked up by convention, like everywhere else", {
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+  # Not supplied, but `data` has a `time` column: the same rule rds_estimate()
+  # follows, so the check is on the column the estimator would actually use.
+  expect_error(rds_validate_tree(id, recruiter_id, data = d),
+               "interviewed before the recruiter")
+})
+
+test_that("a subject interviewed before their recruiter is named", {
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+  expect_error(rds_validate_tree(id, recruiter_id, time, data = d),
+               "cannot run backwards")
+  expect_error(rds_validate_tree(id, recruiter_id, time, data = d),
+               as.character(child))
+})
+
+test_that("omitting time skips the check entirely", {
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+  d$time <- NULL                       # nothing to resolve, nothing to check
+  expect_true(rds_validate_tree(id, recruiter_id, data = d))
+})
+
+test_that("a missing time is not an error here -- it is imputable", {
+  d <- rdscascade1000
+  d$time[c(5, 20)] <- NA
+  expect_true(rds_validate_tree(id, recruiter_id, time, data = d))
+})
+
+test_that("a mismatched time length is refused", {
+  d <- rdscascade1000
+  expect_error(rds_validate_tree(id, recruiter_id, time = 1:3, data = d),
+               "time has 3 element")
+})
+
+test_that("rds_estimate warns rather than silently moving a subject forward", {
+  # The repair is legitimate -- the estimator needs a well-defined order -- but
+  # it changes the answer, so it may not happen quietly.
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+  expect_warning(rds_estimate(hiv, data = d, population_size = 1000),
+                 "earlier than the recruiter")
+})
+
+test_that("clean times produce no repair warning", {
+  expect_silent(RDS2:::.impute_time(rdscascade1000$time, rdscascade1000$id,
+                                    rdscascade1000$recruiter_id,
+                                    rds_wave(id, recruiter_id,
+                                             data = rdscascade1000)))
+})
+
+# ---- repair_time() ---------------------------------------------------------
+
+test_that("repair_time is a no-op on a consistent time", {
+  d <- rdscascade1000
+  tm <- repair_time(time, id, recruiter_id, data = d)
+  expect_equal(as.numeric(tm), as.numeric(d$time))
+  expect_equal(attr(tm, "n_repaired"), 0L)
+  expect_equal(attr(tm, "n_imputed"), 0L)
+})
+
+test_that("repair_time moves an inverted subject forward and counts it", {
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  parent_time <- d$time[match(d$recruiter_id[child], d$id)]
+  d$time[child] <- parent_time - 100
+  tm <- repair_time(time, id, recruiter_id, data = d)
+  expect_gte(attr(tm, "n_repaired"), 1L)
+  expect_equal(as.numeric(tm)[child], as.numeric(parent_time))
+})
+
+test_that("repair_time fills missing times and counts them separately", {
+  d <- rdscascade1000
+  d$time[c(5, 20, 33)] <- NA
+  tm <- repair_time(time, id, recruiter_id, data = d)
+  expect_equal(attr(tm, "n_imputed"), 3L)
+  expect_false(anyNA(tm))
+})
+
+test_that("repair_time output passes rds_validate_tree", {
+  # The point of the function: what it returns is consistent with the tree.
+  d <- rdscascade1000
+  child <- which(d$recruiter_id != "seed")[1]
+  d$time[child] <- d$time[match(d$recruiter_id[child], d$id)] - 100
+  d$time[7] <- NA
+  d$time <- repair_time(time, id, recruiter_id, data = d)
+  expect_true(rds_validate_tree(id, recruiter_id, time, data = d))
+})
+
+test_that("repair_time is silent -- the counts are the report", {
+  d <- rdscascade1000
+  d$time[5] <- NA
+  expect_silent(repair_time(time, id, recruiter_id, data = d))
+})
+
+test_that("repair_time refuses a mismatched length", {
+  expect_error(repair_time(1:3, id, recruiter_id, data = rdscascade1000),
+               "time has 3 element")
 })

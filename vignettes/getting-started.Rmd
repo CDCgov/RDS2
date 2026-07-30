@@ -75,8 +75,40 @@ The same check is available on its own, which is what you want while cleaning
 data — before you have anything estimable:
 
 ```{r}
-rds_validate_tree(id, recruiter_id, data = d)
+rds_validate_tree(id, recruiter_id, time, data = d)
 ```
+
+No output means nothing is wrong. Pass a `time` as well, as above, and it also
+checks the times against the tree: nobody may be interviewed before the person
+who recruited them.
+
+That last one is worth checking rather than leaving alone, because unlike the
+others it has a defensible automatic fix and so gets one. When an estimator
+needs an order it moves the offending subject forward to their recruiter's
+time — and tells you it did:
+
+```{r}
+messy <- d
+kid <- which(messy$recruiter_id != "seed")[1]
+messy$time[kid] <- messy$time[match(messy$recruiter_id[kid], messy$id)] - 100
+messy$time[c(3, 40)] <- NA
+
+rds_estimate(hiv, data = messy, population_size = 10000)$estimate
+```
+
+`repair_time()` does the same thing where you can see it, so you can compare
+before and after and decide for yourself:
+
+```{r}
+fixed <- repair_time(time, id, recruiter_id, data = messy)
+c(imputed = attr(fixed, "n_imputed"), moved = attr(fixed, "n_repaired"))
+```
+
+Missing times are filled from the tree — from the recruiter, or from the
+earliest recruit, or from the median as a last resort — and inverted ones are
+moved forward. There is a matching tool for network size:
+`condition_degree()` raises any reported degree that is smaller than the number
+of network members you can actually see in the tree.
 
 Some quick descriptives:
 
@@ -123,6 +155,37 @@ the population values when you want the honest gradient:
 rds_differential_activity(degree, hiv, data = d, method = "hcg",
                           population_size = 10000)$mean_degree
 ```
+
+### The other half: homophily
+
+Differential activity biases the estimate. **Homophily** — recruiting people
+like yourself — does something different: it costs precision and leaves the
+expected value alone.
+
+```{r}
+rds_homophily(hiv, data = d)
+```
+
+Assortativity is 0 under random mixing and 1 when recruitment never crosses
+groups, so +0.21 puts these chains about a fifth of the way from chance toward
+never leaving a group. The `deff >=` line prices that: this much clustering
+already costs half again the variance of a simple random sample of the same
+size. It is a floor rather than an estimate — it counts chain mixing only, so
+the unequal weights and the shape of the tree are still to be paid for, and
+the `deff` from the bootstrap further down is the number to quote.
+
+The same observed/population distinction applies as for the degree means. That
+table describes the sample; ask for the fitted population value when you want
+the quantity that is not confounded with differential activity:
+
+```{r}
+rds_homophily(hiv, data = d, method = "hcg",
+              population_size = 10000)$assortativity
+```
+
+Between them the two diagnostics say what the sample will and will not cost
+you: differential activity moves the point estimate and the weights undo it;
+homophily widens the interval and nothing undoes it.
 
 ## Estimate
 
@@ -354,6 +417,40 @@ other way once you condition on being positive.
 
 The weighted estimates recover every step to within 0.016, and the `n` column
 shows the denominators shrinking as each step conditions on the one before.
+
+
+## Continuous outcomes
+
+Population means may also be estimated and intervals constructed
+
+```{r}
+age_est <- rds_estimate(age, data = d, population_size = 10000)
+mean(d$age)
+rds_bootstrap(age_est, n_samples=150)
+```
+
+## Parallel processing the bootstraps
+
+The bootstrap intervals are generally fairly fast, but they may be sped up further
+by generating the bootstrap samples in parallel. This is not supported on
+windows machines as they cannot fork processes.
+
+```{r}
+rds_estimate(on_art, data = d, population_size = 10000) |>
+  rds_bootstrap(n_samples = 500, parallel = TRUE, ncores = 2) |>
+  print() |>
+  system.time()
+```
+
+`ncores` defaults to every core the machine has; this vignette pins it to two,
+which is the most a package check is permitted to use.
+
+**The answer does not depend on how many cores you used.** Each replicate is
+drawn from its own seed, and those seeds are themselves drawn in the parent
+process before any replicate starts, so `set.seed(1)` followed by a parallel
+bootstrap reproduces the serial run replicate for replicate. Your session's
+random number generator is left exactly as it was, too — nothing here switches
+you to a different generator behind your back.
 
 ## Where next
 
