@@ -177,5 +177,8 @@ rds_replicate_weights <- function(estimate, n_samples = 500,
     out <- cbind(weights = estimate$weights, out)
   }
   attr(out, "reconstruction_fallbacks") <- fallbacks
+  # Carried so rds_pool_weights() can convert a whole-population figure into
+  # a denominator population, the same way rds_pool() does from the estimate.
+  attr(out, "subset_share") <- estimate$subset_share
   out
 }

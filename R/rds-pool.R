@@ -37,14 +37,25 @@
 #'
 #' @param ... Estimates from [rds_estimate()], or a single
 #'   list of them. Named arguments (or a named list) label the sites.
-#' @param population_size Per-site population sizes `N_h`. Defaults to each
-#'   site's fitted **denominator** population -- `sum(weights(estimate))`,
-#'   which is its `population_size` for an unconditional outcome and the
-#'   fitted subpopulation size under `subset` or structured missingness. That
-#'   is the right weight for a conditional estimand: pooling
-#'   suppression-among-the-treated should weight a county by its treated
+#' @param population_size Per-site population sizes. Defaults to each site's
+#'   fitted **denominator** population -- `sum(weights(estimate))`, which is
+#'   its `population_size` for an unconditional outcome and the fitted
+#'   subpopulation size under `subset` or structured missingness. That is the
+#'   right weight for a conditional estimand: pooling
+#'   suppression-among-the-treated should weight a site by its treated
 #'   population, not by everyone. Pass values directly to override, which is
-#'   also how to pool small-fraction estimates (they carry no `N`).
+#'   also how to pool small-fraction estimates (they carry no `N`). A supplied
+#'   value is read as the site's WHOLE population unless
+#'   `subset_population = TRUE`.
+#' @param subset_population Whether a supplied `population_size` already
+#'   refers to the subpopulation the estimand conditions on. `FALSE`
+#'   (default) treats it as the site's whole population and converts it by
+#'   multiplying by the estimate's fitted subset share, so census totals can
+#'   be passed for a conditional estimand and still weight it correctly.
+#'   `TRUE` uses the values as given -- for a denominator known from
+#'   programmatic data rather than estimated from the survey. Ignored when
+#'   `population_size` is not supplied, and a no-op for an unconditional
+#'   estimand, whose share is 1.
 #' @param n_draws Size of the pooled replicate distribution. Only used when
 #'   every site carries bootstrap replicates.
 #' @return An `rds_pool` object with `$estimate`, `$se`, `$ci`, `$sites`,
@@ -88,7 +99,8 @@
 #' @seealso [rds_pool_weights()] for the weight-level version, which supports
 #'   regression and anything else `survey` can express.
 #' @export
-rds_pool <- function(..., population_size = NULL, n_draws = 2000) {
+rds_pool <- function(..., population_size = NULL, subset_population = FALSE,
+                     n_draws = 2000) {
   ests <- .pool_collect(...)
   k <- length(ests)
 
@@ -107,7 +119,21 @@ rds_pool <- function(..., population_size = NULL, n_draws = 2000) {
       if (!is.null(e$weights)) sum(e$weights) else as.numeric(e$population_size)
     }, numeric(1))
   } else {
-    as.numeric(population_size)
+    N0 <- as.numeric(population_size)
+    if (length(N0) != k) {
+      stop(sprintf("`population_size` has %d value(s) but %d estimates were given.",
+                   length(N0), k), call. = FALSE)
+    }
+    # A supplied size is read as the site's WHOLE population, because that is
+    # what census and programmatic figures are. For a conditional estimand the
+    # pooling weight is the DENOMINATOR population, so the estimate's own
+    # fitted subset share converts one into the other. An unconditional
+    # estimate has no share, the factor is 1, and this is a no-op.
+    if (isTRUE(subset_population)) {
+      N0
+    } else {
+      N0 * vapply(ests, function(e) e$subset_share %||% 1, numeric(1))
+    }
   }
   if (length(N) != k) {
     stop(sprintf("`population_size` has %d value(s) but %d estimates were given.",
@@ -291,6 +317,10 @@ confint.rds_pool <- function(object, parm, level = 0.95, ...) {
 #'
 #' @param ... Replicate-weight frames from [rds_replicate_weights()], or a
 #'   single list of them, one per site, in the same order as the stacked data.
+#' @param subset_population Whether a supplied `population_size` already
+#'   refers to the subpopulation the estimand conditions on; see
+#'   [rds_pool()]. `FALSE` (default) reads it as the site's whole population
+#'   and converts it by the subset share carried on the replicate weights.
 #' @param population_size Per-site population sizes `N_h`. Each site's columns
 #'   are rescaled to sum to its own `N_h`. Defaults to the totals already on
 #'   the frames.
@@ -329,7 +359,8 @@ confint.rds_pool <- function(object, parm, level = 0.95, ...) {
 #' # rbind(rdsmadrona[north, ], rdsmadrona[!north, ]).
 #' @seealso [rds_pool()], [rds_replicate_weights()]
 #' @export
-rds_pool_weights <- function(..., population_size = NULL) {
+rds_pool_weights <- function(..., population_size = NULL,
+                             subset_population = FALSE) {
   ws <- list(...)
   if (length(ws) == 1L && is.list(ws[[1]]) && !is.data.frame(ws[[1]])) {
     ws <- ws[[1]]
@@ -359,11 +390,20 @@ rds_pool_weights <- function(..., population_size = NULL) {
   N <- if (is.null(population_size)) {
     vapply(ws, function(w) sum(w[[if (has_wt) "weights" else 1L]]), numeric(1))
   } else {
-    as.numeric(population_size)
-  }
-  if (length(N) != length(ws)) {
-    stop(sprintf("`population_size` has %d value(s) but %d sites were given.",
-                 length(N), length(ws)), call. = FALSE)
+    N0 <- as.numeric(population_size)
+    if (length(N0) != length(ws)) {
+      stop(sprintf("`population_size` has %d value(s) but %d sites were given.",
+                   length(N0), length(ws)), call. = FALSE)
+    }
+    # Same reading as rds_pool(): a supplied size is the site's whole
+    # population unless told otherwise. The share rides on the replicate
+    # weights as an attribute, since these are data frames rather than
+    # estimates.
+    if (isTRUE(subset_population)) {
+      N0
+    } else {
+      N0 * vapply(ws, function(w) attr(w, "subset_share") %||% 1, numeric(1))
+    }
   }
 
   # Rescale each site's columns to its own N_h. Without this a site whose

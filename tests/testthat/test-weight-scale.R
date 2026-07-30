@@ -239,3 +239,79 @@ test_that("the label is the expression as written", {
   expect_equal(rds_estimate(suppressed, data = d, population_size = N,
                             subset = keep)$subset_label, "keep")
 })
+
+# ---- rds_pool(subset_population = ) -----------------------------------------
+
+test_that("a supplied population_size is read as the whole population", {
+  # Census totals passed for a conditional estimand must still weight by the
+  # denominator, so they are converted by the fitted subset share.
+  sw <- rds_estimate(diagnosed, data = rdswest, population_size = 12000,
+                     subset = hiv == "Positive")
+  sn <- rds_estimate(diagnosed, data = rdsnorth, population_size = 4000,
+                     subset = hiv == "Positive")
+  default <- rds_pool(west = sw, north = sn)
+  totals  <- rds_pool(west = sw, north = sn,
+                      population_size = c(12000, 4000))
+  expect_equal(totals$sites$population_size, default$sites$population_size,
+               ignore_attr = TRUE)
+  # ...and are nowhere near the whole populations.
+  expect_lt(totals$sites$population_size[1], 2000)
+})
+
+test_that("subset_population = TRUE uses the values as given", {
+  sw <- rds_estimate(diagnosed, data = rdswest, population_size = 12000,
+                     subset = hiv == "Positive")
+  sn <- rds_estimate(diagnosed, data = rdsnorth, population_size = 4000,
+                     subset = hiv == "Positive")
+  p <- rds_pool(west = sw, north = sn, population_size = c(960, 800),
+                subset_population = TRUE)
+  expect_equal(p$sites$population_size, c(960, 800), ignore_attr = TRUE)
+})
+
+test_that("the conversion is a no-op for an unconditional estimand", {
+  a <- rds_estimate(hiv, data = rdswest, population_size = 12000)
+  b <- rds_estimate(hiv, data = rdsnorth, population_size = 4000)
+  p <- rds_pool(a = a, b = b, population_size = c(12000, 4000))
+  expect_equal(p$sites$population_size, c(12000, 4000), ignore_attr = TRUE)
+})
+
+test_that("a wrong-length population_size is still refused", {
+  a <- rds_estimate(hiv, data = rdswest, population_size = 12000)
+  b <- rds_estimate(hiv, data = rdsnorth, population_size = 4000)
+  expect_error(rds_pool(a = a, b = b, population_size = 12000),
+               "1 value")
+})
+
+test_that("rds_pool_weights reads population_size the same way", {
+  sw <- rds_estimate(diagnosed, data = rdswest, population_size = 12000,
+                     subset = hiv == "Positive")
+  sn <- rds_estimate(diagnosed, data = rdsnorth, population_size = 4000,
+                     subset = hiv == "Positive")
+  set.seed(3)
+  rw <- rds_replicate_weights(sw, n_samples = 10)
+  rn <- rds_replicate_weights(sn, n_samples = 10)
+  # The share rides on the replicate weights, since these are data frames.
+  expect_equal(attr(rw, "subset_share"), sw$subset_share)
+
+  total <- function(x) mean(colSums(x[-1]))
+  default <- rds_pool_weights(west = rw, north = rn)
+  census  <- rds_pool_weights(west = rw, north = rn,
+                              population_size = c(12000, 4000))
+  expect_equal(total(census), total(default), tolerance = 1e-8)
+
+  given <- rds_pool_weights(west = rw, north = rn,
+                            population_size = c(960, 800),
+                            subset_population = TRUE)
+  expect_equal(total(given), 1760)
+})
+
+test_that("unconditional replicate weights are unaffected by the conversion", {
+  set.seed(3)
+  uw <- rds_replicate_weights(
+    rds_estimate(hiv, data = rdswest, population_size = 12000), n_samples = 10)
+  un <- rds_replicate_weights(
+    rds_estimate(hiv, data = rdsnorth, population_size = 4000), n_samples = 10)
+  expect_null(attr(uw, "subset_share"))
+  st <- rds_pool_weights(a = uw, b = un, population_size = c(12000, 4000))
+  expect_equal(mean(colSums(st[-1])), 16000)
+})

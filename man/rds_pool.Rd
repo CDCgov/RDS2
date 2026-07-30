@@ -4,20 +4,37 @@
 \alias{rds_pool}
 \title{Pool estimates across disjoint RDS samples}
 \usage{
-rds_pool(..., population_size = NULL, n_draws = 2000)
+rds_pool(
+  ...,
+  population_size = NULL,
+  subset_population = FALSE,
+  n_draws = 2000
+)
 }
 \arguments{
 \item{...}{Estimates from \code{\link[=rds_estimate]{rds_estimate()}}, or a single
 list of them. Named arguments (or a named list) label the sites.}
 
-\item{population_size}{Per-site population sizes \code{N_h}. Defaults to each
-site's fitted \strong{denominator} population -- \code{sum(weights(estimate))},
-which is its \code{population_size} for an unconditional outcome and the
-fitted subpopulation size under \code{subset} or structured missingness. That
-is the right weight for a conditional estimand: pooling
-suppression-among-the-treated should weight a county by its treated
+\item{population_size}{Per-site population sizes. Defaults to each site's
+fitted \strong{denominator} population -- \code{sum(weights(estimate))}, which is
+its \code{population_size} for an unconditional outcome and the fitted
+subpopulation size under \code{subset} or structured missingness. That is the
+right weight for a conditional estimand: pooling
+suppression-among-the-treated should weight a site by its treated
 population, not by everyone. Pass values directly to override, which is
-also how to pool small-fraction estimates (they carry no \code{N}).}
+also how to pool small-fraction estimates (they carry no \code{N}). A supplied
+value is read as the site's WHOLE population unless
+\code{subset_population = TRUE}.}
+
+\item{subset_population}{Whether a supplied \code{population_size} already
+refers to the subpopulation the estimand conditions on. \code{FALSE}
+(default) treats it as the site's whole population and converts it by
+multiplying by the estimate's fitted subset share, so census totals can
+be passed for a conditional estimand and still weight it correctly.
+\code{TRUE} uses the values as given -- for a denominator known from
+programmatic data rather than estimated from the survey. Ignored when
+\code{population_size} is not supplied, and a no-op for an unconditional
+estimand, whose share is 1.}
 
 \item{n_draws}{Size of the pooled replicate distribution. Only used when
 every site carries bootstrap replicates.}

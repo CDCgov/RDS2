@@ -253,3 +253,87 @@ NULL
 #' subset(rdscascade_truth, dataset == "rdscascade5000",
 #'        select = c(group, share, mean_degree))
 "rdscascade_truth"
+
+#' Three RDS studies in one country, for pooling
+#'
+#' `rdswest`, `rdsnorth` and `rdseast` are simulated RDS studies in three
+#' regions of one country, built so that the choice of pooling weight
+#' matters. Same columns as [rdscascade10000].
+#'
+#' @format Data frames with `id`, `recruiter_id`, `degree`, `time`, `age`,
+#'   `hiv`, `diagnosed`, `on_art`, `suppressed` and `cascade`.
+#' @details
+#' Population size and HIV prevalence run in **opposite** directions, so a
+#' region's population and its HIV-positive population are not proportional:
+#'
+#' | dataset | N | n | p(HIV+) | HIV+ population | share of N | share of HIV+ |
+#' |---|---|---|---|---|---|---|
+#' | `rdswest`  | 12,000 | 600 | 0.08 | 960 | 0.686 | 0.394 |
+#' | `rdsnorth` |  4,000 | 500 | 0.20 | 800 | 0.229 | 0.329 |
+#' | `rdseast`  |  1,500 | 400 | 0.45 | 675 | 0.086 | 0.277 |
+#'
+#' West is a large region with a generalised epidemic and a strong treatment
+#' programme; east is small, with a concentrated epidemic and a weak one. The
+#' cascade steps differ to match: diagnosis at 0.95, 0.85 and 0.60.
+#'
+#' The consequence is that pooling the second 95 by population gives 0.897 and
+#' pooling it by the population the indicator describes gives 0.820 -- a gap
+#' of nearly eight points, where the `rdscascade*` studies (all at
+#' p(HIV+) = 0.4) differ in the fourth decimal. See
+#' `vignette("aggregation")`.
+#'
+#' Differential activity is `moderate` in all three, so it cannot confound the
+#' comparison. Homophily is `moderate` in east and `low` elsewhere: it inflates
+#' variance without moving the expected estimate, so varying it is safe, and a
+#' concentrated epidemic is the more clustered network.
+#'
+#' **The deeper cascade states are thin in `rdswest`** -- 8% prevalence split
+#' five ways leaves a handful of subjects in the bottom states at n = 600.
+#' Rare-group pooling handles it for the transition fit, but use
+#' [rdscascade10000] when the full five-state cascade is the subject; these
+#' datasets are for `hiv` and `diagnosed`.
+#'
+#' @source Simulated; `data-raw/rdssites.R` regenerates them, sharing its
+#'   population model with `data-raw/rdscascade.R`.
+#' @seealso [rdssites_truth] for the population values.
+#' @examples
+#' data(rdswest); data(rdsnorth); data(rdseast)
+#' # Weight by population, or by the population the estimand describes.
+#' w <- rds_estimate(diagnosed, data = rdswest, population_size = 12000)
+#' sum(weights(w))                                    # 12,000
+#' ws <- rds_estimate(diagnosed, data = rdswest, population_size = 12000,
+#'                    subset = hiv == "Positive")
+#' sum(weights(ws))                                   # about 960
+#' @name rdssites
+"rdswest"
+
+#' @rdname rdssites
+"rdsnorth"
+
+#' @rdname rdssites
+"rdseast"
+
+#' Population values behind the rdssites studies
+#'
+#' The exact population composition each of [rdswest], [rdsnorth] and
+#' [rdseast] was drawn from.
+#'
+#' @format A data frame with one row per dataset and cascade state:
+#'   \describe{
+#'     \item{dataset}{which study}
+#'     \item{N, n, fraction}{population size, sample size, and n/N}
+#'     \item{activity, homophily}{the generating settings}
+#'     \item{group}{cascade state}
+#'     \item{share}{that state's exact population share}
+#'     \item{mean_degree}{that state's population mean degree}
+#'     \item{p_hiv}{the site's nominal HIV prevalence}
+#'   }
+#' @source Simulated; see `data-raw/rdssites.R`.
+#' @seealso [rdssites]
+#' @examples
+#' data(rdssites_truth)
+#' # HIV-positive population by site: the correct pooling weight for any
+#' # indicator conditional on being HIV positive.
+#' with(rdssites_truth,
+#'      tapply(share * N, dataset, function(x) sum(x[-1])))
+"rdssites_truth"

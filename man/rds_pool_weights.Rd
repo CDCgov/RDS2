@@ -4,7 +4,7 @@
 \alias{rds_pool_weights}
 \title{Stacked replicate weights across disjoint RDS samples}
 \usage{
-rds_pool_weights(..., population_size = NULL)
+rds_pool_weights(..., population_size = NULL, subset_population = FALSE)
 }
 \arguments{
 \item{...}{Replicate-weight frames from \code{\link[=rds_replicate_weights]{rds_replicate_weights()}}, or a
@@ -13,6 +13,11 @@ single list of them, one per site, in the same order as the stacked data.}
 \item{population_size}{Per-site population sizes \code{N_h}. Each site's columns
 are rescaled to sum to its own \code{N_h}. Defaults to the totals already on
 the frames.}
+
+\item{subset_population}{Whether a supplied \code{population_size} already
+refers to the subpopulation the estimand conditions on; see
+\code{\link[=rds_pool]{rds_pool()}}. \code{FALSE} (default) reads it as the site's whole population
+and converts it by the subset share carried on the replicate weights.}
 }
 \value{
 A data frame with \code{sum(n_h)} rows and one column per replicate,
