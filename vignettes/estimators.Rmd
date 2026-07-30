@@ -1,0 +1,383 @@
+---
+title: "The estimators"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{The estimators}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+set.seed(1)
+```
+
+`rds_estimate()` offers two estimator families, each with a finite-population
+form and a small-fraction limit. `method` picks the family;
+`population_size` and `small_fraction` pick the regime within it:
+
+|                   | finite population          | small-fraction limit |
+|-------------------|----------------------------|----------------------|
+| `method = "hcg"`  | finite-population HCG      | small-fraction HCG   |
+| `method = "ss"`   | Gile's successive sampling | Volz–Heckathorn      |
+
+This vignette covers what each one models, how the fitting works, and how
+the bootstrap builds an interval around any of them. The examples use
+`rdscascade5000`: 500 subjects from a simulated population of 5,000 in which
+HIV prevalence is exactly 0.40, with differential activity and some
+homophily. The sampling fraction is 10%.
+
+```{r}
+library(RDS2)
+data(rdscascade5000)
+d <- rdscascade5000
+N <- 5000 # Population Size
+naive  <- mean(d$hiv == "Positive")
+vh     <- rds_estimate(hiv, data = d, method = "ss")
+ss     <- rds_estimate(hiv, data = d, method = "ss", population_size = N)
+hcg_sf <- rds_estimate(hiv, data = d, population_size = N,
+                       small_fraction = TRUE)
+hcg_fp <- rds_estimate(hiv, data = d, population_size = N)
+
+data.frame(
+  estimator = c("naive mean", "Volz-Heckathorn", "successive sampling",
+                "HCG, small fraction", "HCG, finite population"),
+  estimate = c(naive, vh$estimate[["Positive"]], ss$estimate[["Positive"]],
+               hcg_sf$estimate[["Positive"]], hcg_fp$estimate[["Positive"]]),
+  truth = 0.4
+)
+```
+
+The naive mean is off by 0.07; the four weighted estimators land within a
+couple of points of the truth and of each other. A single draw cannot rank
+them, but they differ in what information they use: VH uses the degrees,
+successive sampling adds the population size, HCG adds the recruitment
+tree, and finite-population HCG uses all three. The sections below take
+them in that order.
+
+## The successive-sampling family
+
+### Volz–Heckathorn: degrees only
+
+RDS reaches people through their network ties, so the chance of being
+reached grows with network size. Treating the sample as drawn with
+probability proportional to degree, the correction is to weight each subject
+by `1/degree` and take the weighted (Hájek) mean. The weights are available
+directly as `vh_weights()`.
+
+The assumption behind this is that the sample never depletes the population:
+every draw faces the same pool. That holds exactly only as `n/N -> 0`,
+which is why VH is the limit of the next estimator rather than a separate
+method.
+
+### Gile's successive sampling: a finite pool depletes
+
+At a real sampling fraction, high-degree people tend to be reached early,
+and once sampled they leave the pool. Later draws face a population already
+depleted of its highest-degree members, so a flat `1/degree` over-corrects.
+Gile's successive-sampling estimator models the design as sequential
+sampling without replacement, probability proportional to degree, from a
+finite population whose degree composition is the unknown.
+
+Write `K_d` for the number of population members with degree `d`, `n_d` for
+the number sampled, and `pi_d(K)` for the probability that a degree-`d`
+person is included under `n` such draws from `K`. The estimator solves
+
+```
+K_d = N * (n_d / pi_d(K)) / sum_e (n_e / pi_e(K))
+```
+
+Each degree class is scaled up by its inclusion probability, evaluated at
+the population the solution itself implies. `ss_fixed_point()` solves this
+circular definition as a fixed point:
+
+```{r}
+fit <- ss_fixed_point(degree, data = d, population_size = N)
+c(mean_degree = fit$mean_degree, iterations = fit$iterations)
+fit$converged
+```
+
+Three implementation details:
+
+- The inclusion probabilities are computed, not simulated. `pi_d(K)` has no
+  closed form, but it can be evaluated deterministically by quadrature (a
+  Normal/Edgeworth approximation of the sequential draw, accurate to about
+  `1e-6` relative; `inclusion = "exact"` uses an exact binomial convolution
+  instead, at considerable cost).
+- The iteration is damped and runs to convergence. Each pass moves the
+  counts part of the way toward the update, with the step size adapting to
+  the residual, and iteration stops when no class count moves by more than
+  `tol` persons. The fit reports `converged`.
+- Every iterate satisfies `K_d >= n_d`: a class's population count is never
+  allowed below its sample count, so near-census fits stay in the feasible
+  region.
+
+Since every step is deterministic, refitting gives the identical answer:
+
+```{r}
+fit2 <- ss_fixed_point(degree, data = d, population_size = N)
+identical(fit$population_count, fit2$population_count)
+```
+
+And the VH limit can be checked directly — at an effectively infinite
+population the fitted weights collapse to `1/degree`:
+
+```{r}
+big <- ss_fixed_point(degree, data = d, population_size = 1e7)
+max(abs(big$weights / sum(big$weights) -
+        (1 / d$degree) / sum(1 / d$degree)))
+```
+
+### Relation to the RDS package
+
+`ss_fixed_point()` targets the same estimand as `RDS::gile.ss.weights`; the
+numerics differ in three ways.
+
+1. Monte Carlo vs quadrature. `RDS` estimates each `pi_d(K)` by simulating
+   the successive-sampling draw (500 simulated samples per pass by default)
+   and interpolating between the simulated classes, so the answer varies
+   from run to run and simulation noise re-enters at every pass. Here the
+   probabilities are computed.
+2. A fixed pass count vs convergence. `RDS` runs exactly
+   `number.ss.iterations = 5` undamped passes and stops, without testing
+   whether the iteration settled. Here the fixed point is damped, iterated
+   to a tolerance, and reports whether it converged.
+3. A regime switch vs a limit. `RDS` switches to infinite-population
+   behaviour when the sampling fraction falls below `SS.infinity` (default
+   0.04). Here there is no threshold to tune: the finite-population form is
+   used whenever an `N` is supplied, and VH is its limit.
+
+The estimand is unchanged; what changes is that the result is a
+deterministic function of the data and that non-convergence is detectable.
+
+## The homophily configuration graph family
+
+Successive sampling reads only the degrees. It never uses *who recruited
+whom* — and that is where homophily shows up. When recruitment clusters by
+group and the groups differ in degree, a degree-only correction misses part
+of the design. The HCG model uses the tree.
+
+The model treats recruitment as a chain on a configuration graph: a
+population network in which each person has their reported number of edge
+ends, wired together at random given a group-level mixing structure. The
+parameters are the group shares `y`, the per-group mean degrees `dbar`, and
+a transition matrix `theta`, with `theta[j, k]` the probability that a
+recruiter in group `j` recruits into group `k`.
+
+### Reversibility
+
+`theta` is not free. In an undirected network, an edge between groups `j`
+and `k` is seen from both ends, so the population's edge flow between groups
+— `F[j, k]`, the number of `j`-to-`k` edge ends — is symmetric. HCG fits
+`theta` as the transition matrix of such a flow, `theta = F / rowSums(F)`,
+by maximum likelihood over symmetric flows rather than over unconstrained
+transition matrices.
+
+The constraint roughly halves the number of free transition parameters,
+which matters most when groups are small. It also ties prevalence to the
+flow: a group's edge-end total is `rowSums(F)[k] = N * y[k] * dbar[k]`, so
+
+```
+y  proportional to  rowSums(F) / dbar
+```
+
+and the group shares fall out of the fitted flow and mean degrees. Both
+facts hold on any fit:
+
+```{r}
+f <- hcg_fp$fit
+max(abs(f$flow - t(f$flow)))                     # flow is symmetric
+
+y <- rowSums(f$flow) / f$mean_degree
+max(abs(y / sum(y) - f$y_hat))                   # prevalence falls out
+```
+
+### The small-fraction limit, and Salganik–Heckathorn
+
+With no `population_size`, the model separates: the reversible flow is
+fitted from the observed transition counts at fixed mean degrees, and each
+group's mean degree is the harmonic mean over its recruits. This is not
+quite closed form — the reversible-flow maximum likelihood is itself solved
+by fixed-point iteration — but it is a single solve, with no population
+size and no alternation with a degree model.
+
+With two groups, this limit is the Salganik–Heckathorn estimator: cross-group
+recruitment proportions weighted by harmonic mean degrees. That can be
+checked by computing SH by hand:
+
+```{r}
+fit_sf <- hcg(hiv, data = d)                     # no N: small-fraction limit
+
+par <- match(d$recruiter_id, d$id)
+ok  <- !is.na(par)
+C <- table(d$hiv[par[ok]], d$hiv[ok])            # recruiter x recruit counts
+C <- C / rowSums(C)
+
+is_seed <- !(d$recruiter_id %in% d$id)
+Dh <- tapply(d$degree[!is_seed], d$hiv[!is_seed],
+             function(x) length(x) / sum(1 / x)) # recruit harmonic means
+
+sh <- C["Negative", "Positive"] * Dh[["Negative"]] /
+  (C["Negative", "Positive"] * Dh[["Negative"]] +
+   C["Positive", "Negative"] * Dh[["Positive"]])
+
+c(salganik_heckathorn = sh, hcg = coef(fit_sf)[["Positive"]])
+```
+
+With more than two groups the reversibility constraint reconciles all of
+the pairwise flows jointly, and the estimator no longer reduces to a simple
+formula.
+
+### The finite-population fit
+
+At a real sampling fraction, recruitment depletes each group's edge ends as
+the chain walks, and the likelihood accounts for it: the probability of each
+observed recruitment depends on how much of each group's connectivity has
+already been consumed. `hcg_exact()` alternates two blocks to convergence —
+the reversible transition fit at the current mean degrees, and per-group
+degree fits at the current group sizes. The second block is
+`ss_fixed_point()` run within each group, so the successive-sampling
+machinery is a component of finite-population HCG.
+
+With a `population_size` supplied, `rds_estimate()` selects the
+finite-population form unless the fraction is negligible (`n/N < 0.01`);
+`small_fraction =` overrides in either direction:
+
+```{r}
+data(rdscascade100k)
+rds_estimate(hiv, data = rdscascade100k,
+             population_size = 1e5)$fit$estimation_mode   # n/N = 0.005
+hcg_fp$fit$estimation_mode                                # n/N = 0.10
+```
+
+## The preparation layer
+
+Both families share one preparation pipeline, so incomplete data means the
+same thing under either method.
+
+A subject with a missing outcome, or one held out by `subset =`, is not
+dropped -- dropping the row would orphan their recruits and truncate every
+chain through them. They stay in the tree as a member of a reserved
+internal group, receive weight zero, and the reported estimate is
+renormalized over the observed groups. `subset =` is the same machinery,
+so restricting a denominator never breaks a recruitment chain:
+
+```{r}
+rds_estimate(suppressed, data = d, population_size = 5000,
+             subset = on_art == "Yes")$estimate
+```
+
+A continuous outcome is binned (by quantiles; `breaks`, default 2) to fit
+the recruitment model, but the estimate is not computed from the bins. The
+weights are calibrated so each bin carries its fitted population share, and
+the reported value is the weighted mean of the raw values -- there is no
+bin-midpoint approximation anywhere in the point estimate:
+
+```{r}
+e_age <- rds_estimate(age, data = d, population_size = 5000)
+w <- e_age$weights
+c(reported = e_age$estimate, by_hand = sum(w * d$age) / sum(w))
+```
+
+The estimand follows the declared type of the outcome: a numeric always
+reports a mean, a factor always reports proportions, whatever values the
+data or a `subset` leaves behind.
+
+Finally, a transition matrix estimated on a group with a handful of
+subjects is a large variance liability, so groups below
+`transition_rare_group_count_limit` (default 10) are pooled into one group
+*for the transition fit only*; every original group is still reported, and
+`transition_combine_rare_groups = FALSE` disables the pooling.
+
+## Random, design-weighted seeds
+
+Both families normally treat the seeds as fixed — chosen however they were
+chosen, informative about nothing. Sometimes the seeds were actually drawn
+as a probability sample, from a clinic roster or a prior survey, with known
+design weights. `seed_weights` is how that information enters: a vector
+with a positive weight at every seed position and `NA` everywhere else (the
+`NA` pattern is the seed indicator). Supplying it asserts the seeds are a
+probability sample from the target population.
+
+For the HCG family, pass it to the estimator; the seed groups become data,
+with their own factor in the transition likelihood:
+
+```{r}
+data(rdsmadrona)
+is_seed <- !(rdsmadrona$recruiter_id %in% rdsmadrona$id)
+sw <- ifelse(is_seed, 1, NA_real_)
+
+coef(hcg(disease, data = rdsmadrona, population_size = 1000,
+         time = seq_len(nrow(rdsmadrona)), seed_weights = sw))
+```
+
+Equal weights assert a uniform random seed draw. This barely moves the
+unseeded estimate as there are ver few seeds.
+
+For the SS/VH, a subject can enter the
+sample through two routes — selected as a seed, or reached by recruitment —
+and `rds_weights()` combines the two inclusion channels as
+`pi = pi_T + pi_R - pi_T * pi_R`:
+
+```{r}
+w <- rds_weights(rdsmadrona$degree, sw, population_size = 1000)
+sum(w$weights)          # calibrated to N
+w$seed_mass_share       # share of weight mass on the seed stratum
+```
+
+## The bootstrap
+
+`rds_bootstrap()` attaches a standard error, an interval and a design effect
+to any `rds_estimate()`. The rows of an RDS sample are not exchangeable:
+the dependence along recruitment chains is where most of the variance comes
+from, and resampling rows would destroy it. Replicates are instead drawn
+from the fitted model, along the observed tree:
+
+1. **Take an HCG fit for this outcome.** An HCG estimate already carries
+   one. An SS estimate does not — successive sampling never models who
+   recruited whom — so one is fitted to its outcome and tree at the same
+   `N`.
+2. **Hold the observed tree fixed.** Same seeds (at their observed groups),
+   same shape, same recruitment order. What varies is who sits at each
+   node.
+3. **Walk the tree.** Each recruit's group is drawn from the fitted `theta`
+   row of their recruiter's group, and their degree from that group's
+   fitted degree distribution. At a finite sampling fraction both draws are
+   depletion-adjusted, consuming edge ends as the estimator says the real
+   recruitment did. Replicate units carry original outcome values, matched
+   within fitted group and degree, rather than the model's internal
+   recoding.
+4. **Refit the same estimator.** Each replicate is re-estimated with the
+   estimate's own recipe — same method, same regime, same options — so the
+   spread measured is the spread of the quantity actually reported. The
+   refits run a cheaper quadrature than the point fit (`refit_nodes`,
+   default 64), which moves the standard error by well under `1e-6`.
+5. **Read off the interval.** `se` is the standard deviation of the
+   replicate estimates and the interval is `estimate +/- 1.96 * se`,
+   anchored at the point estimate. The design effect compares the bootstrap
+   variance to what a simple random sample of the same size would give,
+   with the finite-population correction when `N` is known.
+
+```{r}
+hcg_boot <- rds_bootstrap(hcg_fp, n_samples = 150)
+ss_boot  <- rds_bootstrap(ss, n_samples = 150)
+
+rbind(hcg = c(estimate = hcg_boot$estimate[["Positive"]],
+              se = hcg_boot$se[["Positive"]]),
+      ss  = c(estimate = ss_boot$estimate[["Positive"]],
+              se = ss_boot$se[["Positive"]]))
+```
+
+
+Reproducibility requires only `set.seed()`. Each replicate draws from its
+own pre-assigned seed, so serial and parallel runs return identical
+replicates, and the session's random number generator is left untouched.
+
+## Where next
+
+- **`vignette("getting-started")`** — the full walkthrough on one dataset.
+- **`vignette("diagnostics")`** — is the sample trustworthy, and what the
+  package does with missing data, continuous outcomes, `subset`, and
+  recruitment time.
+- **`vignette("variance")`** — replicate weights for the **survey** package,
+  and pooling across multiple sites.

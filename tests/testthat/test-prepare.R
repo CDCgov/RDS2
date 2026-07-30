@@ -132,11 +132,48 @@ test_that(".mint_excluded appends the reserved level last", {
   expect_equal(as.character(g)[2], RDS2:::.rds_excluded)
 })
 
-test_that(".sort_levels alphabetises observed levels and keeps the sentinel last", {
+test_that(".excluded_last keeps the declared level order, sentinel last", {
+  # Level order is information (a cascade runs in stage order); it must not
+  # be alphabetised away. Only the sentinel's position is enforced.
   f <- factor(c("b", "a", RDS2:::.rds_excluded),
-              levels = c("b", "a", RDS2:::.rds_excluded))
-  expect_equal(levels(RDS2:::.sort_levels(f)),
-               c("a", "b", RDS2:::.rds_excluded))
+              levels = c("b", RDS2:::.rds_excluded, "a"))
+  expect_equal(levels(RDS2:::.excluded_last(f)),
+               c("b", "a", RDS2:::.rds_excluded))
+  g <- factor(c("b", "a"), levels = c("b", "a"))
+  expect_identical(RDS2:::.excluded_last(g), g)
+})
+
+test_that("estimates come back in the factor's level order", {
+  d <- rdscascade5000
+  expect_false(identical(levels(d$cascade), sort(levels(d$cascade))))
+  e <- suppressWarnings(rds_estimate(cascade, data = d,
+                                     population_size = 5000))
+  expect_identical(names(e$estimate), levels(d$cascade))
+  # And with missing outcomes present, so the reserved level is in play.
+  e2 <- suppressWarnings(rds_estimate(diagnosed, data = rdscascade1000,
+                                      population_size = 1000))
+  expect_identical(names(e2$estimate), levels(rdscascade1000$diagnosed))
+})
+
+test_that("a character outcome still reports alphabetically", {
+  # Characters have no declared order, so sorted-unique is the convention.
+  d <- rdscascade5000
+  d$hiv_chr <- as.character(d$hiv)
+  e <- rds_estimate(hiv_chr, data = d, population_size = 5000)
+  expect_identical(names(e$estimate), sort(unique(d$hiv_chr)))
+})
+
+test_that("continuous bins stay in numeric order, not lexicographic", {
+  # With enough bins the interval labels misorder alphabetically
+  # ("[13,86]" sorts before "[6,13)"), which used to scramble the fitted
+  # group order.
+  d <- rdscascade5000
+  e <- suppressMessages(suppressWarnings(
+    rds_estimate(age, data = d, population_size = 5000, breaks = 4,
+                 transition_combine_rare_groups = FALSE)))
+  lev <- names(e$fit$y_hat)
+  lo <- as.numeric(sub("^[\\[(]", "", sub(",.*$", "", lev)))
+  expect_false(is.unsorted(lo))
 })
 
 test_that(".drop_excluded removes by name and renormalises", {
@@ -468,4 +505,51 @@ test_that("repair_time is silent -- the counts are the report", {
 test_that("repair_time refuses a mismatched length", {
   expect_error(repair_time(1:3, id, recruiter_id, data = rdscascade1000),
                "time has 3 element")
+})
+
+# ---- time must be a temporal type ------------------------------------------
+#
+# A character time sorts lexicographically ("10" before "2") and a factor
+# sorts by level code; both silently reorder the sample, so both are refused
+# at every entry point that takes a time.
+
+test_that("character time is refused everywhere", {
+  d <- rdscascade1000
+  d$time <- as.character(d$time)
+  expect_error(rds_estimate(hiv, data = d, population_size = 1000),
+               "sort lexicographically")
+  expect_error(rds_validate_tree(id, recruiter_id, time, data = d),
+               "must be numeric or a date/time")
+  expect_error(repair_time(time, id, recruiter_id, data = d),
+               "must be numeric or a date/time")
+  expect_error(hcg_exact(hiv, data = d, time = time, population_size = 1000),
+               "must be numeric or a date/time")
+  expect_error(rds_convergence_plot(hiv, data = d, population_size = 1000),
+               "must be numeric or a date/time")
+})
+
+test_that("factor time is refused, naming the class", {
+  d <- rdscascade1000
+  d$time <- factor(d$time)
+  expect_error(rds_estimate(hiv, data = d, population_size = 1000), "factor")
+})
+
+test_that("numeric, integer, Date and POSIXct times all pass", {
+  d <- rdscascade1000                     # time ships as a Date
+  ref <- rds_estimate(hiv, data = d, population_size = 1000)$estimate
+  # The same ordering expressed as numeric, integer, and timestamps.
+  tm <- as.numeric(d$time)
+  d_num <- d; d_num$time <- tm
+  expect_identical(rds_estimate(hiv, data = d_num,
+                                population_size = 1000)$estimate, ref)
+  d_int <- d; d_int$time <- as.integer(tm)
+  expect_identical(rds_estimate(hiv, data = d_int,
+                                population_size = 1000)$estimate, ref)
+  d_ct <- d; d_ct$time <- as.POSIXct("2020-01-01", tz = "UTC") + tm
+  expect_identical(rds_estimate(hiv, data = d_ct,
+                                population_size = 1000)$estimate, ref)
+})
+
+test_that("the missing-time branch is unaffected (no time, small fraction)", {
+  expect_silent(rds_estimate(hiv, data = rdscascade1000["time" != names(rdscascade1000)]))
 })

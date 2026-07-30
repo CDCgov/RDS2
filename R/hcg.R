@@ -21,7 +21,7 @@
 #' Homophily configuration graph (HCG) estimator
 #'
 #' Dispatches between the finite-population estimator [hcg_exact()] and its
-#' small-sample-fraction closed form [hcg_small_fraction()].
+#' small-sample-fraction limit [hcg_small_fraction()].
 #'
 #' @param outcome The trait of interest. Resolved against `data` when given.
 #' @param id,recruiter_id,degree Per-subject columns. Required, but resolved

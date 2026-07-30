@@ -1,0 +1,224 @@
+---
+title: "Data cleaning and diagnostics"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Data cleaning and diagnostics}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
+                      fig.height = 4.5, dpi = 96)
+set.seed(1)
+```
+
+This vignette follows the order in which an analyst meets the problems: fix
+the degrees, fix the times, fix broken recruitment linkages -- and then,
+with the data sound, ask what the design cost and whether the sample
+converged.
+
+```{r}
+library(RDS2)
+data(rdscascade5000)
+d <- rdscascade5000
+```
+
+# Fixing degrees
+
+The reported network size drives every weight, and it arrives with three
+kinds of problems.
+
+**Missing.** A missing degree is imputed with the median degree of the
+subject's outcome group, with a warning saying how many:
+
+```{r}
+d_deg <- d
+d_deg$degree[c(3, 10, 40)] <- NA
+invisible(rds_estimate(hiv, data = d_deg, population_size = 5000))
+```
+
+Set `impute_degree = FALSE` to make a missing degree an error instead.
+
+**Zero.** A degree of zero is not treated as missing, because it is not:
+someone who was recruited has at least one network member, so a recorded
+zero is a contradiction -- usually a network-size question that did not
+count recruiters.
+
+```{r, error = TRUE}
+d_deg$degree[7] <- 0
+rds_estimate(hiv, data = d_deg, population_size = 5000)
+```
+
+The suggested repair, `condition_degree()`, floors each reported degree at
+the degree visible in the tree itself (recruits, plus a recruiter for
+non-seeds), and counts what it changed:
+
+```{r}
+d_deg$degree <- condition_degree(degree, id, recruiter_id, data = d_deg)
+attr(d_deg$degree, "n_raised")
+```
+
+**Implausibly large.** Self-reported network sizes are heaped and
+exaggerated at the top: answers like 400 or 2000 to "how many people do you
+know who..." are not measurements on the same scale as the rest of the
+sample. A wild degree collapses its own subject's weight toward zero and
+distorts the fitted degree distribution around everyone else's. The usual
+practice is a ceiling -- 100 is a common choice:
+
+```{r}
+d_big <- d
+d_big$degree[sample(500, 3)] <- c(400, 950, 2000)
+
+rds_estimate(hiv, data = d_big, population_size = 5000)$fit$mean_degree
+d_big$degree <- pmin(d_big$degree, 100)
+rds_estimate(hiv, data = d_big, population_size = 5000)$fit$mean_degree
+```
+
+Three wild values out of 500 moved both groups' fitted mean degrees; the
+cap largely undoes it. Where to put the ceiling is a judgment about the
+questionnaire, not a statistical constant -- look at the upper tail of your
+own degrees before choosing one.
+
+# Fixing times
+
+The finite-population estimators read the sample as a sequence, so they
+need a `time`: numeric, `Date`, or `POSIXct`. A character or factor time is
+refused rather than coerced -- characters sort lexicographically ("10"
+before "2"), which would silently reorder the sample. Wave is never
+substituted for a missing time.
+
+Two kinds of time trouble arise, and both are repairable from the tree.
+Missing values are filled in three passes: a subject whose recruiter has a
+time inherits it; a subject who recruited others takes the earliest of
+their recruits' times; anyone still missing takes the median of the
+observed times. A subject recorded as interviewed *before* their recruiter
+is moved forward to the recruiter's time.
+
+`rds_estimate()` applies both repairs itself and warns.
+`rds_validate_tree()` names the offending rows, and `repair_time()` returns
+the repaired vector with counts, so the changes can be inspected before
+estimating:
+
+```{r}
+d_tm <- d
+d_tm$time[c(5, 20)] <- NA
+kid <- which(d_tm$recruiter_id != "seed")[1]
+d_tm$time[kid] <- d_tm$time[match(d_tm$recruiter_id[kid], d_tm$id)] - 100
+
+fixed <- repair_time(time, id, recruiter_id, data = d_tm)
+c(imputed = attr(fixed, "n_imputed"), moved = attr(fixed, "n_repaired"))
+```
+
+# Fixing recruitment linkages
+
+A recruitment linkage goes missing when coupon data is corrupted or a
+coupon number is mis-entered: the subject's `recruiter_id` no longer
+matches anyone, and by the seed convention -- a seed is a subject whose
+recruiter matches nobody -- they silently become a seed. The signature is a
+dataset with more seeds than the study actually ran.
+
+The diagnostic is to count the trees and compare against outside knowledge.
+This study ran 10 seeds; corrupt four linkages and the data claims 14:
+
+```{r}
+d_cut <- d
+lost <- sample(which(d$recruiter_id != "seed"), 4)
+d_cut$recruiter_id[lost] <- "lost-coupon"
+
+sort(table(seed = rds_seed_id(id, recruiter_id, data = d_cut)),
+     decreasing = TRUE)
+```
+
+The extra "seeds" are the severed subjects, each carrying whatever subtree
+hung below them. Real seed ids are known from the study records, so the
+spurious ones can be listed directly --
+
+```{r}
+true_seeds <- unique(rds_seed_id(id, recruiter_id, data = d))
+setdiff(rds_seed_id(id, recruiter_id, data = d_cut), true_seeds)
+```
+
+-- and the repair is not statistical: take the list back to the study
+manager and the coupon logs and restore the linkages. Plotting the tree
+(`rds_tree_plot()`) helps here too; severed subtrees show up as extra
+top-level chains.
+
+Two related points. `rds_validate_tree()` cannot catch this -- an unmatched
+`recruiter_id` *is* the seed convention -- so the seed count against study
+records is the only check. And if you know a linkage is lost, do not
+record the recruiter as `NA`: the package refuses `NA` recruiters
+precisely because a missing linkage is an absence of information, not a
+statement that the subject was a seed.
+
+# What the design costs
+
+With the data sound, the next question is what the recruitment design did
+to the sample. Two forces act on it. **Differential activity** --
+groups differing in network size -- biases the unweighted mean, and the
+weights undo it. **Homophily** -- recruiting people like yourself -- costs
+precision, and nothing undoes it.
+
+Both diagnostics work for any number of groups. The cascade state has
+five:
+
+```{r}
+rds_differential_activity(degree, cascade, data = d)
+rds_homophily(cascade, data = d)
+```
+
+With more than two groups `lambda2` is no longer the assortativity: it is
+the subdominant eigenvalue of the mixing table -- the slowest-mixing
+direction through the group structure -- and the `deff >=` floor is
+computed from it.
+
+The `deff >=` line above is a floor: it counts only the autocorrelation
+along chains, and it is available without replicates -- before the study
+runs, even, if a mixing table can be guessed at. The full design effect,
+and the one to report, comes from the bootstrap:
+
+```{r}
+est <- rds_estimate(hiv, data = d, population_size = 5000)
+rds_bootstrap(est, n_samples = 150)$deff
+```
+
+# Did the sample converge?
+
+RDS estimates start wherever the seeds put them and drift toward the
+population value as recruitment washes the seed composition out. The
+convergence plot refits the estimator on growing prefixes of the sample,
+in recruitment order:
+
+```{r}
+rds_convergence_plot(hiv, data = d, population_size = 5000)
+```
+
+Read it for the tail, not the path. The early sample is dominated by the
+seeds and their first waves, so wide swings on the left are expected; what
+matters is whether the estimate settles before the sample runs out. A
+trajectory still trending at the right edge means recruitment had not yet
+forgotten the seeds, and the point estimate inherits that drift.
+
+Convergence of the pooled estimate can hide disagreement underneath: two
+communities with different prevalence, each recruiting mostly within
+itself, produce chains that settle to different values. The bottleneck
+plot runs the same sweep separately along each seed's chain:
+
+```{r}
+rds_bottleneck_plot(hiv, data = d, population_size = 5000)
+```
+
+Chains that converge to about the same value are evidence the sample mixed
+across whatever structure the population has. Chains that plateau apart
+mean each is stuck in its own region of the network -- a bottleneck -- and
+no reweighting can recover what the sample never crossed. Chains shorter
+than `min_chain` (default 25) are dropped from the plot; a sweep over a
+handful of subjects is noise.
+
+## Where next
+
+- **`vignette("getting-started")`** -- the full walkthrough on one dataset.
+- **`vignette("estimators")`** -- HCG, successive sampling, Volz-Heckathorn,
+  and the bootstrap in detail.
+- **`vignette("variance")`** -- replicate weights for the **survey** package,
+  and pooling across multiple sites.

@@ -116,11 +116,6 @@ print.summary.rds_fit <- function(x, ...) {
   if (!is.null(x$mean_degree)) {
     cat("\nMean degree by group:\n"); print(round(x$mean_degree, 2))
   }
-  if (!is.null(x$deff_weights)) {
-    cat(sprintf("\nUnequal-weighting design effect: %.2f  (effective n = %.0f)\n",
-                x$deff_weights, x$n_eff))
-    cat("  Weighting component only; run rds_bootstrap() for a full design effect.\n")
-  }
   invisible(x)
 }
 

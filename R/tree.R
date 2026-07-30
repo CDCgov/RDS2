@@ -21,9 +21,10 @@
 #' seed, and self-recruitment creates a zero-length cycle.
 #'
 #' @param id,recruiter_id Subject and recruiter identifiers.
-#' @param time Optional recruitment time. Resolved from a `time` column of
-#'   `data` when not supplied. Given one, this also checks that no subject was
-#'   interviewed before the recruiter who enrolled them.
+#' @param time Optional recruitment time: numeric, `Date`, or `POSIXct`.
+#'   Resolved from a `time` column of `data` when not supplied. Given one,
+#'   this also checks that no subject was interviewed before the recruiter
+#'   who enrolled them.
 #' @param data Optional data frame the variables are resolved against.
 #' @return Invisibly `TRUE`; called for its errors.
 #' @details
@@ -99,10 +100,26 @@ rds_validate_tree <- function(id, recruiter_id, time, data = NULL) {
   invisible(TRUE)
 }
 
+# Recruitment time must be a type whose sort order is temporal. A character
+# time sorts lexicographically -- "10" before "2" -- which silently reorders
+# the sample, and a factor sorts by level codes; both are rejected rather
+# than coerced, because whether "3/4/2021" is March or April is not this
+# package's guess to make.
+.check_time_class <- function(time, arg = "time") {
+  if (is.null(time)) return(invisible(NULL))
+  if (is.numeric(time) || inherits(time, c("Date", "POSIXt", "difftime"))) {
+    return(invisible(time))
+  }
+  stop(sprintf(
+    "`%s` is %s; it must be numeric or a date/time (Date, POSIXct, difftime). Character times sort lexicographically (\"10\" before \"2\") and factors sort by level code, either of which silently reorders the sample. Convert it yourself -- as.numeric(), as.Date(), or as.POSIXct() with the right format.",
+    arg, class(time)[1]), call. = FALSE)
+}
+
 # Recruitment time must not run backwards down a chain. Missing times are not
 # an error here -- they are imputed from the tree, with a warning, when an
 # estimator needs them.
 .validate_time <- function(ids, rids, time) {
+  .check_time_class(time)
   if (length(time) != length(ids)) {
     stop(sprintf("time has %d element(s) but id has %d", length(time),
                  length(ids)), call. = FALSE)
@@ -242,6 +259,7 @@ repair_time <- function(time, id, recruiter_id, data = NULL) {
   time <- .getvar(enquo(time), data, "time")
   id <- .getvar(enquo(id), data, "id")
   recruiter_id <- .getvar(enquo(recruiter_id), data, "recruiter_id")
+  .check_time_class(time)
   .validate_tree(id, recruiter_id)
   if (length(time) != length(id)) {
     stop(sprintf("time has %d element(s) but id has %d", length(time),

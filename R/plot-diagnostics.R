@@ -112,6 +112,7 @@
     stop(sprintf("%s() requires `time`. The x axis is elapsed recruitment, and falling back to wave would silently plot a different quantity -- topological depth -- against the same axis label. If the rows are already in recruitment order, say so with time = seq_along(id).",
                  fn), call. = FALSE)
   }
+  .check_time_class(time)
   invisible(TRUE)
 }
 

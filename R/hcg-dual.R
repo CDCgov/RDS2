@@ -680,7 +680,7 @@ hcg_small_fraction <- function(outcome,
 #' degree MLE (block B) with the transition MLE (block A) until the group
 #' mean degrees stabilize; block B runs first so block A always sees a
 #' depletion-aware mean degree. When the sampling fraction is small this
-#' reduces to the closed-form
+#' reduces to
 #' `hcg_small_fraction`, which the function delegates to. Inputs must
 #' be in recruitment order (order by recruitment time, then wave, before
 #' calling). Seeds are detected as subjects whose recruiter id is not among
@@ -764,6 +764,7 @@ hcg_exact <- function(outcome,
          call. = FALSE)
   }
   time <- .getvar(enquo(time), data, "time")
+  .check_time_class(time)
   .assert_recruitment_order(time, subject_id, recruiter_id, "hcg_exact()")
 
   stopifnot(

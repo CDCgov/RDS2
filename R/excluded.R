@@ -46,11 +46,19 @@
   factor(x, levels = c(lev, .rds_excluded))
 }
 
-# Alphabetise observed levels, reserved level last. Display only -- nothing
-# may depend on its position.
-.sort_levels <- function(f) {
+# Keep the observed levels in their declared order, reserved level last.
+#
+# The order is NOT alphabetised: a factor's level order is information (a
+# cascade runs HIV- -> undiagnosed -> ... -> suppressed), and it carries
+# through to every reported estimate. .mint_excluded() preserves it for
+# factors and sorts unique values for characters, which have no declared
+# order; .cut_excluded() produces bins in numeric order, which alphabetising
+# would scramble ("[13,86]" sorts before "[6,13)"). This helper only enforces
+# the one invariant output relies on: the reserved level, when present, sits
+# last. Everything downstream matches levels by NAME, never by position.
+.excluded_last <- function(f) {
   lev <- levels(f)
-  obs <- sort(lev[lev != .rds_excluded])
+  obs <- lev[lev != .rds_excluded]
   factor(f, levels = if (.rds_excluded %in% lev) c(obs, .rds_excluded) else obs)
 }
 
@@ -102,7 +110,7 @@
     outcome[mask] <- NA
     outcome
   } else {
-    .sort_levels(.mint_excluded(factor(outcome), mask))
+    .excluded_last(.mint_excluded(factor(outcome), mask))
   }
 }
 

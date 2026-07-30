@@ -29,7 +29,9 @@ to get proportions instead.}
 \item{id, recruiter_id, degree}{Per-subject columns. Required, but resolved
 from a same-named column of \code{data} when not supplied.}
 
-\item{time}{Recruitment time, resolved from a \code{time} column of \code{data} when
+\item{time}{Recruitment time: numeric, \code{Date}, or \code{POSIXct} (character
+and factor are refused rather than coerced, since their sort order is
+not temporal). Resolved from a \code{time} column of \code{data} when
 not supplied. \strong{Required whenever the finite-population estimator will
 run} -- that one reads the sample as a sequence, and wave is never
 substituted for a missing time (see Details). Not needed when
@@ -45,7 +47,7 @@ configuration graph model; \code{"ss"} is the successive-sampling
 See Details for how the two families and their limits fit together.}
 
 \item{population_size}{Population size N. \code{NULL} selects the estimator's
-small-fraction limit: the closed-form HCG for \code{method = "hcg"},
+small-fraction limit: the small-fraction HCG for \code{method = "hcg"},
 Volz-Heckathorn for \code{method = "ss"}.}
 
 \item{small_fraction}{Force the small-fraction limit while still recording
@@ -124,7 +126,7 @@ that way.
 limit, selected the same way.} \code{method} picks the family;
 \code{population_size} / \code{small_fraction} pick the regime within it:\tabular{lll}{
     \tab finite population \tab small-fraction limit \cr
-   \code{method = "hcg"} \tab finite-population HCG \tab closed-form HCG \cr
+   \code{method = "hcg"} \tab finite-population HCG \tab small-fraction HCG \cr
    \code{method = "ss"} \tab Gile's successive sampling \tab Volz-Heckathorn \cr
 }
 

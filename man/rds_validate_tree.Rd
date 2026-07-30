@@ -9,9 +9,10 @@ rds_validate_tree(id, recruiter_id, time, data = NULL)
 \arguments{
 \item{id, recruiter_id}{Subject and recruiter identifiers.}
 
-\item{time}{Optional recruitment time. Resolved from a \code{time} column of
-\code{data} when not supplied. Given one, this also checks that no subject was
-interviewed before the recruiter who enrolled them.}
+\item{time}{Optional recruitment time: numeric, \code{Date}, or \code{POSIXct}.
+Resolved from a \code{time} column of \code{data} when not supplied. Given one,
+this also checks that no subject was interviewed before the recruiter
+who enrolled them.}
 
 \item{data}{Optional data frame the variables are resolved against.}
 }

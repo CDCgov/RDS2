@@ -72,7 +72,7 @@ Estimates HCG prevalence by alternating the per-group successive-sampling
 degree MLE (block B) with the transition MLE (block A) until the group
 mean degrees stabilize; block B runs first so block A always sees a
 depletion-aware mean degree. When the sampling fraction is small this
-reduces to the closed-form
+reduces to
 \code{hcg_small_fraction}, which the function delegates to. Inputs must
 be in recruitment order (order by recruitment time, then wave, before
 calling). Seeds are detected as subjects whose recruiter id is not among

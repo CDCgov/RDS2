@@ -46,7 +46,7 @@
 #'   -- certified for refit accuracy and noticeably faster than the point
 #'   fit's 128. Pass `128` for refits configured identically to the point
 #'   fit. Errors on estimators with no quadrature to configure (the
-#'   small-fraction closed form, Volz-Heckathorn).
+#'   small-fraction HCG, Volz-Heckathorn).
 #' @param ... Passed to [hcg_replicates()]; internal and testing options only,
 #'   validated against a known set.
 #' @return The estimate object, with `$se`, `$ci`, `$deff`, `$n_samples` and
@@ -78,10 +78,8 @@
 #' contributing, and times the finite-population correction `1 - n/N` when a
 #' `population_size` is known.
 #'
-#' The package reports three design effects and this is the one to quote. The
-#' `deff_lower` from [rds_homophily()] covers chain mixing only; the
-#' unequal-weighting figure from `summary()` on a *fit* covers the weights
-#' only.
+#' This is the design effect to quote; the `deff_lower` from
+#' [rds_homophily()] covers chain mixing only and is a floor on this one.
 #'
 #' The replicates hold the observed recruitment tree fixed and, by default,
 #' hold the seeds at their observed groups. Both are real sources of variance

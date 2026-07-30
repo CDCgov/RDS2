@@ -456,9 +456,8 @@ you to a different generator behind your back.
 
 - **`vignette("estimators")`** — HCG, successive sampling, Volz–Heckathorn, and
   when the finite-population correction matters.
-- **`vignette("diagnostics")`** — convergence and bottleneck plots, homophily:
-  is this sample trustworthy in the first place?
-- **`vignette("messy-data")`** — missing data, continuous outcomes, `subset`,
-  and recruitment time in depth.
+- **`vignette("diagnostics")`** — is the sample trustworthy, and what the
+  package does with missing data, continuous outcomes, `subset`, and
+  recruitment time.
 - **`vignette("variance")`** — replicate weights for the **survey** package,
   and pooling across multiple sites.

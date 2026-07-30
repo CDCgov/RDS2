@@ -12,7 +12,9 @@
 #'   to get proportions instead.
 #' @param id,recruiter_id,degree Per-subject columns. Required, but resolved
 #'   from a same-named column of `data` when not supplied.
-#' @param time Recruitment time, resolved from a `time` column of `data` when
+#' @param time Recruitment time: numeric, `Date`, or `POSIXct` (character
+#'   and factor are refused rather than coerced, since their sort order is
+#'   not temporal). Resolved from a `time` column of `data` when
 #'   not supplied. **Required whenever the finite-population estimator will
 #'   run** -- that one reads the sample as a sequence, and wave is never
 #'   substituted for a missing time (see Details). Not needed when
@@ -25,7 +27,7 @@
 #'   (Gile) estimator, whose small-fraction limit is Volz-Heckathorn.
 #'   See Details for how the two families and their limits fit together.
 #' @param population_size Population size N. `NULL` selects the estimator's
-#'   small-fraction limit: the closed-form HCG for `method = "hcg"`,
+#'   small-fraction limit: the small-fraction HCG for `method = "hcg"`,
 #'   Volz-Heckathorn for `method = "ss"`.
 #' @param small_fraction Force the small-fraction limit while still recording
 #'   a known `population_size` (used by the bootstrap generator and the
@@ -91,7 +93,7 @@
 #'
 #' | | finite population | small-fraction limit |
 #' |---|---|---|
-#' | `method = "hcg"` | finite-population HCG | closed-form HCG |
+#' | `method = "hcg"` | finite-population HCG | small-fraction HCG |
 #' | `method = "ss"`  | Gile's successive sampling | Volz-Heckathorn |
 #'
 #' Volz-Heckathorn is not a separate estimator: the successive-sampling fixed

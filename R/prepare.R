@@ -216,7 +216,7 @@
   } else {
     group <- .mint_excluded(factor(outcome), mask)
   }
-  group <- .sort_levels(group)
+  group <- .excluded_last(group)
 
   # Groups used for FITTING may pool the rare ones; `group` stays as reported.
   pool <- .pool_rare_groups(group, limit = transition_rare_group_count_limit,
@@ -304,6 +304,7 @@
       stop(sprintf("time has %d element(s) but there are %d subjects",
                    length(time), n), call. = FALSE)
     }
+    .check_time_class(time)
     time <- .impute_time(time, id, recruiter_id, wave)
     time_source <- "supplied"
     ord <- if (sort) .rds_order(time, wave, id) else seq_len(n)

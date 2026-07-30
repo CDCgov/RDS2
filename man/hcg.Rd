@@ -58,7 +58,7 @@ An \code{rds_fit}.
 }
 \description{
 Dispatches between the finite-population estimator \code{\link[=hcg_exact]{hcg_exact()}} and its
-small-sample-fraction closed form \code{\link[=hcg_small_fraction]{hcg_small_fraction()}}.
+small-sample-fraction limit \code{\link[=hcg_small_fraction]{hcg_small_fraction()}}.
 }
 \examples{
 data(rdsmadrona)
