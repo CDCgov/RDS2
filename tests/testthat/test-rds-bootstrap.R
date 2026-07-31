@@ -180,7 +180,10 @@ test_that("there is no user-facing choice of generating model", {
   # Deliberate: generating under a variable other than the estimand does not
   # measure the estimand's variance more precisely, it measures a different
   # quantity. hcg_replicates() is the escape hatch for methods work.
-  expect_false("generator" %in% names(formals(rds_bootstrap.rds_estimate)))
+  # getS3method(), not the bare name: the method is not exported, so the bare
+  # name resolves only when the namespace happens to be attached.
+  expect_false("generator" %in%
+                 names(formals(getS3method("rds_bootstrap", "rds_estimate"))))
   expect_false("generator" %in% names(formals(rds_replicate_weights)))
   expect_error(rds_bootstrap(bs_est(), n_samples = 2, generator = bs_est()$fit),
                "unrecognized argument")
