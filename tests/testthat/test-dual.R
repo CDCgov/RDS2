@@ -273,13 +273,14 @@ one_group <- data.frame(
   net.size = sample_safe(rep(2:7, 5), 30),
   grp = factor(rep("a", 30))
 )
-# The reduction property is per-engine: the default (selfconsistent) engine
-# must reduce to the direct ss_fixed_point fit, and the mle engine to the
-# direct ss_degree_mle fit (engines legitimately differ from each other:
-# the SC engine treats all members as the sample, per gile.ss.weights).
+# The reduction property: at m = 1 the dual must reduce to a direct
+# ss_fixed_point fit. Block B excludes seed degrees (a seed is not a
+# successive-sampling draw), so the direct comparison is against the NON-SEED
+# degrees, not all of them.
 dual_t14 <- hcg_exact(outcome = one_group$grp, id = one_group$id, recruiter_id = one_group$recruiter.id, degree = one_group$net.size, time = seq_along(one_group$id), population_size = 300)
+t14_is_seed <- !(one_group$recruiter.id %in% one_group$id)
 direct_t14_sc <- ss_fixed_point(
-  degrees = one_group$net.size, population_size = 300
+  degrees = one_group$net.size[!t14_is_seed], population_size = 300
 )
 check("T14 m=1: dual (selfconsistent) equals direct ss_fixed_point",
       abs(dual_t14$mean_degree[["a"]] - direct_t14_sc$mean_degree) < 1e-6,

@@ -858,7 +858,7 @@ hcg_exact <- function(outcome,
   updatable <- row_flow > 0 &
     vapply(
       groups,
-      function(g) any(!is_seed & outcome == g),
+      function(g) any(outcome == g),
       logical(1)
     )
 
@@ -931,10 +931,29 @@ hcg_exact <- function(outcome,
       if (!updatable[g]) {
         next
       }
-      in_group <- outcome == groups[g]
-      target_size <- max(group_size[g], sampled_size[g])
-      # All group members are the sample (matching RDS::gile.ss.weights);
-      # the estimating equation has no seed-exclusion concept. Warm-start
+      # Seeds are excluded from the degree fit, matching hcg_small_fraction(),
+      # which takes the harmonic mean over non-seeds only. A seed is not a
+      # successive-sampling draw: under a probability seed design it is not
+      # degree biased at all, so feeding seed degrees to an estimating equation
+      # that assumes degree-biased selection drags the fitted degree
+      # distribution toward them. Measured at 8% low on heavy-tailed degrees
+      # under SRS seeds at n/N = 0.02, propagating one-for-one into every
+      # weight. RDS::gile.ss.weights has no seed-exclusion concept and this
+      # deliberately departs from it.
+      #
+      # The size the fixed point is told about drops to match: it is handed
+      # non-seed degrees, so it must be told the non-seed count, or it solves
+      # for a sample larger than the one it can see.
+      in_group <- !is_seed & outcome == groups[g]
+      # A group whose only members are seeds would otherwise hand the fixed
+      # point an empty degree vector. Fall back to the group's own members --
+      # for a single seed that is just its degree, which is the only degree
+      # information the group has.
+      if (!any(in_group)) {
+        in_group <- outcome == groups[g]
+      }
+      target_size <- max(group_size[g], sum(in_group))
+      # Warm-start
       # each pass from the previous outer iteration's fitted counts (the
       # classes are identical across passes; only the target size moves,
       # and ss_fixed_point rescales the start to the new size) -- the

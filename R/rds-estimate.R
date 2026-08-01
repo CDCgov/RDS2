@@ -445,6 +445,26 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # skip computing them. `weights = FALSE` is a statement about what the
   # RESULT carries, not a request to do less work -- measured at 128 and 64
   # nodes it is not faster, and the fit keeps its own copy either way.
+  # `seed_weights` is a per-subject vector that rides in through `...`, so it is
+  # the one input `prep` has not already reordered. Reorder it here or it is
+  # paired with the wrong subjects: every other column is now in recruitment
+  # order and this one is still in the caller's.
+  #
+  # The NA-pattern check in normalize_seed_weights() catches a permutation that
+  # moves weights off the seed rows, so the loud cases error. A permutation
+  # WITHIN the seed block passes that check and is silently wrong, which is the
+  # ordinary case of a frame handed over sorted by id rather than by time: it
+  # moved a two-group prevalence by 0.04 with no error and no warning.
+  if (!is.null(hcg_args$seed_weights)) {
+    sw <- hcg_args$seed_weights
+    if (length(sw) != prep$n) {
+      stop(sprintf(
+        "`seed_weights` must have one entry per subject (%d), not %d.",
+        prep$n, length(sw)), call. = FALSE)
+    }
+    hcg_args$seed_weights <- sw[prep$order]
+  }
+
   fit <- do.call(hcg, c(list(
     outcome = prep$outcome, id = prep$id, recruiter_id = prep$recruiter_id,
     degree = prep$degree, time = prep$time,

@@ -162,3 +162,70 @@ test_that("differential activity shifts who recruits", {
   }
   expect_gt(frac(tilt), frac(flat))
 })
+
+test_that("seed_weights follow the recruitment-order sort", {
+  # seed_weights rides in through rds_estimate()'s `...`, so it is the one
+  # input the preparation layer does not reorder for itself. If it is not
+  # reordered alongside the data, the weights pair with the wrong subjects.
+  # A permutation that moves weights off the seed rows errors, but one WITHIN
+  # the seed block passes every check and used to shift a two-group prevalence
+  # by 0.04 with no error and no warning.
+  set.seed(9)
+  gs <- c(2400L, 1600L)
+  grp <- rep(c("g1", "g2"), gs)
+  deg <- unlist(lapply(1:2, function(k) rpois(gs[k], c(10, 5)[k]) + 1L))
+  pop <- rds_population(generate_hcg(grp, deg, lambda = 0.6))
+  d <- sample_rds(pop, n = 360, n_seeds = 60, seed_design = "pps")
+  expect_gt(sd(d$seed_weight, na.rm = TRUE), 0)   # unequal, so order matters
+
+  fit1 <- function(x) as.numeric(coef(rds_estimate(
+    outcome, id, recruiter_id, degree, time, data = x, method = "hcg",
+    population_size = 4000, transition_combine_rare_groups = FALSE,
+    seed_weights = x$seed_weight)))
+
+  ref <- fit1(d)
+
+  # seeds permuted among themselves: same rows, same NA pattern, same block
+  is_seed <- d$recruiter_id == "seed"
+  d_id <- d
+  d_id[is_seed, ] <- d[is_seed, ][order(as.integer(d$id[is_seed])), ]
+  expect_identical(is.na(d_id$seed_weight), is.na(d$seed_weight))
+  expect_equal(fit1(d_id), ref)
+
+  # and the fully shuffled frame
+  set.seed(2)
+  expect_equal(fit1(d[sample(nrow(d)), ]), ref)
+
+  # a wrong-length vector is refused rather than recycled
+  expect_error(
+    rds_estimate(outcome, id, recruiter_id, degree, time, data = d,
+                 method = "hcg", population_size = 4000,
+                 seed_weights = d$seed_weight[1:10]),
+    "one entry per subject")
+})
+
+test_that("block B excludes seed degrees, and a seeds-only group falls back", {
+  # A seed is not a successive-sampling draw, so its degree does not belong in
+  # the degree fit. hcg_small_fraction() has always excluded them; the
+  # finite-population path now matches.
+  d <- data.frame(
+    id = as.character(1:12),
+    recruiter_id = c("seed", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+                     "seed", "11"),
+    degree = c(6, 4, 5, 3, 7, 4, 6, 5, 4, 6, 9, 5),
+    outcome = factor(c(rep("a", 10), "b", "a")),
+    time = 1:12, stringsAsFactors = FALSE)
+
+  f <- suppressWarnings(hcg(outcome, id, recruiter_id, degree, time, data = d,
+                            population_size = 200))
+  # group b is a single seed: excluding it would leave an empty degree vector,
+  # so the fit falls back to the group's own members, which is just that seed.
+  expect_equal(unname(f$mean_degree[["b"]]), 9)
+
+  # group a's fit must not see the degree of its seed (id 1, degree 6)
+  a_all <- d$degree[d$outcome == "a"]
+  a_nonseed <- d$degree[d$outcome == "a" & d$recruiter_id != "seed"]
+  expect_lt(length(a_nonseed), length(a_all))
+  expect_false(isTRUE(all.equal(unname(f$mean_degree[["a"]]),
+                                mean(a_all), tolerance = 1e-8)))
+})
