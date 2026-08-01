@@ -713,7 +713,7 @@ hcg_small_fraction <- function(outcome,
 #'   by-product of fitting.
 #' @param verbose If `TRUE`, report block-alternation progress.
 #' @param nodes Quadrature nodes passed to the block-B degree fit;
-#'   `NULL` uses its default.
+#'   nodes is adaptively doubled after max_iterations / 2 iterations.
 #' @param seed_weights Optional design weights for randomly selected seeds
 #'   (see `hcg_small_fraction` for the contract and warnings).
 #'   On the finite-population path the seed factor is added to block A's
@@ -742,7 +742,7 @@ hcg_exact <- function(outcome,
                       tol = 1e-4,
                       max_iterations = 100L,
                       verbose = FALSE,
-                      nodes = NULL,
+                      nodes = 128,
                       seed_weights = NULL,
                       weights = FALSE) {
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
@@ -960,6 +960,14 @@ hcg_exact <- function(outcome,
       # fixed point moves little between passes, so later passes converge
       # in a few iterations instead of restarting from VH.
       previous_fit <- degree_fits[[g]]
+      # Double the quadrature for the second half of the budget. A coarse
+      # kernel can hold the alternation in a period-2 cycle whose amplitude
+      # exceeds `tol`, so it never converges and burns the whole budget: at 64
+      # nodes a replicate oscillated between two y_hat phases 0.0016 apart,
+      # unchanged from iteration 49 to 1001. Refining once the fit is clearly
+      # not settling breaks the cycle and costs nothing on the ~92% of fits
+      # that converge in single-digit iterations.
+      fit_nodes <- nodes * ((iterations > max_iterations / 2) + 1)
       fit <- ss_fixed_point(
         degrees = degree[in_group],
         population_size = target_size,
@@ -968,7 +976,7 @@ hcg_exact <- function(outcome,
         } else {
           NULL
         },
-        nodes = nodes
+        nodes = fit_nodes
       )
       degree_fits[[g]] <- fit
       if (is.finite(fit$mean_degree)) {

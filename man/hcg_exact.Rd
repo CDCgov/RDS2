@@ -15,7 +15,7 @@ hcg_exact(
   tol = 1e-04,
   max_iterations = 100L,
   verbose = FALSE,
-  nodes = NULL,
+  nodes = 128,
   seed_weights = NULL,
   weights = FALSE
 )
@@ -49,7 +49,7 @@ prevalence estimate \code{y_hat} between successive outer iterations.}
 \item{verbose}{If \code{TRUE}, report block-alternation progress.}
 
 \item{nodes}{Quadrature nodes passed to the block-B degree fit;
-\code{NULL} uses its default.}
+nodes is adaptively doubled after max_iterations / 2 iterations.}
 
 \item{seed_weights}{Optional design weights for randomly selected seeds
 (see \code{hcg_small_fraction} for the contract and warnings).
