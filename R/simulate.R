@@ -470,7 +470,33 @@ sample_rds <- function(population, n, n_seeds = 10, coupons = 3,
   is_seed <- rid[k] == -1L
   seed_weight <- rep(NA_real_, nfill)
   if (seed_design %in% c("srs", "pps")) {
-    w <- 1 / base_w[sid[k][is_seed]]
+    drawn <- sid[k][is_seed]
+    w <- if (seed_design == "srs") {
+      # Equal probability, so the design weights are equal and Kish
+      # normalization sends them all to 1.
+      rep(1, length(drawn))
+    } else {
+      # Seeds are drawn one at a time WITHOUT replacement with probability
+      # proportional to degree, which is successive sampling. The inclusion
+      # probability is therefore NOT proportional to degree: that holds only
+      # for the first draw, and the high-degree units deplete as seeds
+      # accumulate. Using 1/d as the weight is a first-draw approximation that
+      # is fine while the seeds are a negligible share of the population and
+      # degrades as that share grows.
+      #
+      # ss_inclusion_weights() computes the exact quantity, so use it. Its
+      # $weights are 1/inclusion, evaluated per element of sample_degree.
+      pool <- which(base_w > 0)
+      tb <- table(base_w[pool])
+      if (length(drawn) < length(pool) && length(tb) > 0) {
+        ss_inclusion_weights(base_w[drawn],
+                             as.numeric(names(tb)), as.numeric(tb),
+                             n = length(drawn))$weights
+      } else {
+        # Degenerate: a census of the pool, where every inclusion is 1.
+        rep(1, length(drawn))
+      }
+    }
     # Kish normalization: the weights total the effective sample size, which is
     # what the estimator's seed likelihood expects.
     seed_weight[is_seed] <- w * sum(w) / sum(w^2)
