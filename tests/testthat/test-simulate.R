@@ -75,7 +75,7 @@ test_that("seed designs behave as documented", {
   w <- srs$seed_weight[!is.na(srs$seed_weight)]
   expect_equal(sum(w), length(w), tolerance = 1e-8)
   # unequal PPS weights give a smaller effective size
-  pps <- sample_rds(pop, n = 300, n_seeds = 30, seed_design = "pps")
+  pps <- sample_rds(pop, n = 300, n_seeds = 30, seed_design = "ppd")
   wp <- pps$seed_weight[!is.na(pps$seed_weight)]
   expect_lt(sum(wp), length(wp))
 })
@@ -175,7 +175,7 @@ test_that("seed_weights follow the recruitment-order sort", {
   grp <- rep(c("g1", "g2"), gs)
   deg <- unlist(lapply(1:2, function(k) rpois(gs[k], c(10, 5)[k]) + 1L))
   pop <- rds_population(generate_hcg(grp, deg, lambda = 0.6))
-  d <- sample_rds(pop, n = 360, n_seeds = 60, seed_design = "pps")
+  d <- sample_rds(pop, n = 360, n_seeds = 60, seed_design = "ppd")
   expect_gt(sd(d$seed_weight, na.rm = TRUE), 0)   # unequal, so order matters
 
   fit1 <- function(x) as.numeric(coef(rds_estimate(

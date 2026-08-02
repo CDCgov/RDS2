@@ -347,7 +347,8 @@ test_that("a supplied ss fit still refuses fixed-point options, via .estimate_ss
   # The branch check defers here rather than intercepting: this message names
   # where to set the option instead, which the generic one cannot.
   d <- rdscascade1000
-  f <- ss_fixed_point(d$degree, population_size = 1000)
+  f <- ss_fixed_point(d$degree, population_size = 1000,
+                      seeds = !(d$recruiter_id %in% d$id))
   expect_error(
     suppressWarnings(rds_estimate(hiv, data = d, method = "ss",
                                   population_size = 1000, fit = f,

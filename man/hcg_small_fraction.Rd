@@ -12,6 +12,7 @@ hcg_small_fraction(
   data = NULL,
   population_size = NULL,
   seed_weights = NULL,
+  seed_design = NULL,
   weights = FALSE
 )
 }
@@ -37,9 +38,14 @@ weight at every seed position and NA at every non-seed position.
 Supplying weights asserts the seeds are a probability sample from the
 target population -- a strictly stronger design assumption, NOT a free
 improvement; convenience-chosen seeds must use the default NULL, which
-preserves current behavior exactly. Weights should be normalized so
+preserves seed conditioning. Weights should be normalized so
 their sum is the seed sample's effective size (section 5.3); sums
 <= 1 or > n_seeds are warned about and Kish-rescaled.}
+
+\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"}. This
+estimator only stores it (as \code{seed_design_declared}) for
+\code{\link[=rds_weights]{rds_weights()}} and the bootstrap; the finite-population path is where
+it does real work. Meaningful only with \code{seed_weights}.}
 
 \item{weights}{If \code{TRUE}, compute per-subject sample weights and attach
 them to the fit. \code{FALSE} by default: weights are extra work, not a

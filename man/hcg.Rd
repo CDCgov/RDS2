@@ -46,7 +46,8 @@ scale rather than expressing them as shares of n.}
 \item{seed_weights}{Optional per-subject design weights for randomly
 selected seeds (\code{NA} off seeds).}
 
-\item{...}{Passed to the selected estimator.}
+\item{...}{Passed to the selected estimator (including \code{seed_design},
+the declared seed design; see \code{\link[=hcg_exact]{hcg_exact()}}).}
 
 \item{weights}{If \code{TRUE}, compute and attach per-subject sample weights.
 Off by default: weights are genuine extra work, not a by-product of

@@ -9,7 +9,7 @@
   seed_weights,
   data = NULL,
   population_size = NULL,
-  coverage = 1,
+  seed_design = NULL,
   ...
 )
 }
@@ -28,12 +28,14 @@ against. Absent, or lacking the named column, they resolve in the caller,
 which is the raw-vector call style.}
 
 \item{population_size}{Known N. NULL (default) gives the VH
-small-fraction limit, which needs no numeric N; a value switches the
-recruitment channel to the exact successive-sampling inclusion at
-the \code{ss_fixed_point} fit.}
+small-fraction limit, which needs no numeric N; a value hands the whole
+construction to \code{\link[=ss_fixed_point]{ss_fixed_point()}}'s joint dual-frame solver, which
+iterates the combined inclusion and the degree table to
+self-consistency.}
 
-\item{coverage}{Assumed frame coverage phi in (0, 1]; see
-\code{rds_weights} -- a sensitivity diagnostic, not a remedy.}
+\item{seed_design}{Declared seed design (\code{"srs"} or \code{"ppd"}), shaping the
+recruits' imputed seed channel; see \code{\link[=ss_fixed_point]{ss_fixed_point()}}. NULL (the
+default) assumes \code{"srs"}.}
 
 \item{...}{Unused.}
 }
@@ -42,7 +44,7 @@ List with \code{weights} (summing to N, or n when N is absent),
 the N-scaled channel components \code{pi_recruit} and \code{pi_seed_channel},
 \code{is_seed}, \code{seed_mass_share} (fraction of total weight mass on the
 seed stratum), \code{mean_degree} (the VH harmonic estimate, or the SS
-fit's), \code{method}, and \code{coverage}.
+fit's), and \code{method}. Full frame coverage (N_frame = N) is assumed.
 }
 \description{
 Sample weights for SS/VH estimators with design-weighted random seeds

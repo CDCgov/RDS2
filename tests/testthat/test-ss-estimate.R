@@ -8,7 +8,12 @@
 
 data(rdsmadrona, package = "RDS2")
 
-ss_fit <- ss_fixed_point(degree, data = rdsmadrona, population_size = 3000)
+# Seeds are conditioned on throughout (SEED_CONDITIONING_PLAN2.md): a fit
+# handed to rds_estimate() must have been built with `seeds`, and the VH
+# comparisons below condition the same way.
+madrona_seeds <- !(rdsmadrona$recruiter_id %in% rdsmadrona$id)
+ss_fit <- ss_fixed_point(degree, data = rdsmadrona, population_size = 3000,
+                         seeds = madrona_seeds)
 
 # ---- the estimate itself ---------------------------------------------------
 
@@ -248,7 +253,8 @@ test_that(".prepare_outcome enforces the too-few-observations guards", {
 
 test_that("population_size = NULL gives exactly the VH estimate", {
   vh <- rds_estimate(method = "ss", factor(disease), data = rdsmadrona)
-  by_hand <- wtd_mean(factor(rdsmadrona$disease), vh_weights(rdsmadrona$degree))
+  by_hand <- wtd_mean(factor(rdsmadrona$disease),
+                      vh_weights(rdsmadrona$degree, seeds = madrona_seeds))
   expect_equal(vh$estimate, by_hand)
   expect_equal(vh$recipe$weights, "vh")
   expect_null(vh$population_size)
@@ -256,10 +262,16 @@ test_that("population_size = NULL gives exactly the VH estimate", {
 
 test_that("VH weights are the inverse-degree weights, on the sample scale", {
   vh <- rds_estimate(method = "ss", factor(disease), data = rdsmadrona)
-  expect_equal(vh$weights, vh_weights(rdsmadrona$degree))
+  expect_equal(vh$weights,
+               vh_weights(rdsmadrona$degree, seeds = madrona_seeds))
   expect_equal(sum(vh$weights), nrow(rdsmadrona))
-  # proportional to 1/degree -- the defining property
-  expect_equal(sd(vh$weights * rdsmadrona$degree), 0, tolerance = 1e-12)
+  # proportional to 1/degree on the RECRUITS -- the defining property; the
+  # seeds are conditioned on and carry weight 0 on this (limit) scale.
+  rec <- !madrona_seeds
+  expect_equal(sd((vh$weights * rdsmadrona$degree)[rec]), 0,
+               tolerance = 1e-12)
+  expect_equal(vh$weights[madrona_seeds],
+               rep(0, sum(madrona_seeds)))
 })
 
 test_that("SS approaches VH as the sampling fraction goes to zero", {
@@ -298,7 +310,8 @@ test_that("print names the estimator that actually ran", {
 # ---- the fit is optional ---------------------------------------------------
 
 test_that("fitting internally matches passing the fit explicitly", {
-  f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                      seeds = madrona_seeds)
   a <- rds_estimate(method = "ss", factor(disease), data = rdsmadrona, population_size = 1000)
   b <- rds_estimate(method = "ss", factor(disease), data = rdsmadrona, fit = f)
   expect_equal(a$estimate, b$estimate)
@@ -323,7 +336,8 @@ test_that("a fit built on different degrees is refused, not silently preferred",
   # from the wrong weights -- the same class of silent error the row-alignment
   # check exists to catch.
   d2 <- rdsmadrona; d2$degree <- rev(d2$degree)
-  f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                      seeds = madrona_seeds)
   expect_error(rds_estimate(method = "ss", factor(d2$disease), degree = d2$degree,
                            id = d2$id, recruiter_id = d2$recruiter_id,
                            fit = f),

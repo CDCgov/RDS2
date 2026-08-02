@@ -36,11 +36,6 @@
 #'
 #' @param x The fitted model.
 #' @param ... Unused.
-#' @param coverage The assumed frame coverage phi = N_frame / N in
-#'   (0, 1]; 1 (full coverage) by default. Lowering it scales the seeds' TLS
-#'   inclusion up by 1/phi, which shrinks the seed stratum's weight share.
-#'   Treat a sweep over it as a sensitivity check: frame-coverage bias also
-#'   enters through the fitted `y_hat`, which the weights cannot repair.
 #' @return List with `weights` (calibrated so group totals are
 #'   `N * y_hat[k]`, or `n * y_hat[k]` shares when the fit has no
 #'   population size), the channel components `pi_recruit` and
@@ -56,13 +51,11 @@
 #' sum(w$weights)                        # calibrated to N
 #' tapply(w$weights, fit$data$outcome, sum)   # group mass = N * y_hat
 #' @export
-rds_weights.rds_fit <- function(x, coverage = 1, ...) {
+rds_weights.rds_fit <- function(x, ...) {
   fit <- x
   stopifnot(
     is.list(fit),
-    all(c("y_hat", "mean_degree") %in% names(fit)),
-    is.numeric(coverage), length(coverage) == 1,
-    coverage > 0, coverage <= 1
+    all(c("y_hat", "mean_degree") %in% names(fit))
   )
   if (is.null(fit$data)) {
     stop("fit carries no $data (an older fit?); refit with the current ",
@@ -96,48 +89,6 @@ rds_weights.rds_fit <- function(x, coverage = 1, ...) {
     "pps"
   }
 
-  # Recruitment channel, on the N-scaled relative form b_i = N * pi_R_i:
-  # PPS: b_i = n_Bk * d_i / (y_hat_k * dbar_k) (the VH-limit successive-
-  # sampling inclusion, SEED_WEIGHTS.md section 6.4 Decision 1b). SS: the
-  # exact class inclusion at the fitted group population, times N.
-  pi_recruit_scaled <- numeric(n)
-  for (g in seq_len(n_groups)) {
-    members <- which(group_index == g)
-    if (!length(members)) next
-    if (y_hat[g] <= 0 || mean_degree[g] <= 0) {
-      pi_recruit_scaled[members] <- 0
-      next
-    }
-    if (method == "ss") {
-      df <- fit$degree_fits[[g]]
-      if (!is.null(df) && !is.null(df$degree_value) &&
-          all(degree[members] %in% df$degree_value) &&
-          n_recruit_by_group[g] > 0) {
-        # SEED-DEPLETED pool (b'): the true process draws recruits from
-        # the population minus the (observed, conditioned-on) seeds, so
-        # subtract the seeds' class occupancy from the fitted table
-        # before the SS inclusion. With b' in hand the cross-form
-        # combination a + (1 - a) b' below is the exact structure at the
-        # exact level (measured in
-        # studies/random_seed/weights_out/study_cross_term.R).
-        counts <- as.numeric(df$population_count)
-        seed_members <- members[is_seed[members]]
-        if (length(seed_members)) {
-          seed_tab <- table(factor(degree[seed_members],
-                                   levels = df$degree_value))
-          counts <- pmax(counts - as.numeric(seed_tab), 1e-9)
-        }
-        incl <- ss_inclusion_weights(degree[members], df$degree_value, counts,
-                           n = n_recruit_by_group[g])
-        pi_recruit_scaled[members] <- population_size / incl$weights
-        next
-      }
-    }
-    pi_recruit_scaled[members] <- n_recruit_by_group[g] * degree[members] /
-      (y_hat[g] * mean_degree[g])
-  }
-
-  # Seed channel, from the fit's stored normalized seed weights.
   seed_weights <- fit$seed_weights
   seeded <- !is.null(seed_weights)
   if (seeded) {
@@ -147,19 +98,67 @@ rds_weights.rds_fit <- function(x, coverage = 1, ...) {
       stop("fit$seed_weights does not align with the data's seed pattern",
            call. = FALSE)
     }
+  }
+
+  # Channels. Finite fits: block B ran the joint solver per group, and its
+  # per-subject channels are ON the fit (degree_fits[[g]]$pi_recruit / $pi_T,
+  # aligned to the group's members in row order) -- they are read, not
+  # re-derived, so the fit and the weights cannot disagree. The support
+  # covers every observed degree by construction, so the historical
+  # falls-back-to-PPS support guard is gone. Small-fraction fits (no
+  # degree_fits): the closed-form N-scaled limits, which are the solver's
+  # N -> Inf limit (tested in test-seed-conditioning.R).
+  pi_recruit_scaled <- numeric(n)
+  pi_seed_scaled <- numeric(n)
+  solver_backed <- rep(FALSE, n)
+  for (g in seq_len(n_groups)) {
+    members <- which(group_index == g)
+    if (!length(members)) next
+    df <- if (method == "ss") fit$degree_fits[[g]] else NULL
+    if (!is.null(df) && !is.null(df$pi_recruit) &&
+        length(df$pi_recruit) == length(members)) {
+      pi_recruit_scaled[members] <- population_size * df$pi_recruit
+      pi_seed_scaled[members] <- population_size * df$pi_T
+      solver_backed[members] <- TRUE
+      next
+    }
+    if (y_hat[g] <= 0 || mean_degree[g] <= 0) {
+      pi_recruit_scaled[members] <- 0
+      next
+    }
+    # The VH-limit closed form b_i = n_Bk * d_i / (y_hat_k * dbar_k)
+    # (SEED_WEIGHTS.md section 6.4 Decision 1b).
+    pi_recruit_scaled[members] <- n_recruit_by_group[g] * degree[members] /
+      (y_hat[g] * mean_degree[g])
+  }
+
+  # Seed channel for rows the solver did not cover. Full frame coverage
+  # (N_frame = N) is assumed throughout; the coverage knob and its
+  # sensitivity sweep were removed 2026-08-02 (the post-hoc rescale of
+  # stored channels was only a first-order approximation to a coverage
+  # refit, and no study used coverage != 1).
+  n_seeds <- sum(is_seed)
+  if (seeded) {
     w_raw <- as.numeric(seed_weights[is_seed])
-    n_seeds <- sum(is_seed)
     # TLS channel, N-scaled: a_s = N * pi_T_s. Hajek: w_tilde expands to
-    # coverage * N, so N * pi_T_s = N / w_tilde_s = sum(w) / (coverage *
-    # w_s). Recruits: the tier-2 population-average imputation
-    # N * pi_T = n_seeds (exact in aggregate under full coverage;
-    # independent of `coverage`, whose action is on the seeds' own
-    # channel).
-    pi_seed_scaled <- numeric(n)
-    pi_seed_scaled[is_seed] <- sum(w_raw) / (coverage * w_raw)
-    pi_seed_scaled[!is_seed] <- n_seeds
+    # N, so N * pi_T_s = N / w_tilde_s = sum(w) / w_s. Recruits: the flat
+    # aggregate imputation N * pi_T = n_seeds (exact in aggregate).
+    hand <- !solver_backed
+    pi_seed_scaled[hand & is_seed] <-
+      (sum(w_raw) / as.numeric(seed_weights))[hand & is_seed]
+    pi_seed_scaled[hand & !is_seed] <- n_seeds
   } else {
-    pi_seed_scaled <- numeric(n)
+    # Conditioning (E1): a seed was drawn with certainty and a non-seed was
+    # not a seed with certainty, so pi_T is 1 on seeds and 0 elsewhere --
+    # OVERWRITING any stored channel. The overwrite matters when a caller
+    # strips seed_weights off a seeded fit (the "ignore the design"
+    # comparator): the stored per-group channels still carry the seeded
+    # solve's imputation, and mixing those with the conditioning statement
+    # would be a silent hybrid of two constructions.
+    pi_seed_scaled[] <- 0
+    if (!is.null(population_size)) {
+      pi_seed_scaled[is_seed] <- population_size
+    }
   }
 
   # Combine. With N: true probabilities incl. the multiplicity cross term.
@@ -174,6 +173,11 @@ rds_weights.rds_fit <- function(x, coverage = 1, ...) {
     combined <- pi_seed_scaled + pi_recruit_scaled
   }
   weights <- ifelse(combined > 0, 1 / combined, 0)
+  # Small-fraction unseeded: the N -> Inf limit of the certainty-unit weight
+  # is 0 (a self-representing unit's share of the total vanishes).
+  if (!seeded && is.null(population_size)) {
+    weights[is_seed] <- 0
+  }
 
   # Per-group calibration: group weight mass = N * y_hat[k] (or n shares).
   total_mass <- if (is.null(population_size)) n else population_size
@@ -193,13 +197,24 @@ rds_weights.rds_fit <- function(x, coverage = 1, ...) {
   }, numeric(1))
   names(seed_mass_share) <- groups
 
+  # Which construction produced each group's channels: "solver" means read
+  # off block B's joint fit, "closed_form" the VH-limit fallback. The old
+  # scalar `method` claimed the SS path for the whole fit even when a group
+  # had silently fallen back, which is how the 5.1 fit bias hid.
+  channel_source <- vapply(seq_len(n_groups), function(g) {
+    members <- group_index == g
+    if (!any(members)) return(NA_character_)
+    if (all(solver_backed[members])) "solver" else "closed_form"
+  }, character(1))
+  names(channel_source) <- groups
+
   list(
     weights = weights,
     pi_recruit = pi_recruit_scaled,
     pi_seed_channel = pi_seed_scaled,
     is_seed = is_seed,
     seed_mass_share = seed_mass_share,
-    method = method,
-    coverage = coverage
+    channel_source = channel_source,
+    method = method
   )
 }

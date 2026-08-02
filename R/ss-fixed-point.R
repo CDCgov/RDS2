@@ -51,6 +51,33 @@
 #'   the same sample at a nearby population size — the block-B outer loop of
 #'   `hcg_exact` is the intended caller). Rescaled to sum to
 #'   `population_size`. Default: the VH (inverse-degree) shape.
+#' @param seeds Optional logical vector, one entry per element of `degrees`,
+#'   marking which rows are seeds. Seeds are not successive-sampling draws:
+#'   with `seeds` given, the estimating equation runs on the recruit tallies
+#'   at `sum(!seeds)` draws from the seed-depleted pool, and the seeds enter
+#'   the fitted table exactly (their observed occupancy is added back, so
+#'   `population_count` can never fall below the observed combined
+#'   seed + recruit degree distribution). `NULL` (the default) reproduces the
+#'   historical behaviour, which treats every row as a draw.
+#' @param seed_weights Optional design weights for the seeds: a vector of
+#'   length `length(degrees)`, positive on seed rows and `NA` elsewhere.
+#'   Supplying them switches the solver to the joint dual-frame estimating
+#'   equation: every unit's inclusion is
+#'   \eqn{\pi = \pi_T + (1-\pi_T)\pi_R'}, the seed channel from the design
+#'   weights (Hajek-scaled) and the recruitment channel from the depleted
+#'   pool, iterated to self-consistency. Omitted, seeds are conditioned on
+#'   (\eqn{\pi_T \in \{0,1\}}), which is the same formula at its boundary.
+#' @param seed_design Declared seed design, `"srs"` or `"ppd"` (probability
+#'   proportional to degree), used to shape the recruits' imputed seed
+#'   channel. `NULL` (the default) assumes `"srs"`: the flat aggregate
+#'   imputation is exactly the srs form. Declare `"ppd"` for degree-biased
+#'   seed designs, where the flat shape misallocates the channel once seeds
+#'   are a material share of the sample.
+#' @param seed_rate Optional scalar overriding the imputed seed-channel rate,
+#'   for callers (block B) whose group is a slice of a larger design: the
+#'   flat probability under `"srs"`/undeclared, or the per-degree rate
+#'   \eqn{n_s/(N\bar d)} under `"ppd"`. Default: computed from this call's
+#'   own sample.
 #'
 #' @details Admissibility is enforced by clipping: every iterate satisfies
 #'   \eqn{K_d \ge n_d} (a class's population count can never be below its
@@ -63,33 +90,57 @@
 #' @return A list:
 #'   \item{degree_value, population_count}{the fitted degree classes and
 #'     (real-valued) population counts, summing to \code{population_size},
-#'     with every class at or above its sample count (\eqn{K_d \ge n_d}).}
-#'   \item{mean_degree}{total fitted edge-ends / N.}
-#'   \item{inclusion}{per-class \emph{model} inclusion probabilities
-#'     \eqn{\pi_d(K)} from \code{ss_inclusion_normal} at the fitted K —
-#'     the successive-sampling model's description of the design (use for
-#'     simulation or SEs). On floor classes this stays below the effective
-#'     inclusion probability \eqn{n_d/K_d = 1}; the ratio
-#'     \eqn{(K_d/n_d)\,\pi_d} is 1 on interior classes and > 1 exactly
-#'     where admissibility binds.}
-#'   \item{weights}{per input unit, the representation weight
-#'     \eqn{K_{d_i}/n_{d_i}} — coherent with \code{population_count} by
-#'     construction (Hajek-weighting the sample reproduces
-#'     \code{mean_degree} exactly). At an interior fixed point this equals
-#'     \code{1/inclusion} (the expected-sample-size identity
-#'     \eqn{\sum_d K_d \pi_d(K) = n} forces the Hajek normalizer to 1);
-#'     the two differ only on floor classes, where the representation
-#'     weight is 1 (a fully-enumerated class weights as a census).}
+#'     with every class at or above its sample count (\eqn{K_d \ge n_d}).
+#'     With \code{seeds}, \code{population_count = K' + S}: the pool fit
+#'     plus the seeds' observed occupancy, added exactly, so the table can
+#'     never fall below the observed combined seed + recruit distribution.}
+#'   \item{seed_count}{with \code{seeds} only: the observed seed tally per
+#'     class (\code{S} above). \code{population_count - seed_count} is the
+#'     fitted pool.}
+#'   \item{mean_degree}{total fitted edge-ends / N. With \code{seeds} this
+#'     is the edge-end identity \eqn{(\sum_d d K'_d + \sum_{seeds} d_i)/N}:
+#'     the seeds contribute their known degrees to the numerator and
+#'     themselves to the denominator.}
+#'   \item{inclusion}{per-class inclusion probabilities. WITHOUT
+#'     \code{seeds}: \eqn{\pi_d(K)} at the fitted K, the successive-sampling
+#'     model's description of the design. WITH \code{seeds}: the RECRUIT
+#'     channel \eqn{\pi'_R} per class, evaluated on the depleted pool at
+#'     \code{sum(!seeds)} draws. In neither case is this a unit's combined
+#'     inclusion — for that use the per-subject \code{pi}. Do not build
+#'     weights from this field.}
+#'   \item{pi, pi_T, pi_recruit}{with \code{seeds} only, per input unit:
+#'     the combined inclusion \eqn{\pi = \pi_T + (1-\pi_T)\pi'_R} and its
+#'     two channels. Unseeded (conditioning), \code{pi_T} is 1 on seeds and
+#'     0 elsewhere, so \code{pi} is exactly 1 on seeds; a seed's
+#'     \code{pi_recruit} is its add-one-back recruitment channel (the pool
+#'     with its own unit restored). [rds_weights()] reads these off HCG
+#'     fits rather than re-deriving anything.}
+#'   \item{weights}{per input unit. Without \code{seeds}: the representation
+#'     weight \eqn{K_{d_i}/n_{d_i}}, coherent with \code{population_count}
+#'     by construction. With \code{seeds}, unseeded: the pool representation
+#'     weight \eqn{K'_{d_i}/n^B_{d_i}} on recruits and exactly 1 on seeds
+#'     (a conditioned seed is a certainty unit and represents itself), total
+#'     \code{population_size}. With \code{seed_weights}: \eqn{1/\pi},
+#'     Hajek-scaled to \code{population_size}. Exception: a degenerate fit
+#'     with no recruits has no pool to carry the remaining mass, so the
+#'     unseeded weights are 1 per seed and total \eqn{m}, not N (flagged by
+#'     \code{recipe$degenerate}).}
 #'   \item{iterations, converged, residual, damping}{iteration diagnostics.}
-#'   \item{calibration}{sum(K * pi) / n; ~1 up to quadrature error by the
+#'   \item{calibration}{sum(K * pi) / n (with \code{seeds}: pool counts,
+#'     recruit draws); ~1 up to quadrature error by the
 #'     expected-sample-size identity (holds for any K, clipped or not) —
 #'     a check on the inclusion-probability computation, not on the fit.}
 #'   \item{n_at_floor}{number of classes clipped to their sample-count
-#'     floor; nonzero only near census.}
-#'   \item{degrees, population_size, recipe}{the inputs and settings this fit
-#'     was produced under. `rds_estimate(method = "ss")` reads them, so that bootstrapping
+#'     floor (with \code{seeds}: pool classes at their recruit-count
+#'     floor); nonzero only near census.}
+#'   \item{seeds, degrees, population_size, recipe}{the inputs and settings
+#'     this fit was produced under; \code{recipe} records
+#'     \code{seeds_aware}, \code{seeds_conditioned}, \code{seeded},
+#'     \code{n_seeds} and \code{seed_design}.
+#'     `rds_estimate(method = "ss")` reads them, so that bootstrapping
 #'     refits the same estimator on each replicate rather than a
-#'     default-configured one.}
+#'     default-configured one, and refuses a supplied fit that is not
+#'     seeds-aware.}
 #' @examples
 #' data(rdsmadrona)
 #' fit <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
@@ -101,6 +152,10 @@ ss_fixed_point <- function(degrees,
                            data = NULL,
                            population_size,
                            inclusion = c("normal", "exact"),
+                           seeds = NULL,
+                           seed_weights = NULL,
+                           seed_design = NULL,
+                           seed_rate = NULL,
                            tol = 1e-4,
                            max_iterations = 2000L,
                            damping = 0.5,
@@ -129,18 +184,41 @@ ss_fixed_point <- function(degrees,
     stop("population_size is smaller than the number sampled")
   }
   N <- as.numeric(population_size)
-  cls <- sort(unique(degrees))
-  nd <- as.numeric(table(factor(degrees, levels = cls)))
+
+  if (is.null(seeds) && !is.null(seed_weights)) {
+    stop("seed_weights was supplied without `seeds`: the solver cannot know ",
+         "which rows the weights belong to.", call. = FALSE)
+  }
 
   # The call's own settings, carried on the fit. The method = "ss" branch of
   # rds_estimate() reads them so
   # that bootstrapping refits the SAME estimator on each replicate rather than
   # a default-configured one; `degrees` is kept because the HCG generator that
   # drives that bootstrap needs the degree vector and the SS fit is the only
-  # thing that saw it.
+  # thing that saw it. `seeds_aware` records whether the fit conditioned on a
+  # seed set at all: .estimate_ss refuses a supplied fit that did not, since
+  # weighting seeded data with an unconditioned fit is the pre-conditioning
+  # estimator under a current name.
   recipe <- list(kind = "ss", population_size = N, inclusion = inclusion,
                  tol = tol, max_iterations = max_iterations,
-                 damping = damping, nodes = nodes_arg)
+                 damping = damping, nodes = nodes_arg,
+                 seeds_aware = !is.null(seeds),
+                 seeds_conditioned = !is.null(seeds) && is.null(seed_weights),
+                 seeded = !is.null(seed_weights),
+                 n_seeds = if (is.null(seeds)) NA_integer_ else
+                   as.integer(sum(seeds)),
+                 seed_design = seed_design)
+
+  if (!is.null(seeds)) {
+    return(.ss_fixed_point_seeded(
+      degrees = degrees, N = N, inclusion = inclusion, seeds = seeds,
+      seed_weights = seed_weights, seed_design = seed_design,
+      seed_rate = seed_rate, tol = tol,
+      max_iterations = max_iterations, damping = damping, start = start,
+      nodes = nodes, recipe = recipe))
+  }
+  cls <- sort(unique(degrees))
+  nd <- as.numeric(table(factor(degrees, levels = cls)))
 
   if (length(cls) == 1L) {
     # One class: the constraint determines everything.
@@ -233,6 +311,332 @@ ss_fixed_point <- function(degrees,
     damping = gamma,
     calibration = sum(K * pis) / n,
     n_at_floor = sum(K <= nd + 1e-6),
+    degrees = degrees,
+    population_size = N,
+    recipe = recipe
+  )
+}
+
+# The seeded / conditioned engine behind ss_fixed_point(seeds = ...).
+#
+# TRANSITIONAL STRUCTURE, not architecture: this deliberately duplicates the
+# unseeded solver rather than unifying with it, so that seeds = NULL stays
+# BIT-identical to the pre-conditioning solver while the studies are
+# re-baselined (the rollout gate in SEED_CONDITIONING_PLAN2.md section 10).
+# The cost is two implementations of the unseeded equation: seeds = NULL
+# runs the legacy body above, seeds = all-FALSE runs this engine at m = 0,
+# mathematically equal but not bit-identical (per-subject summation vs
+# vectorized class division). Once the studies are re-baselined, route
+# seeds = NULL through this engine and delete the legacy body -- see the
+# consolidation TODO in the plan. Do not grow the two bodies apart in the
+# meantime: a fix to one unseeded path almost certainly belongs in both.
+#
+# One estimating equation serves both regimes (SEED_CONDITIONING_PLAN2.md
+# section 1). Each sampled unit has combined inclusion
+#
+#   pi_i = pi_T_i + (1 - pi_T_i) * pi_Rprime_i                        (C1)
+#
+# and the table solves the self-consistent system
+#
+#   w_i = 1 / pi_i(K);  K_d = class sums of w, normalized;  K_d >= n_d  (C2)
+#
+# with n_d counting ALL sampled subjects, seeds included, so no iterate can
+# fall below the observed combined seed + recruit degree distribution.
+# pi_Rprime is evaluated on the pool K' = K - S (S = observed seed occupancy),
+# so the depletion lives inside the loop.
+#
+# Regimes differ only in pi_T. Unseeded, conditioning is the boundary case:
+# a seed was drawn with certainty (pi_T = 1, a pinned unit contributing
+# exactly S_d and weight 1) and a non-seed was not a seed with certainty
+# (pi_T = 0), which collapses (C2) to K = S + (recruit Hajek-HT of the
+# pool) -- the table form. Seeded, pi_T in (0,1) comes from the design
+# weights and every unit is Hajek-rescaled together.
+#
+# A seed's own pi_Rprime is evaluated with its unit added back (the pool
+# with +1 at seed-occupied classes, one shared second kernel call): the pool
+# does not contain it, but conditional on not having been drawn as a seed it
+# would be. Sharing one call across seed classes over-counts a seed's
+# competitors by the OTHER seed-occupied classes' +1s, ~0.07% worst case
+# (SEED_CONDITIONING_PLAN.md 4.3a); exactness would need one call per class.
+.ss_fixed_point_seeded <- function(degrees, N, inclusion, seeds, seed_weights,
+                                   seed_design, seed_rate, tol,
+                                   max_iterations, damping, start, nodes,
+                                   recipe) {
+  n <- length(degrees)
+  if (!is.logical(seeds) || length(seeds) != n || anyNA(seeds)) {
+    stop("`seeds` must be a logical vector with one entry per degree and no NAs",
+         call. = FALSE)
+  }
+  seeded <- !is.null(seed_weights)
+  if (seeded) {
+    if (length(seed_weights) != n ||
+        any(is.na(seed_weights[seeds])) ||
+        any(!is.na(seed_weights[!seeds]))) {
+      stop("`seed_weights` must have one entry per degree: a positive weight ",
+           "on every seed row and NA on every non-seed row", call. = FALSE)
+    }
+    w_raw <- as.numeric(seed_weights[seeds])
+    if (!all(is.finite(w_raw)) || any(w_raw <= 0)) {
+      stop("seed weights must be positive and finite", call. = FALSE)
+    }
+  }
+  if (!is.null(seed_design)) {
+    seed_design <- match.arg(seed_design, c("srs", "ppd"))
+    recipe$seed_design <- seed_design
+  }
+  m <- sum(seeds)
+  n_B <- n - m
+  # m = 0 is legitimate (a group whose members are all recruits, or a subset
+  # slice with no seeds): the pin set is empty, S = 0, and (C2) degrades to
+  # the historical estimating equation while still returning the per-subject
+  # channels. Only the SEEDED regime needs at least one seed, since the
+  # Hajek channel has nothing to scale by otherwise.
+  if (m == 0L && seeded) {
+    stop("seed_weights supplied but `seeds` marks no rows as seeds",
+         call. = FALSE)
+  }
+  # The seed design is assumed "srs" unless declared otherwise: the flat
+  # imputation below IS the srs form, so NULL and "srs" are the same
+  # computation. Deliberately no warning on the default (settled 2026-08-02):
+  # srs is the stated default assumption, not a fallback to apologize for.
+  # The shape matters under degree-biased designs once seeds are a material
+  # share of the SAMPLE (the population fraction cancels from the channel
+  # ratio (n_s/n_B)(dbar/d)); that is what declaring "ppd" is for.
+
+  cls <- sort(unique(degrees))
+  idx <- match(degrees, cls)
+  nd_all <- as.numeric(table(factor(degrees, levels = cls)))
+  S <- as.numeric(table(factor(degrees[seeds], levels = cls)))
+  nd_rec <- nd_all - S
+  is_seed_cls <- S > 0
+
+  # Seed channel. Seeds: Hajek under full frame coverage (assumed;
+  # the coverage knob was removed 2026-08-02), N * pi_T_s = sum(w_raw) / w_s.
+  # Non-seeds: the imputed rate;
+  # flat under "srs"/undeclared, degree-proportional under "ppd" (recomputed
+  # each pass at the current iterate's mean degree unless seed_rate pins it).
+  pi_T <- numeric(n)
+  if (seeded) {
+    pi_T[seeds] <- pmin(1, sum(w_raw) / (w_raw * N))
+  } else {
+    pi_T[seeds] <- 1
+  }
+  flat_rate <- if (!is.null(seed_rate)) seed_rate else m / N
+  pi_T_recruits <- function(dbar_iter) {
+    if (!seeded) return(numeric(n_B))
+    if (identical(seed_design, "ppd")) {
+      r <- if (!is.null(seed_rate)) seed_rate else m / (N * dbar_iter)
+      pmin(1, r * degrees[!seeds])
+    } else {
+      rep(pmin(1, flat_rate), n_B)
+    }
+  }
+
+  # Degenerate: no recruits, no estimating equation beyond its n_B -> 0
+  # limit. The seeds are the only degree information, and what is done with
+  # them follows the regime:
+  #
+  # SEEDED: with no recruits, pi = pi_T, so the limit of the joint HT step
+  # is the seeds' DESIGN-WEIGHTED (Hajek) table scaled to N. The raw tally
+  # would keep the seed design's size bias -- under ppd, hubs are
+  # oversampled and 1/pi_T is exactly what undoes it -- so mean_degree is
+  # the weighted mean sum(w d)/sum(w), not the arithmetic one.
+  #
+  # UNSEEDED (conditioning): no design model exists, so the only available
+  # assumption is that the unobserved N - m look like the seeds:
+  # K = S * (N/m), mean_degree the arithmetic seed mean (the
+  # single-seed-group rule: that seed's own degree). This is also the
+  # equal-weights special case of the seeded formula. Two contracts collide
+  # here and the resolution is deliberate: D1 (sum K = N) holds via the
+  # scaling; the WEIGHTS contract gives way, since E1 pins a conditioned
+  # seed at weight exactly 1 and there is no pool to carry the remaining
+  # N - m mass, so sum(weights) = m. recipe$degenerate flags it and the
+  # @return documents it.
+  if (n_B == 0L) {
+    recipe$degenerate <- TRUE
+    if (seeded) {
+      pi <- pmin(pmax(pi_T, 1e-12), 1)
+      w0 <- 1 / pi
+      H <- as.numeric(tapply(w0, factor(idx, levels = seq_along(cls)), sum,
+                             default = 0))
+      K <- N * H / sum(H)
+      w <- w0 * N / sum(w0)
+    } else {
+      K <- S * (N / m)
+      pi <- rep(1, n)
+      w <- rep(1, n)
+    }
+    return(list(
+      degree_value = cls, population_count = K, seed_count = S,
+      mean_degree = sum(cls * K) / N,
+      inclusion = stats::setNames(rep(0, length(cls)), as.character(cls)),
+      pi = pi, pi_T = pi_T, pi_recruit = numeric(n),
+      weights = w,
+      iterations = 0L, converged = TRUE, residual = 0,
+      damping = damping, calibration = NA_real_, n_at_floor = 0L,
+      seeds = seeds, degrees = degrees, population_size = N, recipe = recipe
+    ))
+  }
+
+  incl <- function(counts, ndraw) {
+    p <- switch(inclusion,
+      normal = ss_inclusion_normal(cls, as.numeric(counts), ndraw,
+                                   nodes = nodes),
+      exact  = ss_inclusion_exact(cls, as.integer(round(counts)), ndraw)
+    )
+    pmin(pmax(as.numeric(p), 0), 1)
+  }
+  # A seed's recruitment channel: the pool with ITS unit added back at the
+  # seed-occupied classes (see the header). Only consulted for seed rows.
+  incl_seed <- function(Kp) {
+    K2 <- Kp
+    K2[is_seed_cls] <- K2[is_seed_cls] + 1
+    incl(K2, n_B)
+  }
+
+  # Project a pool target onto {Kp : Kp_d >= nd_rec_d, sum Kp = N - m}.
+  clip_pool <- function(Ktar) {
+    total <- N - m
+    bound <- rep(FALSE, length(Ktar))
+    repeat {
+      free <- !bound
+      mass <- total - sum(nd_rec[bound])
+      K <- Ktar
+      K[bound] <- nd_rec[bound]
+      if (!any(free)) return(K)
+      free_mass <- sum(Ktar[free])
+      K[free] <- if (free_mass > 0) Ktar[free] * (mass / free_mass) else
+        mass * (nd_rec[free] + 1) / sum(nd_rec[free] + 1)
+      newly <- free & (K < nd_rec)
+      if (!any(newly)) return(K)
+      bound <- bound | newly
+    }
+  }
+
+  if (length(cls) == 1L) {
+    # One class: everything is determined by the counts. The pool holds
+    # N - m units and the recruits are n_B equal-probability draws from it;
+    # a seed's add-one-back pool holds N - m + 1.
+    Kp <- N - m
+    pi_R <- numeric(n)
+    pi_R[!seeds] <- n_B / Kp
+    pi_R[seeds] <- n_B / (Kp + 1)
+    pi_T_r <- pi_T
+    pi_T_r[!seeds] <- pi_T_recruits(cls)
+    pi <- pmin(pmax(pi_T_r + (1 - pi_T_r) * pi_R, 1e-12), 1)
+    if (!seeded) pi[seeds] <- 1
+    w <- if (seeded) { w0 <- 1 / pi; w0 * N / sum(w0) } else
+      ifelse(seeds, 1, Kp / n_B)
+    return(list(
+      degree_value = cls, population_count = N, seed_count = S,
+      mean_degree = cls,
+      inclusion = stats::setNames(n_B / Kp, as.character(cls)),
+      pi = pi, pi_T = pi_T_r, pi_recruit = pi_R,
+      weights = w,
+      iterations = 0L, converged = TRUE, residual = 0,
+      damping = damping, calibration = 1,
+      n_at_floor = as.integer(abs(Kp - n_B) < 1e-9),
+      seeds = seeds, degrees = degrees, population_size = N, recipe = recipe
+    ))
+  }
+
+  # State: the full table K = pool + S. Initialized from `start` (a previous
+  # pass's population_count; the support is stable across passes because it
+  # is every observed degree) or from the VH shape on the recruit tallies.
+  if (!is.null(start)) {
+    stopifnot(length(start) == length(cls), all(is.finite(start)),
+              all(start > 0))
+    Ks <- N * as.numeric(start) / sum(start)
+    Kp <- clip_pool(pmax(Ks - S, 0))
+  } else {
+    Kp <- clip_pool((N - m) * (nd_rec / cls) / sum(nd_rec / cls))
+  }
+  K <- Kp + S
+
+  gamma <- damping
+  resid <- Inf
+  iterations <- 0L
+  pis_pool <- NULL
+  for (it in seq_len(max_iterations)) {
+    iterations <- it
+    Kp <- pmax(K - S, 0)
+    pis_pool <- incl(Kp, n_B)
+    pi_R <- pis_pool[idx]
+    if (seeded) {
+      pis_sc <- incl_seed(Kp)
+      pi_R[seeds] <- pis_sc[idx[seeds]]
+    }
+    pi_T_full <- pi_T
+    pi_T_full[!seeds] <- pi_T_recruits(sum(cls * K) / N)
+    pi <- pmin(pmax(pi_T_full + (1 - pi_T_full) * pi_R, 1e-12), 1)
+    w <- 1 / pi
+    if (seeded) {
+      # Joint HT: every unit's weight, Hajek-normalized to N, floored at the
+      # full observed tallies (pool floors + exact S, so K_d >= n_d).
+      H <- as.numeric(tapply(w, factor(idx, levels = seq_along(cls)), sum,
+                             default = 0))
+      Ktar_pool <- clip_pool(pmax(N * H / sum(H) - S, 0))
+      Ktar <- Ktar_pool + S
+    } else {
+      # Conditioned: seeds are pinned (weight 1, contributing exactly S);
+      # the recruit HT is Hajek-scaled to the pool mass.
+      wr <- w[!seeds]
+      H <- as.numeric(tapply(wr, factor(idx[!seeds], levels = seq_along(cls)),
+                             sum, default = 0))
+      Ktar <- clip_pool((N - m) * H / sum(H)) + S
+    }
+    newres <- max(abs(Ktar - K))          # persons
+    if (newres < tol) { resid <- newres; break }
+    # Same adaptive damping as the unseeded solver; see the comment there.
+    gamma <- if (newres > resid) max(gamma * 0.7, 0.02) else min(gamma * 1.05, 1)
+    resid <- newres
+    K <- (1 - gamma) * K + gamma * Ktar
+  }
+
+  # Channels at the final table, for the outputs and for rds_weights, which
+  # reads them off the fit rather than re-deriving anything.
+  Kp <- pmax(K - S, 0)
+  pis_pool <- incl(Kp, n_B)
+  pis_sc <- incl_seed(Kp)
+  pi_R <- pis_pool[idx]
+  pi_R[seeds] <- pis_sc[idx[seeds]]
+  pi_T_full <- pi_T
+  pi_T_full[!seeds] <- pi_T_recruits(sum(cls * K) / N)
+  pi <- pmin(pmax(pi_T_full + (1 - pi_T_full) * pi_R, 1e-12), 1)
+  if (!seeded) pi[seeds] <- 1
+
+  weights <- if (seeded) {
+    w0 <- 1 / pi
+    w0 * N / sum(w0)
+  } else {
+    # Representation weights, coherent with population_count by construction
+    # (class sums reproduce K, so they total N exactly): a recruit stands for
+    # its share of the fitted pool, a conditioned seed stands for itself.
+    wr <- numeric(n)
+    wr[!seeds] <- (Kp / pmax(nd_rec, 1))[idx[!seeds]]
+    wr[seeds] <- 1
+    wr
+  }
+
+  list(
+    degree_value = cls,
+    population_count = K,
+    seed_count = S,
+    mean_degree = sum(cls * K) / N,
+    # The RECRUIT channel per class, at the fitted pool: pi_Rprime for a
+    # non-seed. A seed's recruitment channel is the per-subject `pi_recruit`
+    # (add-one-back); the combined inclusion is `pi`. This field is NOT the
+    # combined inclusion and must not be used as one.
+    inclusion = stats::setNames(pis_pool, as.character(cls)),
+    pi = pi, pi_T = pi_T_full, pi_recruit = pi_R,
+    weights = weights,
+    iterations = iterations,
+    converged = resid < tol,
+    residual = resid,
+    damping = gamma,
+    calibration = sum(Kp * pis_pool) / n_B,
+    n_at_floor = sum(Kp[nd_rec > 0] <= nd_rec[nd_rec > 0] + 1e-6),
+    seeds = seeds,
     degrees = degrees,
     population_size = N,
     recipe = recipe

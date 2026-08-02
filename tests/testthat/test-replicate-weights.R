@@ -115,7 +115,8 @@ test_that("the survey package reproduces the bootstrap standard error", {
 test_that("replicate weights follow the estimator, not a default one", {
   # An SS estimate's replicate weights must be SS weights. The two estimators
   # give visibly different weight distributions on the same data.
-  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                       seeds = !(rdsmadrona$recruiter_id %in% rdsmadrona$id))
   e <- rds_estimate(method = "ss", factor(disease), fit = ss, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
   set.seed(104); w_ss <- rds_replicate_weights(e, n_samples = 5)
@@ -129,7 +130,8 @@ test_that("an ss_estimate's columns land on the user's row order", {
   # mapped back through subject id rather than by position. A row-order bug
   # here would leave the sample weights and the replicate columns describing
   # different people.
-  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                       seeds = !(rdsmadrona$recruiter_id %in% rdsmadrona$id))
   e <- rds_estimate(method = "ss", factor(disease), fit = ss, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
   set.seed(105); w <- rds_replicate_weights(e, n_samples = 8)

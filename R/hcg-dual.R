@@ -519,9 +519,13 @@ hcg_transition_ml <- function(flow_start,
 #'   Supplying weights asserts the seeds are a probability sample from the
 #'   target population -- a strictly stronger design assumption, NOT a free
 #'   improvement; convenience-chosen seeds must use the default NULL, which
-#'   preserves current behavior exactly. Weights should be normalized so
+#'   preserves seed conditioning. Weights should be normalized so
 #'   their sum is the seed sample's effective size (section 5.3); sums
 #'   <= 1 or > n_seeds are warned about and Kish-rescaled.
+#' @param seed_design Declared seed design, `"srs"` or `"ppd"`. This
+#'   estimator only stores it (as `seed_design_declared`) for
+#'   [rds_weights()] and the bootstrap; the finite-population path is where
+#'   it does real work. Meaningful only with `seed_weights`.
 #' @param data Optional data frame that the variable arguments are resolved
 #'   against. Absent, or lacking the named column, they resolve in the caller,
 #'   which is the raw-vector call style.
@@ -554,7 +558,15 @@ hcg_small_fraction <- function(outcome,
                                data = NULL,
                                population_size = NULL,
                                seed_weights = NULL,
+                               seed_design = NULL,
                                weights = FALSE) {
+  if (!is.null(seed_design)) {
+    seed_design <- match.arg(seed_design, c("srs", "ppd"))
+  }
+  # The argument is captured before the local `seed_design <-
+  # normalize_seed_weights(...)` below shadows it (that local predates the
+  # argument and is renamed on the finite path only).
+  seed_design_arg <- seed_design
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights))
   outcome <- .getvar(enquo(outcome), data, "outcome")
@@ -670,6 +682,7 @@ hcg_small_fraction <- function(outcome,
     seed_weights_full[is_seed] <- seed_design$weights
     result$seed_weights <- seed_weights_full
   }
+  result$seed_design_declared <- seed_design_arg
   if (!is.null(population_size)) {
     group_size <- population_size * y_hat
     names(group_size) <- groups
@@ -717,9 +730,16 @@ hcg_small_fraction <- function(outcome,
 #' @param seed_weights Optional design weights for randomly selected seeds
 #'   (see `hcg_small_fraction` for the contract and warnings).
 #'   On the finite-population path the seed factor is added to block A's
-#'   Eq. (4) objective, and the seeded reversible
-#'   fixed point supplies block A's warm start; the return value gains
+#'   Eq. (4) objective, the seeded reversible
+#'   fixed point supplies block A's warm start, and block B's degree solver
+#'   runs the joint dual-frame estimating equation with the group's seed
+#'   weights; the return value gains
 #'   `seed_tally`, `seed_n_eff`, and `seed_chi_sq`.
+#' @param seed_design Declared seed design, `"srs"` or `"ppd"`; shapes the
+#'   recruits' imputed seed channel in block B's degree solver (see
+#'   [ss_fixed_point()]) and is stored on the fit as
+#'   `seed_design_declared` so [rds_weights()] and the bootstrap read the
+#'   same declaration. Meaningful only with `seed_weights`.
 #' @return List with `theta`, `y_hat` (prevalence), `mean_degree`,
 #'   `group_size`, the fitted `flow` matrix, per-group `degree_fits`, and
 #'   diagnostics.
@@ -744,10 +764,14 @@ hcg_exact <- function(outcome,
                       verbose = FALSE,
                       nodes = 128,
                       seed_weights = NULL,
+                      seed_design = NULL,
                       weights = FALSE) {
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights),
           time = missing(time))
+  if (!is.null(seed_design)) {
+    seed_design <- match.arg(seed_design, c("srs", "ppd"))
+  }
   outcome <- .getvar(enquo(outcome), data, "outcome")
   subject_id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data,
                         "id")
@@ -790,8 +814,14 @@ hcg_exact <- function(outcome,
   # hcg_transition_ml, and the seeded reversible fixed point supplies the
   # warm start (it opens a Hole B group's diagonal support, which the
   # Eq. (4) refit then keeps).
-  seed_design <- normalize_seed_weights(seed_weights, is_seed, outcome)
-  seed_tally <- if (is.null(seed_design)) NULL else seed_design$tally
+  seed_norm <- normalize_seed_weights(seed_weights, is_seed, outcome)
+  seed_tally <- if (is.null(seed_norm)) NULL else seed_norm$tally
+  # Per-subject normalized seed weights (NA off seeds), in the form block B's
+  # joint solver takes; only the relative structure matters there, so the
+  # Kish rescale inside normalize_seed_weights() is harmless.
+  sw_full <- rep(NA_real_, length(subject_id))
+  if (!is.null(seed_norm)) sw_full[is_seed] <- seed_norm$weights
+  n_seeds_total <- sum(is_seed)
 
   # Initial mean degrees: harmonic mean of non-seed degrees per group (the
   # paper's section 5.1 estimator, and the n/N -> 0 optimum of block B).
@@ -931,27 +961,23 @@ hcg_exact <- function(outcome,
       if (!updatable[g]) {
         next
       }
-      # Seeds are excluded from the degree fit, matching hcg_small_fraction(),
-      # which takes the harmonic mean over non-seeds only. A seed is not a
-      # successive-sampling draw: under a probability seed design it is not
-      # degree biased at all, so feeding seed degrees to an estimating equation
-      # that assumes degree-biased selection drags the fitted degree
-      # distribution toward them. Measured at 8% low on heavy-tailed degrees
-      # under SRS seeds at n/N = 0.02, propagating one-for-one into every
-      # weight. RDS::gile.ss.weights has no seed-exclusion concept and this
-      # deliberately departs from it.
+      # Seeds are CONDITIONED ON, not excluded (SEED_CONDITIONING_PLAN2.md).
+      # A seed is not a successive-sampling draw: under a probability seed
+      # design it is not degree biased, so feeding its degree to the
+      # estimating equation as a draw dragged the fitted distribution toward
+      # it (measured 8% low on heavy tails under SRS seeds at n/N = 0.02).
+      # But its degree is still a KNOWN population member's degree. The
+      # solver's `seeds` argument does both at once: the estimating equation
+      # runs on recruit tallies at n_B draws from the pool of
+      # target_size - m_g, and the seeds' observed occupancy is added back
+      # exactly, so K = K' + S and the support covers every observed degree.
       #
-      # The size the fixed point is told about drops to match: it is handed
-      # non-seed degrees, so it must be told the non-seed count, or it solves
-      # for a sample larger than the one it can see.
-      in_group <- !is_seed & outcome == groups[g]
-      # A group whose only members are seeds would otherwise hand the fixed
-      # point an empty degree vector. Fall back to the group's own members --
-      # for a single seed that is just its degree, which is the only degree
-      # information the group has.
-      if (!any(in_group)) {
-        in_group <- outcome == groups[g]
-      }
+      # The conditioning boundary, so nobody "fixes" an apparent
+      # inconsistency: a seed's OUTCOME feeds the transition counts and its
+      # DEGREE feeds the edge-end depletion above -- facts about the realized
+      # process, both stay. What a seed never does is enter the degree
+      # estimating equation as a draw, because it was not one.
+      in_group <- outcome == groups[g]
       target_size <- max(group_size[g], sum(in_group))
       # Warm-start
       # each pass from the previous outer iteration's fitted counts (the
@@ -969,9 +995,25 @@ hcg_exact <- function(outcome,
       # that converge in single-digit iterations.
       iter_frac <- iterations / max_iterations
       fit_nodes <- nodes * ((iter_frac > .333) + 1) * ((iter_frac > .666) + 1)* ((iter_frac > .9) + 1)
+      # The recruits' imputed seed channel is a GLOBAL rate (E2): the seed
+      # design draws from the whole population, so a group slice must not
+      # re-derive it from its own m_g. Flat n_s/N under srs/undeclared;
+      # per-degree n_s/(N dbar) under ppd, at the current outer iterate's
+      # overall mean degree.
+      seed_rate_g <- if (is.null(seed_norm)) NULL else {
+        if (identical(seed_design, "ppd")) {
+          n_seeds_total / (population_size * sum(y_hat * mean_degree))
+        } else {
+          n_seeds_total / population_size
+        }
+      }
       fit <- ss_fixed_point(
         degrees = degree[in_group],
         population_size = target_size,
+        seeds = is_seed[in_group],
+        seed_weights = if (!is.null(seed_norm)) sw_full[in_group] else NULL,
+        seed_design = seed_design,
+        seed_rate = seed_rate_g,
         start = if (!is.null(previous_fit)) {
           previous_fit$population_count
         } else {
@@ -982,15 +1024,22 @@ hcg_exact <- function(outcome,
       degree_fits[[g]] <- fit
       if (is.finite(fit$mean_degree)) {
         new_mean_degree[g] <- fit$mean_degree
-        # Feasibility floor (B-before-A lemma, HCG_REVERSIBLE_THETA.md
-        # section 6.7): block A needs the group's fitted edge-ends
-        # N_g * dbar_g to cover its sampled depletion. The retired NPMLE
-        # guaranteed this through K_d >= n_d; the Hajek fixed point can
-        # dip below on near-census groups, so restore it explicitly.
-        new_mean_degree[g] <- max(
-          new_mean_degree[g],
-          sampled_edge_mass[g] / target_size
-        )
+        # Feasibility (B-before-A lemma, HCG_REVERSIBLE_THETA.md section
+        # 6.7): block A needs the group's fitted edge-ends N_g * dbar_g to
+        # cover its sampled depletion. Under K = K' + S this holds BY
+        # CONSTRUCTION -- sum(d*S) is exactly the seeds' edge-ends and the
+        # clip K'_d >= n_d gives the recruits' -- so the old explicit floor
+        # is now an assertion: a violation means a solver bug, not a
+        # near-census fit.
+        floor_g <- sampled_edge_mass[g] / target_size
+        if (new_mean_degree[g] < floor_g - 1e-8) {
+          warning(sprintf(
+            paste0("group %s: fitted mean degree %.4f fell below the ",
+                   "sampled edge-end floor %.4f; this should be impossible ",
+                   "under seed conditioning and indicates a solver problem"),
+            groups[g], new_mean_degree[g], floor_g), call. = FALSE)
+          new_mean_degree[g] <- floor_g
+        }
       }
     }
     
@@ -1114,11 +1163,11 @@ hcg_exact <- function(outcome,
     final_dbar_change = change,
     final_y_hat_change = change_y_hat
   )
-  if (!is.null(seed_design)) {
-    seed_share <- seed_design$tally / sum(seed_design$tally)
+  if (!is.null(seed_norm)) {
+    seed_share <- seed_norm$tally / sum(seed_norm$tally)
     positive_share <- seed_share > 0
-    result$seed_tally <- seed_design$tally
-    result$seed_n_eff <- seed_design$n_eff
+    result$seed_tally <- seed_norm$tally
+    result$seed_n_eff <- seed_norm$n_eff
     result$seed_chi_sq <- if (any(y_hat > 1e-12 & !positive_share)) {
       Inf
     } else {
@@ -1126,9 +1175,10 @@ hcg_exact <- function(outcome,
     }
     # Normalized per-subject seed weights (NA off seeds); see the
     # small-fraction estimator.
-    seed_weights_full <- rep(NA_real_, length(subject_id))
-    seed_weights_full[is_seed] <- seed_design$weights
-    result$seed_weights <- seed_weights_full
+    result$seed_weights <- sw_full
   }
+  # The declared design, for rds_weights and the bootstrap (E2 coherence:
+  # the imputation and any parametric seed redraw must read the SAME field).
+  result$seed_design_declared <- seed_design
   .finalize_fit(result, weights)
 }

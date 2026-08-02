@@ -299,7 +299,7 @@ print.rds_population <- function(x, ...) {
 #' @param n_seeds Number of initial seeds. Ignored when `seeds` is given.
 #' @param coupons Maximum recruits per subject. Use `Inf` for no cap.
 #' @param seed_design How seeds are selected. `"degree"` draws degree-biased
-#'   convenience seeds; `"srs"` draws them by simple random sampling; `"pps"`
+#'   convenience seeds; `"srs"` draws them by simple random sampling; `"ppd"`
 #'   draws them with probability proportional to degree; `"group"` draws each
 #'   seed from `seed_group` with probability `seed_prop` and degree-biased from
 #'   the remaining groups otherwise; `"fixed"` uses `seeds` exactly.
@@ -324,7 +324,7 @@ print.rds_population <- function(x, ...) {
 #' head(sample_rds(pop, n = 200, n_seeds = 5))
 #' @export
 sample_rds <- function(population, n, n_seeds = 10, coupons = 3,
-                       seed_design = c("degree", "srs", "pps", "group", "fixed"),
+                       seed_design = c("degree", "srs", "ppd", "group", "fixed"),
                        seeds = NULL, seed_group = NULL, seed_prop = 1,
                        activity = NULL, report_degree = TRUE) {
   if (!inherits(population, "rds_population")) {
@@ -383,12 +383,15 @@ sample_rds <- function(population, n, n_seeds = 10, coupons = 3,
   }
 
   # Per-node selection weight within whichever pool a seed is drawn from.
+  # No fall-through: an unmatched design name must error, not silently draw
+  # uniform (the renamed "pps" arm did exactly that for one commit).
   base_w <- switch(seed_design,
     degree = population$degree,
     group  = population$degree,
-    pps    = population$degree,
+    ppd    = population$degree,
     srs    = rep(1, N),
-    fixed  = rep(1, N))
+    fixed  = rep(1, N),
+    stop("unhandled seed_design: ", seed_design))
   if (all(base_w <= 0)) base_w <- rep(1, N)
 
   sampled <- logical(N)
@@ -469,7 +472,7 @@ sample_rds <- function(population, n, n_seeds = 10, coupons = 3,
   k <- seq_len(nfill)
   is_seed <- rid[k] == -1L
   seed_weight <- rep(NA_real_, nfill)
-  if (seed_design %in% c("srs", "pps")) {
+  if (seed_design %in% c("srs", "ppd")) {
     drawn <- sid[k][is_seed]
     w <- if (seed_design == "srs") {
       # Equal probability, so the design weights are equal and Kish

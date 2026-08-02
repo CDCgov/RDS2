@@ -9,6 +9,10 @@ ss_fixed_point(
   data = NULL,
   population_size,
   inclusion = c("normal", "exact"),
+  seeds = NULL,
+  seed_weights = NULL,
+  seed_design = NULL,
+  seed_rate = NULL,
   tol = 1e-04,
   max_iterations = 2000L,
   damping = 0.5,
@@ -33,6 +37,37 @@ sub-millisecond and accurate to ~1e-6 relative) or
 counts are rounded to integers each pass, and each pass is orders of
 magnitude slower).}
 
+\item{seeds}{Optional logical vector, one entry per element of \code{degrees},
+marking which rows are seeds. Seeds are not successive-sampling draws:
+with \code{seeds} given, the estimating equation runs on the recruit tallies
+at \code{sum(!seeds)} draws from the seed-depleted pool, and the seeds enter
+the fitted table exactly (their observed occupancy is added back, so
+\code{population_count} can never fall below the observed combined
+seed + recruit degree distribution). \code{NULL} (the default) reproduces the
+historical behaviour, which treats every row as a draw.}
+
+\item{seed_weights}{Optional design weights for the seeds: a vector of
+length \code{length(degrees)}, positive on seed rows and \code{NA} elsewhere.
+Supplying them switches the solver to the joint dual-frame estimating
+equation: every unit's inclusion is
+\eqn{\pi = \pi_T + (1-\pi_T)\pi_R'}, the seed channel from the design
+weights (Hajek-scaled) and the recruitment channel from the depleted
+pool, iterated to self-consistency. Omitted, seeds are conditioned on
+(\eqn{\pi_T \in \{0,1\}}), which is the same formula at its boundary.}
+
+\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"} (probability
+proportional to degree), used to shape the recruits' imputed seed
+channel. \code{NULL} (the default) assumes \code{"srs"}: the flat aggregate
+imputation is exactly the srs form. Declare \code{"ppd"} for degree-biased
+seed designs, where the flat shape misallocates the channel once seeds
+are a material share of the sample.}
+
+\item{seed_rate}{Optional scalar overriding the imputed seed-channel rate,
+for callers (block B) whose group is a slice of a larger design: the
+flat probability under \code{"srs"}/undeclared, or the per-degree rate
+\eqn{n_s/(N\bar d)} under \code{"ppd"}. Default: computed from this call's
+own sample.}
+
 \item{tol}{Convergence tolerance, in PERSONS: converged when the undamped
 fixed-point update moves no class count by more than \code{tol}.
 The default is far below statistical error.}
@@ -55,33 +90,57 @@ the same sample at a nearby population size — the block-B outer loop of
 A list:
 \item{degree_value, population_count}{the fitted degree classes and
 (real-valued) population counts, summing to \code{population_size},
-with every class at or above its sample count (\eqn{K_d \ge n_d}).}
-\item{mean_degree}{total fitted edge-ends / N.}
-\item{inclusion}{per-class \emph{model} inclusion probabilities
-\eqn{\pi_d(K)} from \code{ss_inclusion_normal} at the fitted K —
-the successive-sampling model's description of the design (use for
-simulation or SEs). On floor classes this stays below the effective
-inclusion probability \eqn{n_d/K_d = 1}; the ratio
-\eqn{(K_d/n_d)\,\pi_d} is 1 on interior classes and > 1 exactly
-where admissibility binds.}
-\item{weights}{per input unit, the representation weight
-\eqn{K_{d_i}/n_{d_i}} — coherent with \code{population_count} by
-construction (Hajek-weighting the sample reproduces
-\code{mean_degree} exactly). At an interior fixed point this equals
-\code{1/inclusion} (the expected-sample-size identity
-\eqn{\sum_d K_d \pi_d(K) = n} forces the Hajek normalizer to 1);
-the two differ only on floor classes, where the representation
-weight is 1 (a fully-enumerated class weights as a census).}
+with every class at or above its sample count (\eqn{K_d \ge n_d}).
+With \code{seeds}, \code{population_count = K' + S}: the pool fit
+plus the seeds' observed occupancy, added exactly, so the table can
+never fall below the observed combined seed + recruit distribution.}
+\item{seed_count}{with \code{seeds} only: the observed seed tally per
+class (\code{S} above). \code{population_count - seed_count} is the
+fitted pool.}
+\item{mean_degree}{total fitted edge-ends / N. With \code{seeds} this
+is the edge-end identity \eqn{(\sum_d d K'_d + \sum_{seeds} d_i)/N}:
+the seeds contribute their known degrees to the numerator and
+themselves to the denominator.}
+\item{inclusion}{per-class inclusion probabilities. WITHOUT
+\code{seeds}: \eqn{\pi_d(K)} at the fitted K, the successive-sampling
+model's description of the design. WITH \code{seeds}: the RECRUIT
+channel \eqn{\pi'_R} per class, evaluated on the depleted pool at
+\code{sum(!seeds)} draws. In neither case is this a unit's combined
+inclusion — for that use the per-subject \code{pi}. Do not build
+weights from this field.}
+\item{pi, pi_T, pi_recruit}{with \code{seeds} only, per input unit:
+the combined inclusion \eqn{\pi = \pi_T + (1-\pi_T)\pi'_R} and its
+two channels. Unseeded (conditioning), \code{pi_T} is 1 on seeds and
+0 elsewhere, so \code{pi} is exactly 1 on seeds; a seed's
+\code{pi_recruit} is its add-one-back recruitment channel (the pool
+with its own unit restored). \code{\link[=rds_weights]{rds_weights()}} reads these off HCG
+fits rather than re-deriving anything.}
+\item{weights}{per input unit. Without \code{seeds}: the representation
+weight \eqn{K_{d_i}/n_{d_i}}, coherent with \code{population_count}
+by construction. With \code{seeds}, unseeded: the pool representation
+weight \eqn{K'_{d_i}/n^B_{d_i}} on recruits and exactly 1 on seeds
+(a conditioned seed is a certainty unit and represents itself), total
+\code{population_size}. With \code{seed_weights}: \eqn{1/\pi},
+Hajek-scaled to \code{population_size}. Exception: a degenerate fit
+with no recruits has no pool to carry the remaining mass, so the
+unseeded weights are 1 per seed and total \eqn{m}, not N (flagged by
+\code{recipe$degenerate}).}
 \item{iterations, converged, residual, damping}{iteration diagnostics.}
-\item{calibration}{sum(K * pi) / n; ~1 up to quadrature error by the
+\item{calibration}{sum(K * pi) / n (with \code{seeds}: pool counts,
+recruit draws); ~1 up to quadrature error by the
 expected-sample-size identity (holds for any K, clipped or not) —
 a check on the inclusion-probability computation, not on the fit.}
 \item{n_at_floor}{number of classes clipped to their sample-count
-floor; nonzero only near census.}
-\item{degrees, population_size, recipe}{the inputs and settings this fit
-was produced under. \code{rds_estimate(method = "ss")} reads them, so that bootstrapping
+floor (with \code{seeds}: pool classes at their recruit-count
+floor); nonzero only near census.}
+\item{seeds, degrees, population_size, recipe}{the inputs and settings
+this fit was produced under; \code{recipe} records
+\code{seeds_aware}, \code{seeds_conditioned}, \code{seeded},
+\code{n_seeds} and \code{seed_design}.
+\code{rds_estimate(method = "ss")} reads them, so that bootstrapping
 refits the same estimator on each replicate rather than a
-default-configured one.}
+default-configured one, and refuses a supplied fit that is not
+seeds-aware.}
 }
 \description{
 Solves Gile's SS estimating equation

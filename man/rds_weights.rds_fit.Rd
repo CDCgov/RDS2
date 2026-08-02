@@ -4,16 +4,10 @@
 \alias{rds_weights.rds_fit}
 \title{Per-subject sample weights from an HCG fit}
 \usage{
-\method{rds_weights}{rds_fit}(x, coverage = 1, ...)
+\method{rds_weights}{rds_fit}(x, ...)
 }
 \arguments{
 \item{x}{The fitted model.}
-
-\item{coverage}{The assumed frame coverage phi = N_frame / N in
-(0, 1]; 1 (full coverage) by default. Lowering it scales the seeds' TLS
-inclusion up by 1/phi, which shrinks the seed stratum's weight share.
-Treat a sweep over it as a sensitivity check: frame-coverage bias also
-enters through the fitted \code{y_hat}, which the weights cannot repair.}
 
 \item{...}{Unused.}
 }

@@ -8,6 +8,11 @@
 #' @param data Optional data frame the variables are resolved against.
 #' @param population_size If supplied, weights are scaled to sum to N;
 #'   otherwise they sum to the sample size.
+#' @param seeds Optional logical vector marking seed rows. Seeds are
+#'   conditioned on, not sampled: they get weight 0 and the recruits'
+#'   inverse-degree weights carry the whole total. This is the
+#'   \eqn{N \to \infty} limit of [ss_fixed_point()] with the same `seeds`
+#'   (a self-representing unit's share of the total is \eqn{1/N \to 0}).
 #' @return Numeric vector of weights.
 #' @details
 #' A degree of zero is an **error**: a zero-degree respondent who was
@@ -25,7 +30,8 @@
 #' w <- vh_weights(degree, data = rdsmadrona, population_size = 1000)
 #' sum(w)
 #' @export
-vh_weights <- function(degree, data = NULL, population_size = NULL) {
+vh_weights <- function(degree, data = NULL, population_size = NULL,
+                       seeds = NULL) {
   degree <- .getvar(enquo(degree), data, "degree")
   if (anyNA(degree)) {
     stop(sprintf("%d of %d degrees are missing. Impute them first (RDS2 does ",
@@ -47,6 +53,19 @@ vh_weights <- function(degree, data = NULL, population_size = NULL) {
   # estimate ever moved, but `sum(w)` did not mean what it said, and replicate
   # weights built on VH had a different total in every column.
   w <- 1 / degree
+  if (!is.null(seeds)) {
+    if (!is.logical(seeds) || length(seeds) != length(degree) || anyNA(seeds)) {
+      stop("`seeds` must be a logical vector with one entry per degree and ",
+           "no NAs", call. = FALSE)
+    }
+    if (all(seeds)) {
+      stop("every row is a seed: there are no recruits to weight", call. = FALSE)
+    }
+    # Conditioning: seeds carry no recruitment-channel weight, and on this
+    # scale (the N -> Inf limit) a self-representing unit's mass is 0, so the
+    # recruits carry the whole total.
+    w[seeds] <- 0
+  }
   total <- if (is.null(population_size)) length(degree) else population_size
   total * w / sum(w)
 }

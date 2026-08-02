@@ -274,13 +274,14 @@ one_group <- data.frame(
   grp = factor(rep("a", 30))
 )
 # The reduction property: at m = 1 the dual must reduce to a direct
-# ss_fixed_point fit. Block B excludes seed degrees (a seed is not a
-# successive-sampling draw), so the direct comparison is against the NON-SEED
-# degrees, not all of them.
+# ss_fixed_point fit. Block B CONDITIONS on the seeds (K = K' + S: the
+# estimating equation runs on recruit draws from the depleted pool and the
+# seeds' observed degrees are added back exactly), so the direct comparison
+# passes the same `seeds`.
 dual_t14 <- hcg_exact(outcome = one_group$grp, id = one_group$id, recruiter_id = one_group$recruiter.id, degree = one_group$net.size, time = seq_along(one_group$id), population_size = 300)
 t14_is_seed <- !(one_group$recruiter.id %in% one_group$id)
 direct_t14_sc <- ss_fixed_point(
-  degrees = one_group$net.size[!t14_is_seed], population_size = 300
+  degrees = one_group$net.size, population_size = 300, seeds = t14_is_seed
 )
 check("T14 m=1: dual (selfconsistent) equals direct ss_fixed_point",
       abs(dual_t14$mean_degree[["a"]] - direct_t14_sc$mean_degree) < 1e-6,
@@ -1238,11 +1239,15 @@ t40_wN2 <- rds_weights(t40_fitN2)
 t40_rel <- function(w) w$weights / sum(w$weights)
 t40_shares <- tapply(t40_w1$weights, t40_d$outcome, sum) /
   sum(t40_w1$weights)
-# unseeded reduction: weight * degree constant within group
-t40_g1 <- t40_d$outcome == "g1"
+# unseeded reduction: weight * degree constant within group over the
+# RECRUITS; seeds are conditioned on, and on the small-fraction path the
+# certainty-unit weight's N -> Inf limit is 0.
+t40_is_seed <- !(t40_d$recruiter_id %in% t40_d$id)
+t40_g1 <- t40_d$outcome == "g1" & !t40_is_seed
 t40_wd <- t40_w0$weights[t40_g1] * t40_d$degree[t40_g1]
 check("T40 weights: unseeded reduction (1/degree in-group), shares = y_hat",
       sd(t40_wd) / mean(t40_wd) < 1e-12 &&
+        all(t40_w0$weights[t40_is_seed] == 0) &&
         max(abs(t40_shares - t40_fit$y_hat)) < 1e-10,
       sprintf("CV(w*d) %.1e; max share gap %.1e",
               sd(t40_wd) / mean(t40_wd),
@@ -1285,10 +1290,6 @@ check("T40 weights: seed weight monotone in w; brackets same-degree recruit",
         t40_mi_w[1] < t40_mi_w[4] && t40_mi_w[2] > t40_mi_w[4],
       sprintf("seed w=1: %.3g < recruit: %.3g < seed w=4: %.3g",
               t40_mi_w[1], t40_mi_w[4], t40_mi_w[2]))
-# coverage sweep shrinks the seed stratum's mass share
-t40_wp <- rds_weights(t40_fit, coverage = 0.5)
-check("T40 weights: coverage sweep (phi = 0.5) shrinks seed mass share",
-      all(t40_wp$seed_mass_share < t40_w1$seed_mass_share))
 # finite-population fit: ss method runs and calibrates
 t40_wss <- rds_weights(t38_f1)
 t40_ss_shares <- tapply(t40_wss$weights, t38_d$outcome, sum) / 2000
@@ -1337,15 +1338,11 @@ check("T41 SS path == m=1 HCG finite-population weights",
       max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2))) < 1e-5,
       sprintf("max rel gap %.1e",
               max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2)))))
-t41_s1 <- rds_weights(t41_d$degree, t41_sw)$seed_mass_share
-t41_cov <- rds_weights(t41_d$degree, t41_sw,
-                            coverage = 0.5)$seed_mass_share
 t41_e1 <- tryCatch({
   rds_weights(t41_d$degree, rep(NA_real_, nrow(t41_d))); ""
 }, error = function(e) conditionMessage(e))
-check("T41 coverage knob and validation",
-      t41_cov < t41_s1 && grepl("no seeds", t41_e1),
-      sprintf("seed share %.3f; cov .5 = %.3f", t41_s1, t41_cov))
+check("T41 validation: all-NA seed weights refused",
+      grepl("no seeds", t41_e1))
 
 
 # ---- T42: seeded-diagonal support rule (every seeded group owns its

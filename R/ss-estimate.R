@@ -56,6 +56,15 @@
       stop(sprintf("`fit` was built on %d subject(s) but `outcome` has %d. The successive-sampling weights are aligned row-for-row with the degrees ss_fixed_point() was given, so both calls need the same data in the same order.",
                    length(fit$weights), length(outcome)), call. = FALSE)
     }
+    # A fit that never saw the seed set weights seeds as successive-sampling
+    # draws, which is the pre-conditioning estimator; refusing is cheaper
+    # than a silently different estimand (SEED_CONDITIONING_PLAN2.md 4.4).
+    if (!isTRUE(fit$recipe$seeds_aware)) {
+      stop("`fit` was built without `seeds`: it treats every row, seeds ",
+           "included, as a successive-sampling draw. Refit with ",
+           "ss_fixed_point(..., seeds = ) marking the seed rows.",
+           call. = FALSE)
+    }
     # Both supplied: check they describe the same sample rather than silently
     # preferring one -- a mismatch is a plausible number from the wrong
     # weights. Omitted, the fit's own degrees are the degrees.
@@ -106,11 +115,15 @@
   if (is.null(fit)) {
     vh <- if (is.null(small_fraction)) is.null(population_size) else
       isTRUE(small_fraction)
+    # Seeds are conditioned on (SEED_CONDITIONING_PLAN2.md): the finite fit
+    # pins them as certainty units (weight 1), the VH limit zeroes them.
+    is_seed_u <- !(rids %in% ids)
     fit <- if (vh) {
-      .vh_fit(deg, population_size)
+      .vh_fit(deg, population_size, seeds = is_seed_u)
     } else {
       do.call(ss_fixed_point, c(list(degrees = deg, data = NULL,
-                                     population_size = population_size),
+                                     population_size = population_size,
+                                     seeds = is_seed_u),
                                 ss_opts))
     }
   }
@@ -198,16 +211,25 @@
 # and `inclusion` are deliberately absent rather than faked: at N = Inf there
 # is no finite population to count and no inclusion probability to report, and
 # inventing numbers for them would make a limit look like a fit.
-.vh_fit <- function(degrees, population_size = NULL) {
+.vh_fit <- function(degrees, population_size = NULL, seeds = NULL) {
   degrees <- as.numeric(degrees)
-  w <- vh_weights(degrees, population_size = population_size)
+  w <- vh_weights(degrees, population_size = population_size, seeds = seeds)
+  # Mean degree over the degrees the estimator actually inverts: the
+  # recruits'. Seeds are conditioned on, not sampled, so their degrees carry
+  # no size-bias to undo -- and every other VH-limit path in the package
+  # (hcg-dual.R:590, rds-seed-weights.R:101) already computes the recruit
+  # harmonic mean, which this previously disagreed with.
+  dd <- if (is.null(seeds)) degrees else degrees[!seeds]
   list(
     degree_value = sort(unique(degrees)),
     weights = w,
     degrees = degrees,
-    mean_degree = length(degrees) / sum(1 / degrees),   # the harmonic mean
+    mean_degree = length(dd) / sum(1 / dd),   # the harmonic mean
     population_size = population_size,
     converged = TRUE,
-    recipe = list(kind = "vh", population_size = population_size)
+    recipe = list(kind = "vh", population_size = population_size,
+                  seeds_aware = !is.null(seeds),
+                  n_seeds = if (is.null(seeds)) NA_integer_ else
+                    as.integer(sum(seeds)))
   )
 }

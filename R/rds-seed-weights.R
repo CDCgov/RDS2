@@ -9,19 +9,19 @@
 #
 #   seed channel   pi_T: Hajek-rescaled design weights (full-coverage
 #                  assumption N_frame = N; only RELATIVE weights matter),
-#                  tier-2 population-average imputation n_seeds / N for
-#                  recruits.
-#   recruit channel pi_R: expected-sample-size identity, now global
-#                  (sum_pop pi_R = n_B). VH (population_size = NULL):
+#                  design-shaped imputation for recruits (flat under
+#                  "srs"/undeclared, degree-proportional under "ppd").
+#   recruit channel pi_R: VH (population_size = NULL):
 #                  N pi_R_i = n_B d_i / dbar with dbar the harmonic mean
 #                  of RECRUIT degrees (the paper's section 5.1 estimator);
 #                  all channels scale as 1/N, so no numeric N is needed
 #                  and the cross term (second order) is dropped.
-#                  SS (population_size given): exact successive-sampling
-#                  inclusion at the ss_fixed_point degree table,
-#                  SEED-DEPLETED by the observed seeds (the b-prime form,
-#                  measured essentially exact to n/N = 0.5 in
-#                  studies/random_seed/weights_out).
+#                  SS (population_size given): the JOINT dual-frame solver
+#                  in ss_fixed_point(seeds=, seed_weights=): combined
+#                  inclusion and degree table iterated to self-consistency,
+#                  seed depletion inside the loop, seeds' own recruitment
+#                  channel by add-one-back. The VH branch is that solver's
+#                  N -> Inf limit (tested in test-seed-conditioning.R).
 #
 # There is no group structure, so calibration carries no distributional
 # content -- a single global rescale to N (or n). The recruitment TREE is
@@ -42,16 +42,18 @@
 #'   asserts the seeds are a probability sample from the target
 #'   population.
 #' @param population_size Known N. NULL (default) gives the VH
-#'   small-fraction limit, which needs no numeric N; a value switches the
-#'   recruitment channel to the exact successive-sampling inclusion at
-#'   the `ss_fixed_point` fit.
-#' @param coverage Assumed frame coverage phi in (0, 1]; see
-#'   `rds_weights` -- a sensitivity diagnostic, not a remedy.
+#'   small-fraction limit, which needs no numeric N; a value hands the whole
+#'   construction to [ss_fixed_point()]'s joint dual-frame solver, which
+#'   iterates the combined inclusion and the degree table to
+#'   self-consistency.
+#' @param seed_design Declared seed design (`"srs"` or `"ppd"`), shaping the
+#'   recruits' imputed seed channel; see [ss_fixed_point()]. NULL (the
+#'   default) assumes `"srs"`.
 #' @return List with `weights` (summing to N, or n when N is absent),
 #'   the N-scaled channel components `pi_recruit` and `pi_seed_channel`,
 #'   `is_seed`, `seed_mass_share` (fraction of total weight mass on the
 #'   seed stratum), `mean_degree` (the VH harmonic estimate, or the SS
-#'   fit's), `method`, and `coverage`.
+#'   fit's), and `method`. Full frame coverage (N_frame = N) is assumed.
 #' @examples
 #' data(rdsmadrona)
 #' # Seeds carry a design weight; everyone else is NA.
@@ -65,7 +67,7 @@ rds_weights.default <- function(x,
                                 seed_weights,
                                 data = NULL,
                                 population_size = NULL,
-                                coverage = 1,
+                                seed_design = NULL,
                                 ...) {
   degree <- .getvar(enquo(x), data, "degree", "x")
   seed_weights <- .mask_eval(enquo(seed_weights), data)
@@ -73,9 +75,7 @@ rds_weights.default <- function(x,
   stopifnot(
     length(seed_weights) == n,
     all(is.finite(degree)),
-    all(degree > 0),
-    is.numeric(coverage), length(coverage) == 1,
-    coverage > 0, coverage <= 1
+    all(degree > 0)
   )
   is_seed <- !is.na(seed_weights)
   if (!any(is_seed)) {
@@ -94,44 +94,36 @@ rds_weights.default <- function(x,
   n_seeds <- sum(is_seed)
   n_recruit <- n - n_seeds
 
-  # Recruit channel, N-scaled (b_i = N * pi_R_i).
   if (is.null(population_size)) {
+    # VH small-fraction limit: N-scaled channels, cross term dropped as
+    # second order. Recruit channel from the recruit harmonic mean; seed
+    # channel Hajek for seeds, flat tier-2 imputation for recruits.
     method <- "vh"
     recruit_degrees <- degree[!is_seed]
     mean_degree <- length(recruit_degrees) / sum(1 / recruit_degrees)
     pi_recruit_scaled <- n_recruit * degree / mean_degree
-  } else {
-    method <- "ss"
-    ss_fit <- ss_fixed_point(degrees = degree, population_size = population_size)
-    mean_degree <- ss_fit$mean_degree
-    counts <- as.numeric(ss_fit$population_count)
-    seed_tab <- table(factor(degree[is_seed],
-                             levels = ss_fit$degree_value))
-    counts <- pmax(counts - as.numeric(seed_tab), 1e-9)
-    incl <- ss_inclusion_weights(degree, ss_fit$degree_value, counts,
-                       n = n_recruit)
-    pi_recruit_scaled <- as.numeric(population_size) / incl$weights
-  }
-
-  # Seed channel, N-scaled (a_i = N * pi_T_i): Hajek under the
-  # full-coverage assumption; tier-2 imputation for recruits.
-  pi_seed_scaled <- numeric(n)
-  pi_seed_scaled[is_seed] <- sum(w_raw) / (coverage * w_raw)
-  pi_seed_scaled[!is_seed] <- n_seeds
-
-  if (!is.null(population_size)) {
-    pi_t <- pmin(1, pi_seed_scaled / population_size)
-    pi_r <- pmin(1, pi_recruit_scaled / population_size)
-    combined <- pi_t + pi_r - pi_t * pi_r
-  } else {
+    pi_seed_scaled <- numeric(n)
+    pi_seed_scaled[is_seed] <- sum(w_raw) / w_raw
+    pi_seed_scaled[!is_seed] <- n_seeds
     combined <- pi_seed_scaled + pi_recruit_scaled
+    weights <- ifelse(combined > 0, 1 / combined, 0)
+    weights <- weights * n / sum(weights)
+  } else {
+    # Finite population: the whole construction is the joint dual-frame
+    # solver -- combined inclusion and degree table iterated to
+    # self-consistency, seed depletion inside the loop, seeds' recruitment
+    # channel by add-one-back. The solver's weights ARE the construction
+    # (1/pi, Hajek-scaled to N); nothing is re-derived here.
+    method <- "ss"
+    N <- as.numeric(population_size)
+    ss_fit <- ss_fixed_point(degrees = degree, population_size = N,
+                             seeds = is_seed, seed_weights = seed_weights,
+                             seed_design = seed_design)
+    mean_degree <- ss_fit$mean_degree
+    pi_recruit_scaled <- N * ss_fit$pi_recruit
+    pi_seed_scaled <- N * ss_fit$pi_T
+    weights <- ss_fit$weights
   }
-  weights <- ifelse(combined > 0, 1 / combined, 0)
-
-  # Global rescale (no group structure to calibrate to).
-  total_mass <- if (is.null(population_size)) n else
-    as.numeric(population_size)
-  weights <- weights * total_mass / sum(weights)
 
   list(
     weights = weights,
@@ -140,7 +132,6 @@ rds_weights.default <- function(x,
     is_seed = is_seed,
     seed_mass_share = sum(weights[is_seed]) / sum(weights),
     mean_degree = mean_degree,
-    method = method,
-    coverage = coverage
+    method = method
   )
 }

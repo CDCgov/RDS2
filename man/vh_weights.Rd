@@ -4,7 +4,7 @@
 \alias{vh_weights}
 \title{Volz-Heckathorn (RDS-II) weights}
 \usage{
-vh_weights(degree, data = NULL, population_size = NULL)
+vh_weights(degree, data = NULL, population_size = NULL, seeds = NULL)
 }
 \arguments{
 \item{degree}{Per-subject network size. Resolved against \code{data} when given.}
@@ -13,6 +13,12 @@ vh_weights(degree, data = NULL, population_size = NULL)
 
 \item{population_size}{If supplied, weights are scaled to sum to N;
 otherwise they sum to the sample size.}
+
+\item{seeds}{Optional logical vector marking seed rows. Seeds are
+conditioned on, not sampled: they get weight 0 and the recruits'
+inverse-degree weights carry the whole total. This is the
+\eqn{N \to \infty} limit of \code{\link[=ss_fixed_point]{ss_fixed_point()}} with the same \code{seeds}
+(a self-representing unit's share of the total is \eqn{1/N \to 0}).}
 }
 \value{
 Numeric vector of weights.

@@ -20,11 +20,16 @@ ss_inclusion_weights(
 \item{population_degree}{Distinct degree values of the population classes.}
 
 \item{population_count}{Population count in each class (e.g. the \code{K} from
-\code{ss_fixed_point}). May be real-valued: passed
+\code{ss_fixed_point}). May be real-valued at or above 1: passed
 through unrounded for \code{method = "normal"} (whose Normal/Edgeworth
 cumulants are smooth in the counts); rounded to integers only for
 \code{"exact"} (binomial convolution needs integer trials) and \code{"mc"}
-(simulation of actual units).}
+(simulation of actual units). Counts strictly between 0 and 1 are an
+error: the inclusion probability of a fractional unit is undefined, and
+the kernels disagree about it. Known limitation: on total populations
+under ~50 the \code{"normal"} approximation degrades, saturating toward 1
+below ~20 units; \code{"exact"} is accurate there but integerizes the
+counts, so neither is a clean answer on small real-valued tables.}
 
 \item{n}{Sample size (default: number of sampled units).}
 

@@ -305,7 +305,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 .estimator_dots <- list(
   hcg = c("breaks", "transition_combine_rare_groups",
           "transition_rare_group_count_limit",
-          "transition_pooling_min_groups", "seed_weights",
+          "transition_pooling_min_groups", "seed_weights", "seed_design",
           "tol", "max_iterations", "verbose", "nodes"),
   ss = c("fit", "inclusion", "nodes", "tol", "damping", "max_iterations")
 )

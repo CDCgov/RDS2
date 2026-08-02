@@ -270,10 +270,16 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       # Rebuild the SAME KIND of degree fit the point estimate used. VH is the
       # N = Inf limit rather than a call ss_fixed_point() can make, so it is
       # reconstructed directly; everything after this line is common.
+      # Generator parity (invariant 9): the replicate's fit conditions on
+      # the REPLICATE's own seed pattern exactly as the point estimate
+      # conditioned on the real one; without this the replicates weight a
+      # different estimator and the SE measures the wrong thing.
+      b_seeds <- !(b$recruiter_id %in% b$id)
       f <- if (identical(ss$kind, "vh")) {
-        .vh_fit(b$degree, ss$population_size)
+        .vh_fit(b$degree, ss$population_size, seeds = b_seeds)
       } else suppressWarnings(suppressMessages(ss_fixed_point(
         degrees = b$degree, population_size = ss$population_size,
+        seeds = b_seeds,
         inclusion = ss$inclusion, tol = ss$tol,
         max_iterations = ss$max_iterations, damping = ss$damping,
         nodes = refit_nodes %||% ss$nodes %||% 64)))

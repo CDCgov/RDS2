@@ -196,7 +196,8 @@ test_that("an HCG estimate bootstraps from its own fit, not a refit", {
 })
 
 test_that("hcg_params configures the fit the SS path constructs", {
-  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                       seeds = !(rdsmadrona$recruiter_id %in% rdsmadrona$id))
   e <- rds_estimate(method = "ss", todiseased, fit = ss, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
   a <- RDS2:::.bootstrap_generator(e)
@@ -215,7 +216,8 @@ test_that("hcg_params is inert where the fit is inherited rather than built", {
 })
 
 test_that("hcg_params rejects unknown or unnamed entries", {
-  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+  ss <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                       seeds = !(rdsmadrona$recruiter_id %in% rdsmadrona$id))
   e <- rds_estimate(method = "ss", todiseased, fit = ss, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
   expect_error(RDS2:::.bootstrap_generator(e, list(brekas = 4)),

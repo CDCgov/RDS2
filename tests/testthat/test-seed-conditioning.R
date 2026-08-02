@@ -1,0 +1,229 @@
+# The joint dual-frame solver: regimes, invariants, and the limit ladder
+# (SEED_CONDITIONING_PLAN2.md sections 5 and 7).
+
+# A fixed heavy-ish sample with known seeds. Degrees include a seed at a
+# degree no recruit shares (30), which is the constructed case for the
+# add-one-back invariant.
+sc_rec <- c(2, 2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 9, 10, 12, 2, 3, 4, 5)
+sc_seed <- c(4, 8, 30)
+sc_deg <- c(sc_seed, sc_rec)
+sc_is_seed <- c(rep(TRUE, 3), rep(FALSE, length(sc_rec)))
+sc_N <- 400
+
+test_that("argument regimes: the table in plan 2 section 1.2", {
+  expect_error(
+    ss_fixed_point(sc_deg, population_size = sc_N,
+                   seed_weights = ifelse(sc_is_seed, 1, NA)),
+    "without `seeds`")
+  # seeds with no TRUE rows is legal (a group can be all recruits) and
+  # degrades to the historical equation with the new fields; only the seeded
+  # regime requires at least one seed.
+  f_noseed <- ss_fixed_point(sc_deg, population_size = sc_N,
+                             seeds = rep(FALSE, length(sc_deg)))
+  expect_true(f_noseed$recipe$seeds_aware)
+  expect_equal(sum(f_noseed$seed_count), 0)
+  expect_equal(sum(f_noseed$population_count), sc_N)
+  expect_error(
+    ss_fixed_point(sc_deg, population_size = sc_N,
+                   seeds = rep(FALSE, length(sc_deg)),
+                   seed_weights = rep(NA_real_, length(sc_deg))),
+    "marks no rows")
+  expect_error(
+    ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                   seed_weights = rep(1, length(sc_deg))),
+    "NA on every non-seed row")
+  expect_error(
+    ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed[-1]),
+    "one entry per degree")
+})
+
+test_that("conditioned solver: K = K' + S, floors, sums, pinned seeds", {
+  f <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed)
+  expect_true(f$converged)
+  expect_equal(sum(f$population_count), sc_N)
+  # Invariant 3: never below the observed combined distribution.
+  nd_all <- as.numeric(table(factor(sc_deg, levels = f$degree_value)))
+  expect_true(all(f$population_count >= nd_all - 1e-8))
+  # Seed occupancy is carried exactly; a seed-only class (degree 30) holds
+  # exactly its seed, since no recruit testifies to more.
+  expect_equal(sum(f$seed_count), 3)
+  expect_equal(f$population_count[f$degree_value == 30],
+               f$seed_count[f$degree_value == 30])
+  # E1: certainty units. Combined inclusion 1, weight exactly 1.
+  expect_equal(f$pi[sc_is_seed], rep(1, 3))
+  expect_equal(f$weights[sc_is_seed], rep(1, 3))
+  # Weight total is N with no rescale, and recruit class sums reproduce the
+  # pool.
+  expect_equal(sum(f$weights), sc_N)
+  # The seed at the unique degree still has a REAL recruitment channel.
+  expect_gt(f$pi_recruit[sc_deg == 30][1], 0)
+  expect_lt(f$pi_recruit[sc_deg == 30][1], 1)
+})
+
+test_that("mean degree is the edge-end identity over pool + seeds", {
+  f <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed)
+  Kp <- f$population_count - f$seed_count
+  expect_equal(f$mean_degree,
+               (sum(f$degree_value * Kp) + sum(sc_seed)) / sc_N)
+})
+
+test_that("ladder rung 1: conditioned solver tends to conditioned VH", {
+  err <- vapply(c(2e3, 2e4, 2e5), function(N) {
+    f <- ss_fixed_point(sc_deg, population_size = N, seeds = sc_is_seed)
+    vw <- vh_weights(sc_deg, population_size = N, seeds = sc_is_seed)
+    # Compare recruit weights up to normalization (the solver's recruits
+    # carry N - m, the VH recruits carry N; both shapes must agree), and the
+    # mean degree against the recruit harmonic mean.
+    wr_s <- f$weights[!sc_is_seed] / sum(f$weights[!sc_is_seed])
+    wr_v <- vw[!sc_is_seed] / sum(vw[!sc_is_seed])
+    h <- length(sc_rec) / sum(1 / sc_rec)
+    max(max(abs(wr_s / wr_v - 1)), abs(f$mean_degree / h - 1))
+  }, numeric(1))
+  expect_lt(err[2], err[1] + 1e-10)
+  expect_lt(err[3], 5e-3)
+})
+
+test_that("ladder rung 2: seeded solver linearizes to the VH seeded combine", {
+  sw <- ifelse(sc_is_seed, c(1, 1, 1)[cumsum(sc_is_seed)], NA)
+  err <- vapply(c(2e4, 2e5), function(N) {
+    f <- ss_fixed_point(sc_deg, population_size = N, seeds = sc_is_seed,
+                        seed_weights = sw, seed_design = "srs")
+    # The N-scaled limit: a = m for recruits (srs, equal weights: each
+    # seed's channel is sum(w)/w = m), b = n_B d / dbar_rec, combined a + b.
+    m <- 3; n_B <- length(sc_rec)
+    dbar <- length(sc_rec) / sum(1 / sc_rec)
+    a <- ifelse(sc_is_seed, m, m)
+    b <- n_B * sc_deg / dbar
+    w_lim <- 1 / (a + b); w_lim <- w_lim / sum(w_lim)
+    w_fit <- f$weights / sum(f$weights)
+    max(abs(w_fit / w_lim - 1))
+  }, numeric(1))
+  expect_lt(err[2], err[1] + 1e-10)
+  expect_lt(err[2], 0.05)
+})
+
+test_that("seeded solver: contracts and the joint table floor", {
+  sw <- ifelse(sc_is_seed, 1, NA)
+  f <- suppressWarnings(
+    ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                   seed_weights = sw))
+  expect_true(f$converged)
+  expect_equal(sum(f$population_count), sc_N)
+  nd_all <- as.numeric(table(factor(sc_deg, levels = f$degree_value)))
+  expect_true(all(f$population_count >= nd_all - 1e-8))
+  expect_equal(sum(f$weights), sc_N)
+  # Seeds carry positive, finite mass through the combined channel.
+  expect_true(all(is.finite(f$weights)) && all(f$weights > 0))
+})
+
+test_that("E2: NULL design is srs, silently -- identical numbers, no warning", {
+  sw <- ifelse(sc_is_seed, 1, NA)
+  # The default assumption IS srs (settled 2026-08-02), so NULL and "srs"
+  # must agree exactly and neither may emit anything.
+  f_null <- expect_no_warning(
+    ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                   seed_weights = sw))
+  f_srs <- expect_no_warning(
+    ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                   seed_weights = sw, seed_design = "srs"))
+  expect_equal(f_null$weights, f_srs$weights)
+  expect_equal(f_null$population_count, f_srs$population_count)
+})
+
+test_that("E2: ppd shapes the recruits' seed channel by degree", {
+  sw <- ifelse(sc_is_seed, 1 / sc_deg, NA)
+  f_flat <- ss_fixed_point(sc_deg, population_size = sc_N,
+                           seeds = sc_is_seed, seed_weights = sw,
+                           seed_design = "srs")
+  f_ppd <- ss_fixed_point(sc_deg, population_size = sc_N,
+                          seeds = sc_is_seed, seed_weights = sw,
+                          seed_design = "ppd")
+  rec <- !sc_is_seed
+  expect_equal(length(unique(round(f_flat$pi_T[rec], 12))), 1L)
+  # ppd: pi_T proportional to degree across recruits.
+  r <- f_ppd$pi_T[rec] / sc_deg[rec]
+  expect_equal(length(unique(round(r, 12))), 1L)
+})
+
+test_that("add-one-back agrees across kernel methods at the unique degree", {
+  # normal vs exact on the same conditioned fit: the seed at degree 30 must
+  # get essentially the same recruitment channel from both (the old 1e-9
+  # floor broke exactly here on the integer paths).
+  fn <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                       inclusion = "normal")
+  fe <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed,
+                       inclusion = "exact")
+  p30n <- fn$pi_recruit[sc_deg == 30][1]
+  p30e <- fe$pi_recruit[sc_deg == 30][1]
+  expect_gt(p30e, 0)
+  expect_lt(abs(p30n - p30e), 0.02)
+})
+
+test_that("degenerate cases: no recruits, and a single class", {
+  f1 <- ss_fixed_point(c(5, 7), population_size = 100,
+                       seeds = c(TRUE, TRUE))
+  expect_equal(f1$mean_degree, 6)
+  expect_true(isTRUE(f1$recipe$degenerate))
+  # SEEDED degenerate: the n_B -> 0 limit of the joint HT step, so the
+  # table is the seeds' design-weighted Hajek estimate, not their raw
+  # tally. ppd-style weights w = 1/d on seeds at degrees 5 and 10 give
+  # K_5 : K_10 = 2 : 1 and weighted mean (1*5 + 1*10... ) i.e.
+  # sum(w d)/sum(w) = 2/0.3 = 20/3, against the raw arithmetic 7.5.
+  fw <- ss_fixed_point(c(5, 10), population_size = 90,
+                       seeds = c(TRUE, TRUE),
+                       seed_weights = c(1 / 5, 1 / 10),
+                       seed_design = "ppd")
+  expect_true(isTRUE(fw$recipe$degenerate))
+  expect_equal(sum(fw$population_count), 90)
+  expect_equal(fw$population_count[1] / fw$population_count[2], 2)
+  expect_equal(fw$mean_degree, 20 / 3)
+  f2 <- ss_fixed_point(rep(4, 10), population_size = 100,
+                       seeds = c(TRUE, rep(FALSE, 9)))
+  expect_equal(f2$mean_degree, 4)
+  expect_equal(sum(f2$weights), 100)
+  expect_equal(f2$weights[1], 1)
+})
+
+test_that("kernel guard: fractional counts below one are rejected", {
+  expect_error(
+    ss_inclusion_weights(c(2, 5), c(2, 5), c(10, 1e-9), n = 4),
+    "strictly between 0 and 1")
+  expect_error(
+    ss_inclusion_weights(c(2, 5), c(2, 5), c(10, 0.5), n = 4,
+                         method = "exact"),
+    "strictly between 0 and 1")
+  # Zero and >= 1 both remain legal.
+  expect_silent(ss_inclusion_weights(c(2), c(2, 5), c(60, 0), n = 4))
+  expect_silent(ss_inclusion_weights(c(2, 5), c(2, 5), c(60, 1.5), n = 4))
+})
+
+test_that("kernel: small populations are a documented limitation, no noise", {
+  # Deliberately NO warning and NO auto-switch at small N: the exact path
+  # integerizes counts, which on real-valued tables is percent-level noise,
+  # and a warning here would fire inside solver loops. Documented on
+  # ss_inclusion_weights() and in ss_fixed_point()'s comments instead.
+  expect_no_warning(
+    ss_inclusion_weights(c(1, 2, 10), c(1, 2, 10), c(2, 5, 2), n = 4))
+  f <- ss_fixed_point(c(1, 2, 2, 10), population_size = 10)
+  expect_equal(f$recipe$inclusion, "normal")
+})
+
+test_that("recipe carries the conditioning contract", {
+  f0 <- ss_fixed_point(sc_deg, population_size = sc_N)
+  expect_false(f0$recipe$seeds_aware)
+  f1 <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed)
+  expect_true(f1$recipe$seeds_aware)
+  expect_true(f1$recipe$seeds_conditioned)
+  expect_false(f1$recipe$seeded)
+  expect_equal(f1$recipe$n_seeds, 3L)
+})
+
+test_that("vh_weights conditions on seeds and .vh_fit matches", {
+  vw <- vh_weights(sc_deg, population_size = sc_N, seeds = sc_is_seed)
+  expect_equal(vw[sc_is_seed], rep(0, 3))
+  expect_equal(sum(vw), sc_N)
+  vf <- RDS2:::.vh_fit(sc_deg, population_size = sc_N, seeds = sc_is_seed)
+  expect_equal(vf$mean_degree, length(sc_rec) / sum(1 / sc_rec))
+  expect_equal(vf$weights, vw)
+  expect_error(vh_weights(c(2, 3), seeds = c(TRUE, TRUE)), "every row")
+})

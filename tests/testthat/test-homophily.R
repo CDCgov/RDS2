@@ -230,16 +230,26 @@ test_that("the model bases correct the sample's size bias downward", {
   expect_length(hcg$mean_degree, 2L)
 })
 
-test_that("the ss basis works and needs a population size", {
-  ss <- rds_differential_activity(degree, hiv, data = rdscascade10000,
+test_that("the ss basis works and needs a population size and the tree", {
+  # method = "ss" now conditions the degree fit on the seeds, so it needs
+  # the tree columns to know which rows those are.
+  ss <- rds_differential_activity(degree, hiv, id = id,
+                                  recruiter_id = recruiter_id,
+                                  data = rdscascade10000,
                                   method = "ss", population_size = 10000)
   expect_equal(ss$method, "ss")
   expect_length(ss$mean_degree, 2L)
   expect_true(all(ss$mean_degree > 0))
-  expect_error(rds_differential_activity(degree, hiv,
+  expect_error(rds_differential_activity(degree, hiv, id = id,
+                                         recruiter_id = recruiter_id,
                                          data = rdscascade10000,
                                          method = "ss"),
                "needs a `population_size`")
+  expect_error(rds_differential_activity(degree, hiv,
+                                         data = rdscascade10000,
+                                         method = "ss",
+                                         population_size = 10000),
+               "needs `id` and `recruiter_id`")
 })
 
 test_that("the excluded level never reaches the reported groups", {

@@ -43,7 +43,8 @@
 #'   scale rather than expressing them as shares of n.
 #' @param seed_weights Optional per-subject design weights for randomly
 #'   selected seeds (`NA` off seeds).
-#' @param ... Passed to the selected estimator.
+#' @param ... Passed to the selected estimator (including `seed_design`,
+#'   the declared seed design; see [hcg_exact()]).
 #' @param weights If `TRUE`, compute and attach per-subject sample weights.
 #'   Off by default: weights are genuine extra work, not a by-product of
 #'   fitting, and code built on these kernels should not pay for what it does

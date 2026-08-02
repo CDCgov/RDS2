@@ -32,7 +32,13 @@
                           min_n = 25) {
   n <- length(id)
   ord <- .rds_order(time, .tree_wave(id, recruiter_id), id)
-  ks <- unique(round(seq(min(min_n, n), n, length.out = n_eval_points)))
+  # The floor is n_seeds + min_n: the diagnostic asks whether the CHAIN has
+  # settled, and a prefix without recruits cannot speak to it. Seeds all sit
+  # at wave 0, so under seed conditioning the shortest prefixes would return
+  # seed-only estimates that look like data, which is worse than a gap.
+  n_seeds <- sum(!(recruiter_id %in% id))
+  lo <- min(n, n_seeds + min_n)
+  ks <- unique(round(seq(lo, n, length.out = n_eval_points)))
   ks <- ks[ks >= 3 & ks <= n]
   out <- list()
   n_failed <- 0L
@@ -81,7 +87,10 @@
     },
     vh = function(outcome, id, recruiter_id, degree, time, population_size) {
       po <- .prepare_outcome(outcome, groups = FALSE)
-      w <- vh_weights(degree)
+      # Same conditioning as the hcg sweep, or the two curves on one plot
+      # would follow different rules (and the fast path would stop being the
+      # limit of the slow one, which is the reason it is offered).
+      w <- vh_weights(degree, seeds = !(recruiter_id %in% id))
       w[po$mask] <- 0
       keep <- !po$mask
       if (po$is_continuous) {
@@ -227,7 +236,10 @@ rds_bottleneck_plot <- function(outcome, id, recruiter_id, degree, time,
   dropped <- 0L
   for (s in seeds) {
     i <- which(seed_of == s)
-    if (length(i) < min_chain) { dropped <- dropped + 1L; next }
+    # min_chain counts RECRUITS: each chain has exactly one seed, and under
+    # seed conditioning the seed contributes no weight of its own, so a
+    # chain needs min_chain recruits to say anything.
+    if (length(i) - 1L < min_chain) { dropped <- dropped + 1L; next }
     # Each chain has one seed, so N is apportioned to it in proportion to its
     # share of the sample; otherwise every chain would be estimated as though
     # it alone sampled the whole population.

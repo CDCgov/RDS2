@@ -466,10 +466,20 @@ rds_differential_activity <- function(degree, outcome, id, recruiter_id, time,
         stop("method = \"ss\" needs a `population_size`: the successive-sampling degree fit is a function of N.",
              call. = FALSE)
       }
+      if (.m[["id"]] || .m[["recruiter_id"]]) {
+        stop("method = \"ss\" needs `id` and `recruiter_id`: seeds are ",
+             "conditioned on in the degree fit, so the estimator has to ",
+             "know which rows are seeds.", call. = FALSE)
+      }
+      ss_id <- .getvar(enquo(id), data, "id")
+      ss_rid <- .getvar(enquo(recruiter_id), data, "recruiter_id")
       f <- ss_fixed_point(degrees = degree, population_size = population_size,
+                          seeds = !(ss_rid %in% ss_id),
                           ...)
       # SS weights do not depend on the outcome, so the group means are
-      # weighted averages under one shared degree fit.
+      # weighted averages under one shared degree fit. A conditioned seed
+      # carries weight 1 (it represents itself), so a seeds-only group still
+      # has positive mass.
       w <- f$weights
       ok <- !is.na(group) & !is.na(degree)
       g <- droplevels(group[ok])
