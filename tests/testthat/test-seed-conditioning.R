@@ -208,6 +208,38 @@ test_that("kernel: small populations are a documented limitation, no noise", {
   expect_equal(f$recipe$inclusion, "normal")
 })
 
+test_that("ladder rung 3: the engine at m = 0 equals the legacy solver", {
+  # The two implementations of the unseeded estimating equation (the legacy
+  # body at seeds = NULL, the joint engine at seeds = all-FALSE) must agree
+  # on every shared numeric field. Measured at or near machine epsilon; the
+  # tolerance below is far tighter than any statistical use and exists so a
+  # future divergence -- an edit applied to one body and not the other --
+  # fails loudly. This is also the standing gate for consolidating the two
+  # bodies into one (SEED_CONDITIONING_PLAN2.md section 10).
+  set.seed(7)
+  shapes <- list(
+    list(n = 240L, N = 1600L),   # block-B-like
+    list(n = 400L, N = 800L),    # near census
+    list(n = 400L, N = 20000L),  # small fraction
+    list(n = 50L,  N = 200L)     # small everything
+  )
+  for (sh in shapes) {
+    d <- pmin(1L + rpois(sh$n, rlnorm(sh$n, log(5.5), 0.9)), 40L)
+    legacy <- ss_fixed_point(d, population_size = sh$N)
+    engine <- ss_fixed_point(d, population_size = sh$N,
+                             seeds = rep(FALSE, sh$n))
+    expect_equal(engine$degree_value, legacy$degree_value)
+    expect_equal(engine$population_count, legacy$population_count,
+                 tolerance = 1e-12)
+    expect_equal(engine$mean_degree, legacy$mean_degree, tolerance = 1e-12)
+    expect_equal(engine$weights, legacy$weights, tolerance = 1e-12)
+    expect_equal(as.numeric(engine$inclusion), as.numeric(legacy$inclusion),
+                 tolerance = 1e-12)
+    expect_equal(engine$iterations, legacy$iterations)
+    expect_true(engine$converged == legacy$converged)
+  }
+})
+
 test_that("recipe carries the conditioning contract", {
   f0 <- ss_fixed_point(sc_deg, population_size = sc_N)
   expect_false(f0$recipe$seeds_aware)

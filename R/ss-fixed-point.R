@@ -319,17 +319,27 @@ ss_fixed_point <- function(degrees,
 
 # The seeded / conditioned engine behind ss_fixed_point(seeds = ...).
 #
-# TRANSITIONAL STRUCTURE, not architecture: this deliberately duplicates the
-# unseeded solver rather than unifying with it, so that seeds = NULL stays
-# BIT-identical to the pre-conditioning solver while the studies are
-# re-baselined (the rollout gate in SEED_CONDITIONING_PLAN2.md section 10).
-# The cost is two implementations of the unseeded equation: seeds = NULL
-# runs the legacy body above, seeds = all-FALSE runs this engine at m = 0,
-# mathematically equal but not bit-identical (per-subject summation vs
-# vectorized class division). Once the studies are re-baselined, route
-# seeds = NULL through this engine and delete the legacy body -- see the
-# consolidation TODO in the plan. Do not grow the two bodies apart in the
-# meantime: a fix to one unseeded path almost certainly belongs in both.
+# DELIBERATE DUAL IMPLEMENTATION, retained on measured performance grounds
+# (decision 2026-08-02; supersedes the original delete-after-rebaselining
+# plan). The unseeded equation has two bodies: seeds = NULL runs the legacy
+# solver above, seeds = all-FALSE runs this engine at m = 0. They agree to
+# machine epsilon -- pinned at 1e-12 across four shapes by the ladder rung-3
+# test in test-seed-conditioning.R, which is BOTH the drift tripwire for
+# this arrangement and the acceptance gate if it ever ends.
+#
+# Why not one body: the engine costs 1.7-1.9x per call at m = 0, measured as
+# ~0.068 ms/iteration (per-subject HT expansion and the tapply class sum,
+# which collapse to the legacy's O(#classes) arithmetic when weights are
+# constant within class) plus ~0.2 ms fixed (the post-loop add-one-back
+# kernel call and per-subject channel assembly, which nothing reads on
+# unseeded intermediate fits). Block B pays that per group per outer
+# iteration: a naive swap costs +15-20% on every finite-population HCG fit
+# and bootstrap. Consolidation is DEFERRED, and viable only with two fast
+# paths that remove exactly those costs: a class-collapse HT step for the
+# equal-weight case, and lazy channel assembly. If this solver is next
+# touched for other reasons, implement both and unify behind the rung-3
+# gate; until then, a fix to one unseeded path almost certainly belongs in
+# both, and the rung-3 test fails loudly if they drift.
 #
 # One estimating equation serves both regimes (SEED_CONDITIONING_PLAN2.md
 # section 1). Each sampled unit has combined inclusion
