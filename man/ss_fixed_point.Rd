@@ -91,7 +91,7 @@ A list:
 \item{degree_value, population_count}{the fitted degree classes and
 (real-valued) population counts, summing to \code{population_size},
 with every class at or above its sample count (\eqn{K_d \ge n_d}).
-With \code{seeds}, \code{population_count = K' + S}: the pool fit
+With \code{seeds}, \code{population_count} \eqn{= K' + S}: the pool fit
 plus the seeds' observed occupancy, added exactly, so the table can
 never fall below the observed combined seed + recruit distribution.}
 \item{seed_count}{with \code{seeds} only: the observed seed tally per

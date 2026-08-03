@@ -19,7 +19,7 @@ form and a small-fraction limit. `method` picks the family;
 |                   | finite population          | small-fraction limit |
 |-------------------|----------------------------|----------------------|
 | `method = "hcg"`  | finite-population HCG      | small-fraction HCG   |
-| `method = "ss"`   | Gile's successive sampling | Volz–Heckathorn      |
+| `method = "ss"`   | successive sampling | Volz–Heckathorn (RDS-II)      |
 
 This vignette covers what each one models, how the fitting works, and how
 the bootstrap builds an interval around any of them. The examples use
@@ -60,7 +60,7 @@ them in that order.
 ### Volz–Heckathorn: degrees only
 
 RDS reaches people through their network ties, so the chance of being
-reached grows with network size. Treating the sample as drawn with
+reached grows with network size (AKA degree). Treating the sample as drawn with
 probability proportional to degree, the correction is to weight each subject
 by `1/degree` and take the weighted (Hájek) mean. The weights are available
 directly as `vh_weights()`.
@@ -75,21 +75,11 @@ method.
 At a real sampling fraction, high-degree people tend to be reached early,
 and once sampled they leave the pool. Later draws face a population already
 depleted of its highest-degree members, so a flat `1/degree` over-corrects.
-Gile's successive-sampling estimator models the design as sequential
+Gile's successive-sampling (SS) estimator models the design as sequential
 sampling without replacement, probability proportional to degree, from a
 finite population whose degree composition is the unknown.
 
-Write `K_d` for the number of population members with degree `d`, `n_d` for
-the number sampled, and `pi_d(K)` for the probability that a degree-`d`
-person is included under `n` such draws from `K`. The estimator solves
-
-```
-K_d = N * (n_d / pi_d(K)) / sum_e (n_e / pi_e(K))
-```
-
-Each degree class is scaled up by its inclusion probability, evaluated at
-the population the solution itself implies. `ss_fixed_point()` solves this
-circular definition as a fixed point:
+`ss_fixed_point()` solves the successive-sampling as a fixed point:
 
 ```{r}
 fit <- ss_fixed_point(degree, data = d, population_size = N)
@@ -97,25 +87,18 @@ c(mean_degree = fit$mean_degree, iterations = fit$iterations)
 fit$converged
 ```
 
-Three implementation details:
+The same solver also covers samples whose seeds were randomly selected:
+`ss_fixed_point(seeds =, seed_weights =, seed_design =)` iterates the
+combined inclusion and the degree table together, removing the seeds from
+the pool the recruits are drawn from inside the loop. See *Random,
+design-weighted seeds* below.
 
-- The inclusion probabilities are computed, not simulated. `pi_d(K)` has no
-  closed form, but it can be evaluated deterministically by quadrature (a
-  Normal/Edgeworth approximation of the sequential draw, accurate to about
-  `1e-6` relative).
-- The iteration is damped and runs to convergence. Each pass moves the
-  counts part of the way toward the update, with the step size adapting to
-  the residual, and iteration stops when no class count moves by more than
-  `tol` persons. The fit reports `converged`.
-- Every iterate satisfies `K_d >= n_d`: a class's population count is never
-  allowed below its sample count, so near-census fits stay in the feasible
-  region.
-
-Since every step is deterministic, refitting gives the identical answer:
+Most users will generate SS fits through the `rds_estimate` function, which 
+will give identical results:
 
 ```{r}
-fit2 <- ss_fixed_point(degree, data = d, population_size = N)
-identical(fit$population_count, fit2$population_count)
+estimate <- rds_estimate(hiv, data=d, method="ss", population_size=N)
+identical(weights(estimate), weights(fit))
 ```
 
 And the VH limit can be checked directly — at an effectively infinite
@@ -132,7 +115,7 @@ max(abs(big$weights / sum(big$weights) -
 `ss_fixed_point()` targets the same estimand as `RDS::gile.ss.weights`; the
 numerics differ in three ways.
 
-1. Monte Carlo vs quadrature. `RDS` estimates each `pi_d(K)` by simulating
+1. Monte Carlo vs quadrature. `RDS` estimates each sample weights by simulating
    the successive-sampling draw (500 simulated samples per pass by default)
    and interpolating between the simulated classes, so the answer varies
    from run to run and simulation noise re-enters at every pass. Here the
@@ -149,12 +132,29 @@ numerics differ in three ways.
 The estimand is unchanged; what changes is that the result is a
 deterministic function of the data and that non-convergence is detectable.
 
-## The homophily configuration graph family
+## The homophily configuration graph (HCG) family
 
 Successive sampling reads only the degrees. It never uses *who recruited
 whom* — and that is where homophily shows up. When recruitment clusters by
 group and the groups differ in degree, a degree-only correction misses part
 of the design. The HCG model uses the tree.
+
+This allows the HCG model to be robust in places the SS estimator cannot
+be. In particular, when the underlying social network exhibits homophily, the 
+tenancy for similar people to be more likely to be connected to each other,
+the traits of the seeds propagate to future waves. As a result of this,
+the SS estimator is sensitive to any biases in the seeds. Many waves
+of recruitment may be necessary to "wash out" the seed bias and reach an
+"equilibrium" where SS is valid. Additionally, differential recruitment,
+the tendency of one group to be more prolific recruiters, will bias the SS
+estimator in the presence of homophily.
+
+|                   | SS          | HCG |
+|-------------------|----------------------------|----------------------|
+| Differential degree (network size)  | Robust      | Robust   |
+| Seed Bias   | X | Robust      |
+| Differential recruitment   | X | Robust      |
+
 
 The model treats recruitment as a chain on a configuration graph: a
 population network in which each person has their reported number of edge
@@ -309,17 +309,41 @@ Finally, a transition matrix estimated on a group with a handful of
 subjects is a large variance liability, so groups below
 `transition_rare_group_count_limit` (default 10) are pooled into one group
 *for the transition fit only*; every original group is still reported, and
-`transition_combine_rare_groups = FALSE` disables the pooling.
+`transition_combine_rare_groups = FALSE` disables the pooling. Importantly,
+this pooling is only an internal simplification on how homophily is handled.
+These pooled groups are still free to have different outcome proportions.
 
 ## Random, design-weighted seeds
 
-Both families normally treat the seeds as fixed — chosen however they were
-chosen, informative about nothing. Sometimes the seeds were actually drawn
-as a probability sample, from a clinic roster or a prior survey, with known
-design weights. `seed_weights` is how that information enters: a vector
-with a positive weight at every seed position and `NA` everywhere else (the
-`NA` pattern is the seed indicator). Supplying it asserts the seeds are a
-probability sample from the target population.
+Both families normally *condition* on the seeds: they were chosen however
+they were chosen, so the estimator takes them as given rather than as draws
+from the population. Conditioning is not the same as ignoring them. A
+conditioned seed is a certainty unit — it was in the sample with
+probability one — so at a finite sampling fraction it represents exactly
+itself and carries weight one, while its degree still enters the population
+degree table and depletes the pool the recruits were drawn from. In the
+small-fraction limit, where one unit out of an unbounded population
+represents nothing measurable, that weight goes to zero, which is why
+`rds_weights()` on a VH fit reports seeds at zero.
+
+Sometimes the seeds were actually drawn as a probability sample, from a
+clinic roster or a prior survey, with known design weights. `seed_weights`
+is how that information enters: a vector with a positive weight at every
+seed position and `NA` everywhere else (the `NA` pattern is the seed
+indicator). Supplying it asserts the seeds are a probability sample from
+the target population, and replaces the certainty assumption with the
+design's own inclusion probabilities.
+
+Both cases are one construction. A subject can enter the sample through two
+routes — selected as a seed, or reached by recruitment — so
+
+`pi = pi_T + (1 - pi_T) * pi_R'`
+
+where `pi_T` is the seed channel and `pi_R'` is the recruitment channel
+evaluated on the pool *after the seeds are removed from it*: the recruits
+were drawn from what the seeds left behind, not from the whole population.
+Conditioning is the boundary case `pi_T` in `{0, 1}` of that same formula —
+one for the seeds, zero for everyone else.
 
 For the HCG family, pass it to the estimator; the seed groups become data,
 with their own factor in the transition likelihood:
@@ -334,18 +358,48 @@ coef(hcg(disease, data = rdsmadrona, population_size = 1000,
 ```
 
 Equal weights assert a uniform random seed draw. This barely moves the
-unseeded estimate as there are ver few seeds.
+unseeded estimate, as there are very few seeds.
 
-For the SS/VH, a subject can enter the
-sample through two routes — selected as a seed, or reached by recruitment —
-and `rds_weights()` combines the two inclusion channels as
-`pi = pi_T + pi_R - pi_T * pi_R`:
+For SS/VH there is no separate estimator to call: the seed information is
+absorbed entirely at the weighting layer, so `rds_weights()` is the whole
+of it. Given `population_size` it hands the construction above to
+`ss_fixed_point()`, which solves the combined inclusion and the degree
+table together — the weights determine the table, the table determines the
+weights — with the seeds depleted from the pool inside the loop:
 
 ```{r}
 w <- rds_weights(rdsmadrona$degree, sw, population_size = 1000)
 sum(w$weights)          # calibrated to N
 w$seed_mass_share       # share of weight mass on the seed stratum
 ```
+
+`w$pi_recruit` and `w$pi_seed_channel` return the two channels separately
+if you want to see which route is carrying a subject. Omitting
+`population_size` gives the VH small-fraction limit of the same
+construction, where the cross term vanishes as second order.
+
+One subtlety only matters when the seeds are a large share of the sample.
+The seed channel is observed for the seeds but not for the recruits: a
+recruit was *not* selected as a seed, and what we need is the probability
+it could have been. That is imputed from the declared design, and
+`seed_design` names it — `"srs"` (the default assumption) spreads the seed
+channel flat, while `"ppd"` shapes it proportional to degree:
+
+```{r}
+rds_weights(rdsmadrona$degree, sw, population_size = 1000,
+            seed_design = "ppd")$seed_mass_share
+```
+
+Declaring this wrongly costs little when the seeds are a small fraction of
+the sample or the sample is a large fraction of the population, and the
+package assumes `"srs"` without complaint. It matters most in the ordinary
+RDS regime of a small sampling fraction with many seeds, so declare it when
+the seeds were drawn proportional to degree.
+
+Note that `rds_estimate(method = "ss")` refuses `seed_weights` rather than
+accepting and ignoring them. There is deliberately no seed-weighted SS
+*point* estimator, because there is nothing for one to do that
+`rds_weights()` does not already do.
 
 ## The bootstrap
 

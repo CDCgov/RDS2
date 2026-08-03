@@ -9,7 +9,7 @@ sample_rds(
   n,
   n_seeds = 10,
   coupons = 3,
-  seed_design = c("degree", "srs", "pps", "group", "fixed"),
+  seed_design = c("degree", "srs", "ppd", "group", "fixed"),
   seeds = NULL,
   seed_group = NULL,
   seed_prop = 1,
@@ -27,7 +27,7 @@ sample_rds(
 \item{coupons}{Maximum recruits per subject. Use \code{Inf} for no cap.}
 
 \item{seed_design}{How seeds are selected. \code{"degree"} draws degree-biased
-convenience seeds; \code{"srs"} draws them by simple random sampling; \code{"pps"}
+convenience seeds; \code{"srs"} draws them by simple random sampling; \code{"ppd"}
 draws them with probability proportional to degree; \code{"group"} draws each
 seed from \code{seed_group} with probability \code{seed_prop} and degree-biased from
 the remaining groups otherwise; \code{"fixed"} uses \code{seeds} exactly.}
