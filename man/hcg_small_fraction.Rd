@@ -11,8 +11,8 @@ hcg_small_fraction(
   degree,
   data = NULL,
   population_size = NULL,
+  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
   seed_weights = NULL,
-  seed_design = NULL,
   weights = FALSE
 )
 }
@@ -32,6 +32,11 @@ which is the raw-vector call style.}
 \item{population_size}{Optional known N; used only to report \code{group_size}
 (the prevalence estimate itself is scale-free).}
 
+\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"}. This
+estimator only stores it (as \code{seed_design_declared}) for
+\code{\link[=rds_weights]{rds_weights()}} and the bootstrap; the finite-population path is where
+it does real work. Meaningful only with \code{seed_weights}.}
+
 \item{seed_weights}{Optional design weights for RANDOMLY SELECTED seeds:
 a vector with one entry per subject, a positive
 weight at every seed position and NA at every non-seed position.
@@ -41,11 +46,6 @@ improvement; convenience-chosen seeds must use the default NULL, which
 preserves seed conditioning. Weights should be normalized so
 their sum is the seed sample's effective size (section 5.3); sums
 <= 1 or > n_seeds are warned about and Kish-rescaled.}
-
-\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"}. This
-estimator only stores it (as \code{seed_design_declared}) for
-\code{\link[=rds_weights]{rds_weights()}} and the bootstrap; the finite-population path is where
-it does real work. Meaningful only with \code{seed_weights}.}
 
 \item{weights}{If \code{TRUE}, compute per-subject sample weights and attach
 them to the fit. \code{FALSE} by default: weights are extra work, not a

@@ -45,6 +45,21 @@
 #' @param impute_degree Impute missing degrees with the within-group median.
 #'   Applies identically under both methods -- they share one preparation
 #'   pipeline.
+#' @param seed_weights Design weights for randomly selected seeds: one entry
+#'   per subject, a positive weight at every seed and `NA` elsewhere.
+#'   Supplying them asserts the seeds are a probability sample from the
+#'   target population, so their randomness is carried into the estimate and
+#'   propagated by [rds_bootstrap()]. Resolved against `data` like the other
+#'   columns. HCG only.
+#' @param seed_design How the seeds were drawn: `"fixed"` (they were not a
+#'   random draw, so condition on them), `"srs"` (equal probability) or
+#'   `"ppd"` (proportional to degree, as when seeds come from the leaves of
+#'   an earlier study). Declaring `"srs"` or `"ppd"` without `seed_weights`
+#'   generates the weights that design implies, so the design can be stated
+#'   instead of hand-built. When weights ARE supplied it declares the shape
+#'   of the recruits' imputed seed channel instead. Defaults to `"fixed"`
+#'   with no weights and `"srs"` with them; `"fixed"` together with
+#'   `seed_weights` is a contradiction and errors. HCG only.
 #' @param ... Estimator-specific options, validated against the selected
 #'   method's known set and **never silently ignored** -- an option belonging
 #'   to the other method errors, naming which method it applies to.
@@ -62,10 +77,8 @@
 #'   separately), `transition_pooling_min_groups` (default 5; pooling is not
 #'   attempted
 #'   below this many groups, so a negative/positive/indeterminate coding is
-#'   never collapsed merely because two levels are rare), `seed_weights`
-#'   (design weights for randomly selected seeds; HCG-only -- the seeded
-#'   estimator and its bootstrap are HCG machinery), and [hcg()]'s fitting
-#'   options (`tol`, `max_iterations`, `verbose`, `nodes`).
+#'   never collapsed merely because two levels are rare), and [hcg()]'s
+#'   fitting options (`tol`, `max_iterations`, `verbose`, `nodes`).
 #'
 #'   For `method = "ss"`: `fit` (a prior [ss_fixed_point()] result, so one
 #'   degree fit can serve several outcomes; the fit's degrees are checked
@@ -228,10 +241,27 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                          data = NULL, method = c("hcg", "ss"),
                          population_size = NULL, small_fraction = NULL,
                          subset = NULL, weights = TRUE, impute_degree = TRUE,
+                         seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+                         seed_weights = NULL,
                          ...) {
   method <- match.arg(method)
   dots <- list(...)
   .check_estimator_dots(dots, method)
+  # seed_weights is resolved against `data` like the other columns (it was
+  # a `...` argument once, and was NOT). seed_design is forced only after
+  # that, since its default reads seed_weights -- see seed-design.R.
+  seed_weights <- if (missing(seed_weights)) NULL else
+    .mask_eval(enquo(seed_weights), data)
+  seed_design <- .check_seed_design(seed_design, seed_weights)
+  if (method == "ss" && !identical(seed_design, "fixed")) {
+    stop("`", if (is.null(seed_weights)) "seed_design" else "seed_weights",
+         "` is an HCG option; method = \"ss\" does not take it. Successive ",
+         "sampling has no separate seed-weighted point estimator, because ",
+         "there is nothing for one to do that rds_weights() does not ",
+         "already do: fit with method = \"ss\" and take the weights from ",
+         "rds_weights(degree, seed_weights = , seed_design = ).",
+         call. = FALSE)
+  }
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), time = missing(time))
   outcome <- .getvar(enquo(outcome), data, "outcome")
@@ -287,10 +317,15 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
         .dot(dots, "transition_rare_group_count_limit", 10),
       transition_pooling_min_groups =
         .dot(dots, "transition_pooling_min_groups", 5),
-      hcg_args = dots[setdiff(names(dots),
-                              c("breaks", "transition_combine_rare_groups",
-                                "transition_rare_group_count_limit",
-                                "transition_pooling_min_groups"))])
+      # The seed arguments join hcg_args rather than being passed
+      # separately, so the recruitment-order reorder below and the
+      # bootstrap's replay of hcg_args both keep working unchanged.
+      hcg_args = c(dots[setdiff(names(dots),
+                                c("breaks", "transition_combine_rare_groups",
+                                  "transition_rare_group_count_limit",
+                                  "transition_pooling_min_groups"))],
+                   list(seed_design = seed_design),
+                   if (!is.null(seed_weights)) list(seed_weights = seed_weights)))
   }
   # Only the front door knows how the subset was written; the internal fit
   # functions take an evaluated logical vector.
@@ -303,9 +338,12 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 # option that belongs to the OTHER method gets an error saying so, which is
 # the difference between "unrecognized argument `breaks`" and an answer.
 .estimator_dots <- list(
+  # seed_weights / seed_design were once dots; they are named arguments of
+  # rds_estimate() now, so a named call binds them to the formals and they
+  # never reach here. The method check for them lives in rds_estimate().
   hcg = c("breaks", "transition_combine_rare_groups",
           "transition_rare_group_count_limit",
-          "transition_pooling_min_groups", "seed_weights", "seed_design",
+          "transition_pooling_min_groups",
           "tol", "max_iterations", "verbose", "nodes"),
   ss = c("fit", "inclusion", "nodes", "tol", "damping", "max_iterations")
 )

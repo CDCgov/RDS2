@@ -557,16 +557,14 @@ hcg_small_fraction <- function(outcome,
                                degree,
                                data = NULL,
                                population_size = NULL,
+                               seed_design = if (is.null(seed_weights)) "fixed" else "srs",
                                seed_weights = NULL,
-                               seed_design = NULL,
                                weights = FALSE) {
-  if (!is.null(seed_design)) {
-    seed_design <- match.arg(seed_design, c("srs", "ppd"))
-  }
-  # The argument is captured before the local `seed_design <-
-  # normalize_seed_weights(...)` below shadows it (that local predates the
-  # argument and is renamed on the finite path only).
-  seed_design_arg <- seed_design
+  # NOTE: seed_design is NOT touched here. Its default is a promise that
+  # reads seed_weights, so forcing it before the data-mask resolution below
+  # would evaluate the CALLER's unevaluated expression -- which for the
+  # masked call style (data = d, seed_weights = sw, sw a column of d) fails
+  # with "object 'sw' not found". It is forced after that resolution.
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights))
   outcome <- .getvar(enquo(outcome), data, "outcome")
@@ -578,6 +576,8 @@ hcg_small_fraction <- function(outcome,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
     .mask_eval(enquo(seed_weights), data)
+  # Forced HERE, not in the signature: see the note at the top of the body.
+  seed_design <- .check_seed_design(seed_design, seed_weights)
 
   stopifnot(
     length(subject_id) == length(recruiter_id),
@@ -592,7 +592,12 @@ hcg_small_fraction <- function(outcome,
   if (all(is_seed)) {
     stop("no non-seed subjects: nothing to estimate")
   }
-  seed_design <- normalize_seed_weights(seed_weights, is_seed, outcome)
+  # Convenience form: a declared design with no weights supplied generates
+  # them. Done BEFORE normalize_seed_weights() rather than inside it, so
+  # generated weights face exactly the same validation as supplied ones.
+  seed_weights <- .seed_weights_from_design(seed_weights, degree, is_seed,
+                                            seed_design, population_size)
+  seed_norm <- normalize_seed_weights(seed_weights, is_seed, outcome)
 
   # Degrees: harmonic mean (Volz-Heckathorn) of non-seed degrees per group.
   # Computed before the transition fit because the seeded fixed point (S3)
@@ -619,12 +624,12 @@ hcg_small_fraction <- function(outcome,
   transition_counts <- table(recruiter_outcome, outcome)
   warn_structural_degeneracies(
     transition_counts, table(outcome),
-    seed_tally = if (!is.null(seed_design)) seed_design$tally else NULL
+    seed_tally = if (!is.null(seed_norm)) seed_norm$tally else NULL
   )
-  theta_fit <- if (is.null(seed_design)) {
+  theta_fit <- if (is.null(seed_norm)) {
     hcg_transition(transition_counts)
   } else {
-    reversible_theta_seeded(transition_counts, seed_design$tally,
+    reversible_theta_seeded(transition_counts, seed_norm$tally,
                             mean_degree)
   }
   row_flow <- theta_fit$row_flow
@@ -647,7 +652,7 @@ hcg_small_fraction <- function(outcome,
                       degree = degree, outcome = outcome,
                       stringsAsFactors = FALSE),
     estimation_mode = "small_fraction",
-    transition_method = if (is.null(seed_design)) {
+    transition_method = if (is.null(seed_norm)) {
       "reversible"
     } else {
       "reversible_seeded"
@@ -663,11 +668,11 @@ hcg_small_fraction <- function(outcome,
     iterations = theta_fit$iterations,
     converged = theta_fit$converged
   )
-  if (!is.null(seed_design)) {
-    seed_share <- seed_design$tally / sum(seed_design$tally)
+  if (!is.null(seed_norm)) {
+    seed_share <- seed_norm$tally / sum(seed_norm$tally)
     positive_share <- seed_share > 0
-    result$seed_tally <- seed_design$tally
-    result$seed_n_eff <- seed_design$n_eff
+    result$seed_tally <- seed_norm$tally
+    result$seed_n_eff <- seed_norm$n_eff
     result$seed_loglik <- theta_fit$loglik
     result$seed_chi_sq <- if (any(y_hat > 1e-12 & !positive_share)) {
       Inf
@@ -679,10 +684,10 @@ hcg_small_fraction <- function(outcome,
     # derive everything seed-related from the fit alone. Only the
     # relative structure matters downstream.
     seed_weights_full <- rep(NA_real_, length(subject_id))
-    seed_weights_full[is_seed] <- seed_design$weights
+    seed_weights_full[is_seed] <- seed_norm$weights
     result$seed_weights <- seed_weights_full
   }
-  result$seed_design_declared <- seed_design_arg
+  result$seed_design_declared <- seed_design
   if (!is.null(population_size)) {
     group_size <- population_size * y_hat
     names(group_size) <- groups
@@ -763,15 +768,15 @@ hcg_exact <- function(outcome,
                       max_iterations = 100L,
                       verbose = FALSE,
                       nodes = 128,
+                      seed_design = if (is.null(seed_weights)) "fixed" else "srs",
                       seed_weights = NULL,
-                      seed_design = NULL,
                       weights = FALSE) {
+  # seed_design is NOT touched until seed_weights is resolved below: its
+  # default is a promise reading seed_weights, and forcing it early would
+  # evaluate the caller's unevaluated (possibly data-masked) expression.
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), seed_weights = missing(seed_weights),
           time = missing(time))
-  if (!is.null(seed_design)) {
-    seed_design <- match.arg(seed_design, c("srs", "ppd"))
-  }
   outcome <- .getvar(enquo(outcome), data, "outcome")
   subject_id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data,
                         "id")
@@ -781,6 +786,8 @@ hcg_exact <- function(outcome,
                     "degree")
   seed_weights <- if (.m[["seed_weights"]]) NULL else
     .mask_eval(enquo(seed_weights), data)
+  # Forced HERE, not in the signature: see the note at the top of the body.
+  seed_design <- .check_seed_design(seed_design, seed_weights)
 
   # `time` is required here and used ONLY to verify that the rows are in
   # recruitment order -- the estimator never otherwise reads it. It is an
@@ -814,6 +821,11 @@ hcg_exact <- function(outcome,
   # hcg_transition_ml, and the seeded reversible fixed point supplies the
   # warm start (it opens a Hole B group's diagonal support, which the
   # Eq. (4) refit then keeps).
+  # Convenience form: a declared design with no weights supplied generates
+  # them. Done BEFORE normalize_seed_weights() rather than inside it, so
+  # generated weights face exactly the same validation as supplied ones.
+  seed_weights <- .seed_weights_from_design(seed_weights, degree, is_seed,
+                                            seed_design, population_size)
   seed_norm <- normalize_seed_weights(seed_weights, is_seed, outcome)
   seed_tally <- if (is.null(seed_norm)) NULL else seed_norm$tally
   # Per-subject normalized seed weights (NA off seeds), in the form block B's

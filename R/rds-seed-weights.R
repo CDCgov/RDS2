@@ -40,15 +40,28 @@
 #'   NA at every non-seed position (the NA pattern IS the seed
 #'   indicator). Only the relative weights matter. Supplying weights
 #'   asserts the seeds are a probability sample from the target
-#'   population.
+#'   population. May be omitted in favour of `is_seed` + `seed_design`,
+#'   which generates them from the declared design.
+#' @param is_seed Logical, one entry per subject, TRUE at the seeds. Only
+#'   needed for the convenience form, where `seed_weights` is absent and
+#'   so cannot carry the seed indicator in its NA pattern; supply it with
+#'   `seed_design`.
 #' @param population_size Known N. NULL (default) gives the VH
 #'   small-fraction limit, which needs no numeric N; a value hands the whole
 #'   construction to [ss_fixed_point()]'s joint dual-frame solver, which
 #'   iterates the combined inclusion and the degree table to
 #'   self-consistency.
-#' @param seed_design Declared seed design (`"srs"` or `"ppd"`), shaping the
-#'   recruits' imputed seed channel; see [ss_fixed_point()]. NULL (the
-#'   default) assumes `"srs"`.
+#' @param seed_design How the seeds were drawn: `"srs"` (equal
+#'   probability) or `"ppd"` (proportional to degree). It does two jobs.
+#'   It shapes the recruits' imputed seed channel (see
+#'   [ss_fixed_point()]), and when `seed_weights` is absent it GENERATES
+#'   the seed weights the declared design implies -- 1 per seed under
+#'   `"srs"`, and under `"ppd"` either `1/degree` or, above a 1% seed
+#'   fraction with `population_size` known, the exact successive-sampling
+#'   inclusion fitted on the seed degrees. Either way they are scaled so
+#'   they total Kish's effective sample size. NULL (the default) assumes
+#'   `"srs"` when weights are supplied and `"fixed"` (condition on the
+#'   seeds) when they are not.
 #' @return List with `weights` (summing to N, or n when N is absent),
 #'   the N-scaled channel components `pi_recruit` and `pi_seed_channel`,
 #'   `is_seed`, `seed_mass_share` (fraction of total weight mass on the
@@ -63,15 +76,46 @@
 #' sum(w$weights)
 #' w$seed_mass_share                     # share of weight on the seed stratum
 #' @export
+# NOTE: seed_design deliberately does NOT precede seed_weights here, unlike
+# every other function that takes both. `rds_weights(degree, sw)` is the
+# documented raw-vector call and is used positionally throughout the tests,
+# examples and vignette; moving seed_design ahead of seed_weights would bind
+# a weight vector to it silently. Position 2 is part of this method's
+# contract in a way it is not anywhere else.
 rds_weights.default <- function(x,
-                                seed_weights,
+                                seed_weights = NULL,
                                 data = NULL,
                                 population_size = NULL,
                                 seed_design = NULL,
+                                is_seed = NULL,
                                 ...) {
   degree <- .getvar(enquo(x), data, "degree", "x")
-  seed_weights <- .mask_eval(enquo(seed_weights), data)
+  # A missing seed_weights is legal ONLY in the convenience form, where
+  # is_seed says which rows are seeds and seed_design says how they were
+  # drawn. Otherwise the NA pattern of seed_weights IS the seed indicator.
+  seed_weights <- if (missing(seed_weights)) NULL else
+    .mask_eval(enquo(seed_weights), data)
+  is_seed <- if (is.null(is_seed)) NULL else .mask_eval(enquo(is_seed), data)
   n <- length(degree)
+  if (is.null(seed_weights) && is.null(is_seed)) {
+    stop("rds_weights() needs to know which subjects are seeds. Either ",
+         "supply seed_weights (a positive weight at every seed, NA ",
+         "elsewhere -- the NA pattern is the seed indicator), or supply ",
+         "is_seed together with seed_design to have the weights generated ",
+         "from the declared design. For a grouped HCG fit, pass the fit ",
+         "itself: rds_weights(fit).", call. = FALSE)
+  }
+  seed_design <- .check_seed_design(seed_design, seed_weights)
+  if (is.null(seed_weights)) {
+    stopifnot(length(is_seed) == n, is.logical(is_seed), !anyNA(is_seed))
+    if (identical(seed_design, "fixed")) {
+      stop("is_seed was supplied without seed_weights and without a seed ",
+           "design to generate them from. Pass seed_design = \"srs\" or ",
+           "\"ppd\" to declare how the seeds were drawn.", call. = FALSE)
+    }
+    seed_weights <- .seed_weights_from_design(NULL, degree, is_seed,
+                                              seed_design, population_size)
+  }
   stopifnot(
     length(seed_weights) == n,
     all(is.finite(degree)),

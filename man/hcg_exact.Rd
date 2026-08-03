@@ -16,8 +16,8 @@ hcg_exact(
   max_iterations = 100L,
   verbose = FALSE,
   nodes = 128,
+  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
   seed_weights = NULL,
-  seed_design = NULL,
   weights = FALSE
 )
 }
@@ -52,6 +52,12 @@ prevalence estimate \code{y_hat} between successive outer iterations.}
 \item{nodes}{Quadrature nodes passed to the block-B degree fit;
 nodes is adaptively increased over the iterations to improve convergence.}
 
+\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"}; shapes the
+recruits' imputed seed channel in block B's degree solver (see
+\code{\link[=ss_fixed_point]{ss_fixed_point()}}) and is stored on the fit as
+\code{seed_design_declared} so \code{\link[=rds_weights]{rds_weights()}} and the bootstrap read the
+same declaration. Meaningful only with \code{seed_weights}.}
+
 \item{seed_weights}{Optional design weights for randomly selected seeds
 (see \code{hcg_small_fraction} for the contract and warnings).
 On the finite-population path the seed factor is added to block A's
@@ -60,12 +66,6 @@ fixed point supplies block A's warm start, and block B's degree solver
 runs the joint dual-frame estimating equation with the group's seed
 weights; the return value gains
 \code{seed_tally}, \code{seed_n_eff}, and \code{seed_chi_sq}.}
-
-\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"}; shapes the
-recruits' imputed seed channel in block B's degree solver (see
-\code{\link[=ss_fixed_point]{ss_fixed_point()}}) and is stored on the fit as
-\code{seed_design_declared} so \code{\link[=rds_weights]{rds_weights()}} and the bootstrap read the
-same declaration. Meaningful only with \code{seed_weights}.}
 
 \item{weights}{If \code{TRUE}, compute per-subject sample weights and attach
 them to the fit. \code{FALSE} by default: weights are extra work, not a

@@ -6,10 +6,11 @@
 \usage{
 \method{rds_weights}{default}(
   x,
-  seed_weights,
+  seed_weights = NULL,
   data = NULL,
   population_size = NULL,
   seed_design = NULL,
+  is_seed = NULL,
   ...
 )
 }
@@ -21,7 +22,8 @@ one entry per subject, a positive weight at every seed position and
 NA at every non-seed position (the NA pattern IS the seed
 indicator). Only the relative weights matter. Supplying weights
 asserts the seeds are a probability sample from the target
-population.}
+population. May be omitted in favour of \code{is_seed} + \code{seed_design},
+which generates them from the declared design.}
 
 \item{data}{Optional data frame that the variable arguments are resolved
 against. Absent, or lacking the named column, they resolve in the caller,
@@ -33,9 +35,22 @@ construction to \code{\link[=ss_fixed_point]{ss_fixed_point()}}'s joint dual-fra
 iterates the combined inclusion and the degree table to
 self-consistency.}
 
-\item{seed_design}{Declared seed design (\code{"srs"} or \code{"ppd"}), shaping the
-recruits' imputed seed channel; see \code{\link[=ss_fixed_point]{ss_fixed_point()}}. NULL (the
-default) assumes \code{"srs"}.}
+\item{seed_design}{How the seeds were drawn: \code{"srs"} (equal
+probability) or \code{"ppd"} (proportional to degree). It does two jobs.
+It shapes the recruits' imputed seed channel (see
+\code{\link[=ss_fixed_point]{ss_fixed_point()}}), and when \code{seed_weights} is absent it GENERATES
+the seed weights the declared design implies -- 1 per seed under
+\code{"srs"}, and under \code{"ppd"} either \code{1/degree} or, above a 1\% seed
+fraction with \code{population_size} known, the exact successive-sampling
+inclusion fitted on the seed degrees. Either way they are scaled so
+they total Kish's effective sample size. NULL (the default) assumes
+\code{"srs"} when weights are supplied and \code{"fixed"} (condition on the
+seeds) when they are not.}
+
+\item{is_seed}{Logical, one entry per subject, TRUE at the seeds. Only
+needed for the convenience form, where \code{seed_weights} is absent and
+so cannot carry the seed indicator in its NA pattern; supply it with
+\code{seed_design}.}
 
 \item{...}{Unused.}
 }

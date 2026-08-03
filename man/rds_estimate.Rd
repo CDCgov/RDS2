@@ -17,6 +17,8 @@ rds_estimate(
   subset = NULL,
   weights = TRUE,
   impute_degree = TRUE,
+  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+  seed_weights = NULL,
   ...
 )
 }
@@ -70,6 +72,23 @@ from those weights either way.}
 Applies identically under both methods -- they share one preparation
 pipeline.}
 
+\item{seed_design}{How the seeds were drawn: \code{"fixed"} (they were not a
+random draw, so condition on them), \code{"srs"} (equal probability) or
+\code{"ppd"} (proportional to degree, as when seeds come from the leaves of
+an earlier study). Declaring \code{"srs"} or \code{"ppd"} without \code{seed_weights}
+generates the weights that design implies, so the design can be stated
+instead of hand-built. When weights ARE supplied it declares the shape
+of the recruits' imputed seed channel instead. Defaults to \code{"fixed"}
+with no weights and \code{"srs"} with them; \code{"fixed"} together with
+\code{seed_weights} is a contradiction and errors. HCG only.}
+
+\item{seed_weights}{Design weights for randomly selected seeds: one entry
+per subject, a positive weight at every seed and \code{NA} elsewhere.
+Supplying them asserts the seeds are a probability sample from the
+target population, so their randomness is carried into the estimate and
+propagated by \code{\link[=rds_bootstrap]{rds_bootstrap()}}. Resolved against \code{data} like the other
+columns. HCG only.}
+
 \item{...}{Estimator-specific options, validated against the selected
 method's known set and \strong{never silently ignored} -- an option belonging
 to the other method errors, naming which method it applies to.
@@ -87,10 +106,8 @@ the transition matrix only; the pooled groups are still reported
 separately), \code{transition_pooling_min_groups} (default 5; pooling is not
 attempted
 below this many groups, so a negative/positive/indeterminate coding is
-never collapsed merely because two levels are rare), \code{seed_weights}
-(design weights for randomly selected seeds; HCG-only -- the seeded
-estimator and its bootstrap are HCG machinery), and \code{\link[=hcg]{hcg()}}'s fitting
-options (\code{tol}, \code{max_iterations}, \code{verbose}, \code{nodes}).
+never collapsed merely because two levels are rare), and \code{\link[=hcg]{hcg()}}'s
+fitting options (\code{tol}, \code{max_iterations}, \code{verbose}, \code{nodes}).
 
 For \code{method = "ss"}: \code{fit} (a prior \code{\link[=ss_fixed_point]{ss_fixed_point()}} result, so one
 degree fit can serve several outcomes; the fit's degrees are checked

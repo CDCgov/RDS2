@@ -10,8 +10,8 @@ ss_fixed_point(
   population_size,
   inclusion = c("normal", "exact"),
   seeds = NULL,
+  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
   seed_weights = NULL,
-  seed_design = NULL,
   seed_rate = NULL,
   tol = 1e-04,
   max_iterations = 2000L,
@@ -46,6 +46,13 @@ the fitted table exactly (their observed occupancy is added back, so
 seed + recruit degree distribution). \code{NULL} (the default) reproduces the
 historical behaviour, which treats every row as a draw.}
 
+\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"} (probability
+proportional to degree), used to shape the recruits' imputed seed
+channel. \code{NULL} (the default) assumes \code{"srs"}: the flat aggregate
+imputation is exactly the srs form. Declare \code{"ppd"} for degree-biased
+seed designs, where the flat shape misallocates the channel once seeds
+are a material share of the sample.}
+
 \item{seed_weights}{Optional design weights for the seeds: a vector of
 length \code{length(degrees)}, positive on seed rows and \code{NA} elsewhere.
 Supplying them switches the solver to the joint dual-frame estimating
@@ -54,13 +61,6 @@ equation: every unit's inclusion is
 weights (Hajek-scaled) and the recruitment channel from the depleted
 pool, iterated to self-consistency. Omitted, seeds are conditioned on
 (\eqn{\pi_T \in \{0,1\}}), which is the same formula at its boundary.}
-
-\item{seed_design}{Declared seed design, \code{"srs"} or \code{"ppd"} (probability
-proportional to degree), used to shape the recruits' imputed seed
-channel. \code{NULL} (the default) assumes \code{"srs"}: the flat aggregate
-imputation is exactly the srs form. Declare \code{"ppd"} for degree-biased
-seed designs, where the flat shape misallocates the channel once seeds
-are a material share of the sample.}
 
 \item{seed_rate}{Optional scalar overriding the imputed seed-channel rate,
 for callers (block B) whose group is a slice of a larger design: the

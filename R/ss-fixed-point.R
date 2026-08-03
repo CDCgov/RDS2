@@ -153,8 +153,8 @@ ss_fixed_point <- function(degrees,
                            population_size,
                            inclusion = c("normal", "exact"),
                            seeds = NULL,
+                           seed_design = if (is.null(seed_weights)) "fixed" else "srs",
                            seed_weights = NULL,
-                           seed_design = NULL,
                            seed_rate = NULL,
                            tol = 1e-4,
                            max_iterations = 2000L,
@@ -190,6 +190,22 @@ ss_fixed_point <- function(degrees,
          "which rows the weights belong to.", call. = FALSE)
   }
 
+  # `degrees` is a plain vector here (resolved above), so seed_design can be
+  # forced now. The convenience form generates the weights a declared design
+  # implies; supplied weights pass through untouched. See seed-design.R.
+  seed_design <- .check_seed_design(seed_design, seed_weights)
+  if (!is.null(seeds)) {
+    seed_weights <- .seed_weights_from_design(seed_weights, degrees, seeds,
+                                              seed_design, N)
+  } else if (!identical(seed_design, "fixed")) {
+    stop("seed_design = \"", seed_design, "\" declares how the seeds were ",
+         "drawn, but `seeds` was not supplied, so the solver does not know ",
+         "which rows are seeds.", call. = FALSE)
+  }
+  # Downstream the declaration is only the imputation SHAPE, and "fixed"
+  # means there is no seed channel to shape.
+  seed_design_shape <- if (identical(seed_design, "fixed")) NULL else seed_design
+
   # The call's own settings, carried on the fit. The method = "ss" branch of
   # rds_estimate() reads them so
   # that bootstrapping refits the SAME estimator on each replicate rather than
@@ -207,12 +223,12 @@ ss_fixed_point <- function(degrees,
                  seeded = !is.null(seed_weights),
                  n_seeds = if (is.null(seeds)) NA_integer_ else
                    as.integer(sum(seeds)),
-                 seed_design = seed_design)
+                 seed_design = seed_design_shape)
 
   if (!is.null(seeds)) {
     return(.ss_fixed_point_seeded(
       degrees = degrees, N = N, inclusion = inclusion, seeds = seeds,
-      seed_weights = seed_weights, seed_design = seed_design,
+      seed_weights = seed_weights, seed_design = seed_design_shape,
       seed_rate = seed_rate, tol = tol,
       max_iterations = max_iterations, damping = damping, start = start,
       nodes = nodes, recipe = recipe))

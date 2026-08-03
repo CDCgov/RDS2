@@ -345,20 +345,37 @@ were drawn from what the seeds left behind, not from the whole population.
 Conditioning is the boundary case `pi_T` in `{0, 1}` of that same formula —
 one for the seeds, zero for everyone else.
 
-For the HCG family, pass it to the estimator; the seed groups become data,
-with their own factor in the transition likelihood:
+For the HCG family you can simply say how the seeds were drawn, and the
+weights that design implies are built for you. `"srs"` asserts a uniform
+random draw; `"ppd"` asserts one proportional to degree, which is what you
+have when the seeds are the leaves of an earlier RDS study:
 
 ```{r}
 data(rdsmadrona)
+tt <- seq_len(nrow(rdsmadrona))
+
+coef(rds_estimate(factor(disease), data = rdsmadrona, time = tt,
+                  population_size = 1000, seed_design = "srs"))
+```
+
+If the seeds' own inclusion probabilities are already known — from a clinic
+roster, or from a previous survey's weights — supply them instead with
+`seed_weights` and they are used as given:
+
+```{r}
 is_seed <- !(rdsmadrona$recruiter_id %in% rdsmadrona$id)
 sw <- ifelse(is_seed, 1, NA_real_)
 
-coef(hcg(disease, data = rdsmadrona, population_size = 1000,
-         time = seq_len(nrow(rdsmadrona)), seed_weights = sw))
+coef(rds_estimate(factor(disease), data = rdsmadrona, time = tt,
+                  population_size = 1000, seed_weights = sw))
 ```
 
-Equal weights assert a uniform random seed draw. This barely moves the
-unseeded estimate, as there are very few seeds.
+Equal weights are exactly what `"srs"` generates, so those two agree. Either
+way the seed groups become data, with their own factor in the transition
+likelihood; here it barely moves the unseeded estimate, as there are very
+few seeds. The default, `seed_design = "fixed"`, conditions on the seeds
+instead — and saying `"fixed"` while also supplying `seed_weights` is a
+contradiction, so it is an error rather than a silent choice between them.
 
 For SS/VH there is no separate estimator to call: the seed information is
 absorbed entirely at the weighting layer, so `rds_weights()` is the whole
