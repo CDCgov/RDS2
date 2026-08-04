@@ -34,7 +34,8 @@
                          time = NULL, population_size = NULL,
                          small_fraction = NULL, subset = NULL,
                          weights = TRUE, impute_degree = TRUE,
-                         fit = NULL, ss_opts = list()) {
+                         fit = NULL, ss_opts = list(),
+                         seed_weights = NULL, seed_design = NULL) {
   if (!is.null(population_size)) {
     if (!is.numeric(population_size) || length(population_size) != 1 ||
         is.na(population_size) || population_size <= 0) {
@@ -115,15 +116,43 @@
   if (is.null(fit)) {
     vh <- if (is.null(small_fraction)) is.null(population_size) else
       isTRUE(small_fraction)
-    # Seeds are conditioned on (SEED_CONDITIONING_PLAN2.md): the finite fit
-    # pins them as certainty units (weight 1), the VH limit zeroes them.
+    # Seeds are conditioned on by default (SEED_CONDITIONING_PLAN2.md): the
+    # finite fit pins them as certainty units (weight 1), the VH limit
+    # zeroes them. With seed_weights or a declared seed_design they are
+    # instead treated as the probability sample they were, by the same
+    # joint solver -- there is no separate seeded estimator, only this one
+    # at a non-degenerate pi_T. The seed set comes from the tree, so no
+    # seed indicator argument is needed.
     is_seed_u <- !(rids %in% ids)
+    # NO permutation: `deg`, `ids` and `rids` are indexed by prep$restore, so
+    # they are already back in the CALLER's row order, and seed_weights
+    # arrives in that order too. (The HCG path is the mirror image -- there
+    # the data is left in recruitment order and the weights are sorted to
+    # match, rds-estimate.R. Getting this backwards moves an estimate
+    # silently; that is what happened when seed_weights first rode in
+    # through `...` unsorted.) Asserted rather than assumed:
+    sw_u <- seed_weights
+    if (!is.null(sw_u)) {
+      if (length(sw_u) != length(deg)) {
+        stop(sprintf("`seed_weights` must have one entry per subject (%d), not %d.",
+                     length(deg), length(sw_u)), call. = FALSE)
+      }
+      if (!identical(which(!is.na(sw_u)), which(is_seed_u))) {
+        stop("`seed_weights` must be non-NA at exactly the seed rows (the ",
+             "subjects whose recruiter is not itself in the sample) and NA ",
+             "everywhere else. Its NA pattern does not match the ",
+             "recruitment tree.", call. = FALSE)
+      }
+    }
     fit <- if (vh) {
-      .vh_fit(deg, population_size, seeds = is_seed_u)
+      .vh_fit(deg, population_size, seeds = is_seed_u,
+              seed_weights = sw_u, seed_design = seed_design)
     } else {
       do.call(ss_fixed_point, c(list(degrees = deg, data = NULL,
                                      population_size = population_size,
-                                     seeds = is_seed_u),
+                                     seeds = is_seed_u,
+                                     seed_weights = sw_u,
+                                     seed_design = seed_design),
                                 ss_opts))
     }
   }
@@ -211,24 +240,100 @@
 # and `inclusion` are deliberately absent rather than faked: at N = Inf there
 # is no finite population to count and no inclusion probability to report, and
 # inventing numbers for them would make a limit look like a fit.
-.vh_fit <- function(degrees, population_size = NULL, seeds = NULL) {
+.vh_fit <- function(degrees, population_size = NULL, seeds = NULL,
+                    seed_weights = NULL, seed_design = NULL) {
   degrees <- as.numeric(degrees)
-  w <- vh_weights(degrees, population_size = population_size, seeds = seeds)
+  n <- length(degrees)
+  seed_design <- .check_seed_design(seed_design, seed_weights)
+  if (!is.null(seeds)) {
+    # No N here by construction, so "ppd" always resolves to 1/degree; the
+    # successive-sampling refinement is undefined in this limit.
+    seed_weights <- .seed_weights_from_design(seed_weights, degrees, seeds,
+                                              seed_design, NULL)
+  } else if (!identical(seed_design, "fixed")) {
+    stop("seed_design = \"", seed_design, "\" needs `seeds` to say which ",
+         "rows are seeds.", call. = FALSE)
+  }
   # Mean degree over the degrees the estimator actually inverts: the
   # recruits'. Seeds are conditioned on, not sampled, so their degrees carry
   # no size-bias to undo -- and every other VH-limit path in the package
-  # (hcg-dual.R:590, rds-seed-weights.R:101) already computes the recruit
-  # harmonic mean, which this previously disagreed with.
+  # (hcg-dual.R:590) already computes the recruit harmonic mean, which this
+  # previously disagreed with. Under VH this is also the estimate of the
+  # POPULATION mean degree, which the "ppd" imputation below needs.
   dd <- if (is.null(seeds)) degrees else degrees[!seeds]
+  mean_degree <- length(dd) / sum(1 / dd)
+
+  pi_recruit_scaled <- NULL
+  pi_seed_scaled <- NULL
+  if (is.null(seed_weights)) {
+    w <- vh_weights(degrees, population_size = population_size, seeds = seeds)
+  } else {
+    # SEEDED VH: the N -> Inf limit of the joint dual-frame solver, not a
+    # parallel formula. Channels are N-scaled (N * pi) so they stay finite
+    # as N grows; the cross term pi_T * pi_R is O(1/N) against them and
+    # vanishes, which is why this is a sum rather than (C1)'s combination.
+    #
+    # dbar IS A FIXED POINT HERE, not a plug-in. The mean degree is the
+    # Hajek mean of the sampled degrees under the very weights it
+    # determines. Unseeded that system has a closed form -- w propto 1/d
+    # gives dbar = n / sum(1/d), the recruit harmonic mean -- which is why
+    # every unseeded path can just plug it in. With a seed channel the
+    # weights are no longer proportional to 1/d and the closed form is
+    # gone. Plugging the harmonic mean in anyway is what the retired
+    # rds_weights.default did, and measured against the solver at
+    # N = 1e7 it left a degree-CORRELATED tilt (weight ratio 0.988 to
+    # 1.009, correlation with degree 0.89) because the solver's own dbar
+    # was 12.02 against the plug-in's 11.13. Solving it removes that.
+    n_seeds <- sum(seeds)
+    n_recruit <- n - n_seeds
+    w_raw <- as.numeric(seed_weights[seeds])
+    seed_hajek <- sum(w_raw) / w_raw
+    channels <- function(dbar) {
+      a <- numeric(n)
+      # Seeds: Hajek on their own design weights, free of dbar. Recruits:
+      # the imputed channel shaped by the declared design (E2) -- flat
+      # under "srs", degree-proportional under "ppd" where N pi_T =
+      # n_s d / dbar, which is why "ppd" needs the fixed point too.
+      a[seeds] <- seed_hajek
+      a[!seeds] <- if (identical(seed_design, "ppd")) {
+        n_seeds * degrees[!seeds] / dbar
+      } else {
+        n_seeds
+      }
+      b <- n_recruit * degrees / dbar
+      list(a = a, b = b, w = ifelse(a + b > 0, 1 / (a + b), 0))
+    }
+    for (it in seq_len(100L)) {
+      ch <- channels(mean_degree)
+      upd <- sum(degrees * ch$w) / sum(ch$w)
+      if (abs(upd - mean_degree) < 1e-10 * max(1, mean_degree)) {
+        mean_degree <- upd
+        break
+      }
+      mean_degree <- upd
+    }
+    ch <- channels(mean_degree)
+    pi_seed_scaled <- ch$a
+    pi_recruit_scaled <- ch$b
+    w <- ch$w
+    total <- if (is.null(population_size)) n else as.numeric(population_size)
+    w <- w * total / sum(w)
+  }
   list(
     degree_value = sort(unique(degrees)),
     weights = w,
     degrees = degrees,
-    mean_degree = length(dd) / sum(1 / dd),   # the harmonic mean
+    mean_degree = mean_degree,
+    pi_recruit = pi_recruit_scaled,
+    pi_seed_channel = pi_seed_scaled,
     population_size = population_size,
     converged = TRUE,
     recipe = list(kind = "vh", population_size = population_size,
                   seeds_aware = !is.null(seeds),
+                  seeds_conditioned = !is.null(seeds) && is.null(seed_weights),
+                  seeded = !is.null(seed_weights),
+                  seed_design = if (identical(seed_design, "fixed")) NULL else
+                    seed_design,
                   n_seeds = if (is.null(seeds)) NA_integer_ else
                     as.integer(sum(seeds)))
   )

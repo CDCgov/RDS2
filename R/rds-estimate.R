@@ -50,7 +50,9 @@
 #'   Supplying them asserts the seeds are a probability sample from the
 #'   target population, so their randomness is carried into the estimate and
 #'   propagated by [rds_bootstrap()]. Resolved against `data` like the other
-#'   columns. HCG only.
+#'   columns. Available under both methods: the successive-sampling family
+#'   absorbs the seed design through the same joint solver, at a
+#'   non-degenerate seed channel.
 #' @param seed_design How the seeds were drawn: `"fixed"` (they were not a
 #'   random draw, so condition on them), `"srs"` (equal probability) or
 #'   `"ppd"` (proportional to degree, as when seeds come from the leaves of
@@ -59,7 +61,8 @@
 #'   instead of hand-built. When weights ARE supplied it declares the shape
 #'   of the recruits' imputed seed channel instead. Defaults to `"fixed"`
 #'   with no weights and `"srs"` with them; `"fixed"` together with
-#'   `seed_weights` is a contradiction and errors. HCG only.
+#'   `seed_weights` is a contradiction and errors. Available under both
+#'   methods.
 #' @param ... Estimator-specific options, validated against the selected
 #'   method's known set and **never silently ignored** -- an option belonging
 #'   to the other method errors, naming which method it applies to.
@@ -253,15 +256,6 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   seed_weights <- if (missing(seed_weights)) NULL else
     .mask_eval(enquo(seed_weights), data)
   seed_design <- .check_seed_design(seed_design, seed_weights)
-  if (method == "ss" && !identical(seed_design, "fixed")) {
-    stop("`", if (is.null(seed_weights)) "seed_design" else "seed_weights",
-         "` is an HCG option; method = \"ss\" does not take it. Successive ",
-         "sampling has no separate seed-weighted point estimator, because ",
-         "there is nothing for one to do that rds_weights() does not ",
-         "already do: fit with method = \"ss\" and take the weights from ",
-         "rds_weights(degree, seed_weights = , seed_design = ).",
-         call. = FALSE)
-  }
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id),
           degree = missing(degree), time = missing(time))
   outcome <- .getvar(enquo(outcome), data, "outcome")
@@ -303,7 +297,8 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
       degree = degree, time = time, population_size = population_size,
       small_fraction = small_fraction, subset = subset, weights = weights,
       impute_degree = impute_degree, fit = dots$fit,
-      ss_opts = dots[setdiff(names(dots), "fit")])
+      ss_opts = dots[setdiff(names(dots), "fit")],
+      seed_weights = seed_weights, seed_design = seed_design)
   } else {
     .rds_estimate_fit(
       outcome = outcome, id = id, recruiter_id = recruiter_id, degree = degree,

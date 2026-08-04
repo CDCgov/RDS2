@@ -122,27 +122,50 @@ test_that("the small-fraction path takes the declaration too", {
   expect_identical(a$seed_design_declared, "ppd")
 })
 
-test_that("rds_weights convenience form matches supplied weights", {
+# Invariant 21: the seeded SS estimator through the front door. The seed
+# set comes from the tree, so there is no seed-indicator argument anywhere.
+test_that("method = 'ss' takes the seed design, srs == equal weights", {
   d <- make_seeded()
   is_seed <- !(d$recruiter_id %in% d$id)
   sw <- ifelse(is_seed, 1, NA_real_)
-  a <- rds_weights(d$degree, sw, population_size = 4000)
-  b <- rds_weights(d$degree, is_seed = is_seed, seed_design = "srs",
-                   population_size = 4000)
-  expect_equal(a$weights, b$weights, tolerance = 1e-10)
-  # ppd generates something different, and still calibrates
-  p <- rds_weights(d$degree, is_seed = is_seed, seed_design = "ppd",
-                   population_size = 4000)
-  expect_equal(sum(p$weights), 4000, tolerance = 1e-6)
-  expect_false(isTRUE(all.equal(p$weights, b$weights)))
+  ss <- function(...) rds_estimate(outcome, id, recruiter_id, degree,
+                                   data = d, method = "ss",
+                                   population_size = 4000, ...)
+  a <- ss(seed_design = "srs")
+  b <- ss(seed_weights = sw)
+  expect_equal(coef(a), coef(b), tolerance = 1e-10)
+  expect_equal(a$fit$weights, b$fit$weights, tolerance = 1e-10)
+  cond <- ss()
+  expect_false(isTRUE(all.equal(unname(coef(a)), unname(coef(cond)))))
+  p <- ss(seed_design = "ppd")
+  expect_false(isTRUE(all.equal(unname(coef(p)), unname(coef(a)))))
+  expect_equal(sum(p$fit$weights), 4000, tolerance = 1e-6)
 })
 
-test_that("rds_weights refuses an unusable combination", {
-  d <- make_seeded()
-  is_seed <- !(d$recruiter_id %in% d$id)
-  expect_error(rds_weights(d$degree, population_size = 4000), "which subjects are seeds")
-  expect_error(rds_weights(d$degree, is_seed = is_seed, population_size = 4000),
-               "declare how the seeds were drawn")
+# Invariant 22: seeded VH is the N -> Inf limit of the seeded solver, not a
+# parallel formula. Before this was tested the VH branch plugged in the
+# recruit harmonic mean and left a degree-correlated tilt that did NOT
+# vanish with N; dbar is a fixed point once a seed channel exists.
+test_that("seeded VH is the large-N limit of the seeded solver", {
+  set.seed(9)
+  n <- 200L; m <- 20L
+  deg <- sample(3:30, n, TRUE)
+  seeds <- rep(c(TRUE, FALSE), c(m, n - m))
+  for (design in c("srs", "ppd")) {
+    sw <- RDS2:::.seed_weights_from_design(NULL, deg, seeds, design, NULL)
+    v <- RDS2:::.vh_fit(deg, seeds = seeds, seed_weights = sw,
+                        seed_design = design)$weights
+    v <- v / sum(v)
+    gap <- vapply(c(1e5, 1e6, 1e7), function(N) {
+      s <- ss_fixed_point(deg, population_size = N, seeds = seeds,
+                          seed_weights = sw, seed_design = design)$weights
+      max(abs(log((s / sum(s)) / v)))
+    }, numeric(1))
+    # Converging, and at the O(1/N) rate the finite-population correction
+    # implies: each tenfold N cuts the gap about tenfold.
+    expect_lt(gap[3], 1e-4)
+    expect_gt(gap[1] / gap[3], 50)
+  }
 })
 
 # Invariant 20: the 1% crossing is a deliberate, measured discontinuity

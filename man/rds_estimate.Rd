@@ -80,14 +80,17 @@ generates the weights that design implies, so the design can be stated
 instead of hand-built. When weights ARE supplied it declares the shape
 of the recruits' imputed seed channel instead. Defaults to \code{"fixed"}
 with no weights and \code{"srs"} with them; \code{"fixed"} together with
-\code{seed_weights} is a contradiction and errors. HCG only.}
+\code{seed_weights} is a contradiction and errors. Available under both
+methods.}
 
 \item{seed_weights}{Design weights for randomly selected seeds: one entry
 per subject, a positive weight at every seed and \code{NA} elsewhere.
 Supplying them asserts the seeds are a probability sample from the
 target population, so their randomness is carried into the estimate and
 propagated by \code{\link[=rds_bootstrap]{rds_bootstrap()}}. Resolved against \code{data} like the other
-columns. HCG only.}
+columns. Available under both methods: the successive-sampling family
+absorbs the seed design through the same joint solver, at a
+non-degenerate seed channel.}
 
 \item{...}{Estimator-specific options, validated against the selected
 method's known set and \strong{never silently ignored} -- an option belonging

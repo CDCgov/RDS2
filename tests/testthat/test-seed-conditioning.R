@@ -259,3 +259,82 @@ test_that("vh_weights conditions on seeds and .vh_fit matches", {
   expect_equal(vf$weights, vw)
   expect_error(vh_weights(c(2, 3), seeds = c(TRUE, TRUE)), "every row")
 })
+
+# ---------------------------------------------------------------------------
+# Ladder rung 4: the two HCG ESTIMATORS against each other.
+#
+# Rungs 1-3 all compare ss_fixed_point() to a hand-written limit. That left a
+# hole: hcg_exact() and hcg_small_fraction() are supposed to be the same
+# estimator at finite N and at N -> Inf, and nothing checked it. The hole was
+# real -- hcg_small_fraction froze dbar at the recruit harmonic mean it
+# initialised with, while hcg_exact adopts the per-group solver's dbar, so the
+# two disagreed whenever seeds carried weights.
+#
+# Weights are compared as ABSOLUTE gaps between normalized vectors, not
+# ratios: in the small-fraction limit a conditioned seed has weight exactly
+# 0, so a ratio is undefined there however well the two agree.
+#
+# NOTE ON WHAT AN ASSERTION HERE MUST SAY. Rung 2 asserted only that the error
+# did not GROW with N and sat under 5%, which a plateau satisfies -- and a
+# plateau is exactly what a non-vanishing limit gap looks like. A limit test
+# must require the gap to go to ZERO AT A RATE.
+# ---------------------------------------------------------------------------
+
+lr4_data <- local({
+  set.seed(707)
+  n <- 240L; m <- 24L
+  rid <- c(rep("seed", m), as.character(sample.int(m, n - m, replace = TRUE)))
+  data.frame(id = as.character(seq_len(n)), recruiter_id = rid,
+             degree = sample(3:25, n, TRUE),
+             outcome = factor(sample(c("a", "b"), n, TRUE)),
+             time = seq_len(n), stringsAsFactors = FALSE)
+})
+
+lr4_gap <- function(seed_weights = NULL, seed_design = NULL) {
+  q <- function(e) suppressWarnings(suppressMessages(e))
+  sf <- q(hcg_small_fraction(outcome = lr4_data$outcome, id = lr4_data$id,
+                             recruiter_id = lr4_data$recruiter_id,
+                             degree = lr4_data$degree,
+                             seed_weights = seed_weights,
+                             seed_design = seed_design))
+  wsf <- rds_weights(sf)$weights
+  wsf <- wsf / sum(wsf)
+  vapply(c(1e5, 1e6, 1e7), function(N) {
+    fp <- q(hcg_exact(outcome = lr4_data$outcome, id = lr4_data$id,
+                      recruiter_id = lr4_data$recruiter_id,
+                      degree = lr4_data$degree, time = lr4_data$time,
+                      population_size = N, seed_weights = seed_weights,
+                      seed_design = seed_design))
+    w <- rds_weights(fp)$weights
+    max(abs(w / sum(w) - wsf))
+  }, numeric(1))
+}
+
+test_that("ladder rung 4: unseeded hcg_exact tends to hcg_small_fraction", {
+  g <- lr4_gap()
+  expect_lt(g[3], 1e-3)
+  expect_gt(g[1] / g[3], 20)          # vanishing, not merely bounded
+})
+
+test_that("ladder rung 4: seeded hcg_exact tends to hcg_small_fraction", {
+  is_seed <- lr4_data$recruiter_id == "seed"
+  for (design in c("srs", "ppd")) {
+    sw <- RDS2:::.seed_weights_from_design(NULL, lr4_data$degree, is_seed,
+                                           design, NULL)
+    g <- lr4_gap(seed_weights = sw, seed_design = design)
+    expect_lt(g[3], 1e-3)
+    expect_lte(g[3], g[1] * 1.05)          # and not growing
+    # A RATE check only where a rate is meaningful. A plateau is the
+    # signature of a wrong limit -- rung 2 sat at 1.2e-2 for exactly that
+    # reason -- so where the gap is still large, demand real decay. Once it
+    # is at 1e-5 there is nothing left to shrink and the ratio measures
+    # numerical noise, not convergence.
+    if (g[1] > 1e-4) expect_gt(g[1] / g[3], 5)
+  }
+})
+
+test_that("ladder rung 4: a declared design alone tends to the same place", {
+  g <- lr4_gap(seed_design = "ppd")
+  expect_lt(g[3], 1e-3)
+  expect_gt(g[1] / g[3], 20)
+})

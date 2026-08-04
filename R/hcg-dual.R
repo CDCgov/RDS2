@@ -599,10 +599,23 @@ hcg_small_fraction <- function(outcome,
                                             seed_design, population_size)
   seed_norm <- normalize_seed_weights(seed_weights, is_seed, outcome)
 
-  # Degrees: harmonic mean (Volz-Heckathorn) of non-seed degrees per group.
+  # Degrees: the Volz-Heckathorn mean degree per group, from `.vh_fit()`.
   # Computed before the transition fit because the seeded fixed point (S3)
   # needs the group mean degrees (its nu term); order is irrelevant on the
   # unseeded path.
+  #
+  # WITHOUT seed weights this is exactly the harmonic mean of the group's
+  # non-seed degrees, as it always was and bit-identically so -- weights
+  # proportional to 1/d make that the closed-form solution.
+  #
+  # WITH them it is not. A seed channel breaks the 1/d proportionality, so
+  # the mean degree becomes a fixed point (the Hajek mean of the degrees
+  # under the weights it determines) with no closed form, and `.vh_fit()`
+  # solves it. Freezing the harmonic mean here instead was a real defect:
+  # `hcg_exact` adopts its per-group solver's mean degree every outer
+  # iteration, so the two estimators disagreed by ~5% in the weights and did
+  # NOT converge as N grew. Ladder rung 4 in test-seed-conditioning.R is
+  # what pins them together now.
   harmonic_mean <- function(x) length(x) / sum(1 / x)
   overall_mean_degree <- harmonic_mean(degree[!is_seed])
   mean_degree <- vapply(
@@ -618,6 +631,43 @@ hcg_small_fraction <- function(outcome,
     numeric(1)
   )
 
+  # Seeded only: the group mean degree given a prevalence vector. The
+  # recruits' imputed seed channel is the GLOBAL rate n_seeds_total * y_g
+  # (decision E2) -- a group slice must NOT re-derive it from its own seed
+  # count, which is what block B's comment in hcg_exact warns about and
+  # what an earlier version of this did, leaving the two estimators 3.8%
+  # apart in the weights.
+  n_seeds_total <- sum(is_seed)
+  sw_full_sf <- if (is.null(seed_norm)) NULL else {
+    v <- rep(NA_real_, length(degree)); v[is_seed] <- seed_norm$weights; v
+  }
+  seeded_mean_degree <- function(y) {
+    vapply(seq_along(groups), function(gi) {
+      in_g <- outcome == groups[gi]
+      dg <- degree[in_g]
+      sg <- is_seed[in_g]
+      if (!any(!sg)) return(overall_mean_degree)
+      a_rec <- n_seeds_total * y[gi]
+      a <- numeric(length(dg))
+      w_raw <- sw_full_sf[in_g][sg]
+      a[sg] <- if (length(w_raw)) sum(w_raw) / w_raw else numeric(0)
+      n_b <- sum(!sg)
+      dbar <- mean_degree[gi]
+      for (it in seq_len(200L)) {
+        a[!sg] <- if (identical(seed_design, "ppd")) {
+          a_rec * dg[!sg] / dbar
+        } else {
+          a_rec
+        }
+        w <- 1 / (a + n_b * dg / dbar)
+        upd <- sum(dg * w) / sum(w)
+        if (abs(upd - dbar) < 1e-12 * max(1, dbar)) { dbar <- upd; break }
+        dbar <- upd
+      }
+      dbar
+    }, numeric(1))
+  }
+
   # Transitions: reversible (balance-constrained) fixed point -- (R2), or
   # its seed-weighted generalization (S3) when design weights are supplied.
   recruiter_outcome <- outcome[match(recruiter_id, subject_id)]
@@ -626,20 +676,50 @@ hcg_small_fraction <- function(outcome,
     transition_counts, table(outcome),
     seed_tally = if (!is.null(seed_norm)) seed_norm$tally else NULL
   )
-  theta_fit <- if (is.null(seed_norm)) {
-    hcg_transition(transition_counts)
-  } else {
-    reversible_theta_seeded(transition_counts, seed_norm$tally,
-                            mean_degree)
-  }
-  row_flow <- theta_fit$row_flow
-
+  # One pass is: fit the flow at the current mean degrees, then read the
+  # prevalence off it.
+  #
   # Prevalence: y_hat[k] proportional to row_flow[k] / mean_degree[k]; a group
   # with no transitions (row_flow 0) gets exactly zero. (With seed weights a
   # seeds-only group has row_flow > 0 through its Hole B diagonal cell, and
   # its prevalence comes out proportional to its seed tally.)
-  y_unnormalized <- ifelse(mean_degree > 0, row_flow / mean_degree, 0)
-  y_hat <- y_unnormalized / sum(y_unnormalized)
+  one_pass <- function(md) {
+    tf <- if (is.null(seed_norm)) {
+      hcg_transition(transition_counts)
+    } else {
+      reversible_theta_seeded(transition_counts, seed_norm$tally, md)
+    }
+    yu <- ifelse(md > 0, tf$row_flow / md, 0)
+    list(fit = tf, y = yu / sum(yu))
+  }
+  pass <- one_pass(mean_degree)
+  theta_fit <- pass$fit
+  y_hat <- pass$y
+  md_iterations <- 1L
+
+  # UNSEEDED: dbar does not depend on y_hat -- weights proportional to 1/d
+  # make the harmonic mean the exact closed form -- so the single pass above
+  # IS the answer and this loop never runs. Bit-identical to the
+  # pre-2026-08-03 code, and it costs exactly one flow fit as it always did.
+  #
+  # SEEDED: a seed channel breaks that proportionality, so dbar becomes a
+  # fixed point AND its imputed component needs y_hat, which is derived from
+  # dbar. Alternate them, exactly as hcg_exact does, and judge convergence on
+  # the absolute change in y_hat -- the reported quantity -- rather than on
+  # the dbar it derives from.
+  if (!is.null(seed_norm)) {
+    for (it in seq_len(100L)) {
+      md_new <- seeded_mean_degree(y_hat)
+      pass <- one_pass(md_new)
+      change <- max(abs(pass$y - y_hat))
+      mean_degree <- md_new
+      theta_fit <- pass$fit
+      y_hat <- pass$y
+      md_iterations <- md_iterations + 1L
+      if (change < 1e-10) break
+    }
+  }
+  row_flow <- theta_fit$row_flow
   names(y_hat) <- groups
   names(mean_degree) <- groups
 
@@ -1019,6 +1099,16 @@ hcg_exact <- function(outcome,
           n_seeds_total / population_size
         }
       }
+      # The SEEDS' own channel is global for the same reason (E2 applied to
+      # the observed side): pi_T is a property of the seed design, which is
+      # blind to the outcome, so a group must not Hajek-normalize its own
+      # slice -- that would make a design probability depend on the fitted
+      # y_hat, and would annihilate the design weight of any seed alone in
+      # its group (sum(w_g)/w_s == 1 identically). Pinning the numerator over
+      # all seeds is what makes hcg_exact agree with hcg_small_fraction,
+      # which already normalizes globally (ladder rung 4).
+      seed_scale_global <- if (is.null(seed_norm)) NULL else
+        sum(seed_norm$weights) / population_size
       fit <- ss_fixed_point(
         degrees = degree[in_group],
         population_size = target_size,
@@ -1026,6 +1116,7 @@ hcg_exact <- function(outcome,
         seed_weights = if (!is.null(seed_norm)) sw_full[in_group] else NULL,
         seed_design = seed_design,
         seed_rate = seed_rate_g,
+        seed_scale = seed_scale_global,
         start = if (!is.null(previous_fit)) {
           previous_fit$population_count
         } else {

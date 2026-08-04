@@ -156,6 +156,7 @@ ss_fixed_point <- function(degrees,
                            seed_design = if (is.null(seed_weights)) "fixed" else "srs",
                            seed_weights = NULL,
                            seed_rate = NULL,
+                           seed_scale = NULL,
                            tol = 1e-4,
                            max_iterations = 2000L,
                            damping = 0.5,
@@ -229,7 +230,7 @@ ss_fixed_point <- function(degrees,
     return(.ss_fixed_point_seeded(
       degrees = degrees, N = N, inclusion = inclusion, seeds = seeds,
       seed_weights = seed_weights, seed_design = seed_design_shape,
-      seed_rate = seed_rate, tol = tol,
+      seed_rate = seed_rate, seed_scale = seed_scale, tol = tol,
       max_iterations = max_iterations, damping = damping, start = start,
       nodes = nodes, recipe = recipe))
   }
@@ -384,10 +385,73 @@ ss_fixed_point <- function(degrees,
 # would be. Sharing one call across seed classes over-counts a seed's
 # competitors by the OTHER seed-occupied classes' +1s, ~0.07% worst case
 # (SEED_CONDITIONING_PLAN.md 4.3a); exactness would need one call per class.
+# PARAMETERS. All are supplied by ss_fixed_point(), which has already
+# validated and resolved them; this engine re-checks only what it can break
+# on. Nothing here is user-facing, so the names are the internal ones.
+#
+#   degrees     numeric, one per SAMPLED subject, seeds included, all > 0.
+#   N           population size this solve targets. Block B passes the
+#               GROUP's target size, not the whole population -- which is why
+#               anything that must be population-wide arrives separately
+#               (seed_rate, seed_scale) rather than being derived from N.
+#   inclusion   kernel: "normal" (quadrature) or "exact". Already matched.
+#   seeds       logical, one per subject, TRUE at seeds. Non-NULL always:
+#               ss_fixed_point() sends seeds = NULL to the legacy body.
+#               All-FALSE is legal and is the m = 0 case rung 3 pins.
+#   seed_weights NULL for the conditioned regime (pi_T in {0,1}); otherwise
+#               full length, positive at every seed, NA at every non-seed.
+#               The convenience form has already generated these if the
+#               caller declared a design without supplying numbers.
+#   seed_design NULL, "srs" or "ppd" -- the SHAPE of the recruits' imputed
+#               seed channel only. "fixed" never reaches here; the caller
+#               translates it to NULL, since a conditioned fit has no
+#               channel to shape.
+#   seed_rate   NULL, or a scalar pinning the recruits' imputed rate. NULL
+#               derives it from this call's own m/N, which is right for a
+#               single population and WRONG for a group slice. Block B
+#               passes the global rate (E2).
+#   seed_scale  NULL, or a scalar pinning the seeds' Hajek numerator as
+#               sum(w over ALL seeds)/N_population, so pi_T_s = seed_scale /
+#               w_s. Same reasoning as seed_rate, applied to the observed
+#               side. NULL uses this call's slice, correct when the slice is
+#               the whole sample.
+#   tol, max_iterations, damping, start, nodes
+#               iteration control, as the legacy solver. `start` is a
+#               population_count vector to warm-start from, or NULL.
+#   recipe      the settings list the caller built; carried onto the result
+#               unchanged so a bootstrap can refit the same estimator.
+#
+# RETURN. One list, the same shape from all three exits (the degenerate
+# no-recruit case, the single-class case, and the converged loop):
+#
+#   degree_value      sorted observed degree classes.
+#   population_count  K, the fitted table over those classes, summing to N,
+#                     never below the observed count in any class.
+#   seed_count        S, the seeds' observed occupancy per class.
+#   mean_degree       sum(d * K_d) / N.
+#   inclusion         PER CLASS, and it is the RECRUIT channel pi_Rprime on
+#                     the depleted pool -- NOT a unit's combined inclusion.
+#                     Do not build weights from it.
+#   pi, pi_T,         PER SUBJECT: the combined inclusion of (C1) and its two
+#   pi_recruit        channels. rds_weights() reads these rather than
+#                     re-deriving anything, so a fit and its weights cannot
+#                     disagree.
+#   weights           per subject, summing to N. Conditioned seeds are
+#                     certainty units at exactly 1; seeded units are 1/pi
+#                     Hajek-scaled.
+#   iterations, converged, residual, damping
+#                     iteration diagnostics. converged is resid < tol.
+#   calibration       sum(K' * pi_Rprime) / n_B; about 1 up to quadrature
+#                     error, by the expected-sample-size identity. A check on
+#                     the kernel, not on the fit.
+#   n_at_floor        classes sitting at their recruit-count floor; nonzero
+#                     only near census.
+#   seeds, degrees, population_size, recipe
+#                     the inputs this fit was produced under.
 .ss_fixed_point_seeded <- function(degrees, N, inclusion, seeds, seed_weights,
                                    seed_design, seed_rate, tol,
                                    max_iterations, damping, start, nodes,
-                                   recipe) {
+                                   recipe, seed_scale = NULL) {
   n <- length(degrees)
   if (!is.logical(seeds) || length(seeds) != n || anyNA(seeds)) {
     stop("`seeds` must be a logical vector with one entry per degree and no NAs",
@@ -441,9 +505,22 @@ ss_fixed_point <- function(degrees,
   # Non-seeds: the imputed rate;
   # flat under "srs"/undeclared, degree-proportional under "ppd" (recomputed
   # each pass at the current iterate's mean degree unless seed_rate pins it).
+  # `seed_scale` pins the Hajek numerator over the WHOLE seed sample rather
+  # than this call's slice, and is what a PER-GROUP solve needs. pi_T is a
+  # property of the seed design, which never looked at the outcome, so
+  # normalizing within a group would make a design probability depend on the
+  # fitted y_hat. It also protects the degenerate case: a group holding one
+  # seed has sum(w_g)/w_s == 1 identically, which discards that seed's design
+  # weight altogether -- a seed drawn with probability 0.001 and one drawn
+  # with probability 0.5 would come out the same. NULL keeps the
+  # single-population behaviour, where the slice IS the whole sample.
   pi_T <- numeric(n)
   if (seeded) {
-    pi_T[seeds] <- pmin(1, sum(w_raw) / (w_raw * N))
+    pi_T[seeds] <- if (is.null(seed_scale)) {
+      pmin(1, sum(w_raw) / (w_raw * N))
+    } else {
+      pmin(1, seed_scale / w_raw)
+    }
   } else {
     pi_T[seeds] <- 1
   }

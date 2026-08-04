@@ -1322,7 +1322,12 @@ t41_hfit <- withCallingHandlers(
   hcg_small_fraction(outcome = t41_d$outcome, id = t41_d$id, recruiter_id = t41_d$recruiter_id, degree = t41_d$degree, seed_weights = t41_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 t41_hw <- rds_weights(t41_hfit)$weights
-t41_rw <- rds_weights(t41_d$degree, t41_sw)$weights
+# Plan 12 invariant 23: this cross-implementation check used to run through
+# rds_weights.default (deleted); it now goes through the front door, which
+# is the only seeded SS/VH surface. The construction being compared is the
+# same one.
+t41_rw <- rds_estimate(outcome, id, recruiter_id, degree, data = t41_d,
+                       method = "ss", seed_weights = t41_sw)$fit$weights
 check("T41 VH path == m=1 HCG small-fraction weights",
       max(abs(t41_rel(t41_hw) - t41_rel(t41_rw))) < 1e-10,
       sprintf("max rel gap %.1e",
@@ -1332,17 +1337,19 @@ t41_hfit2 <- withCallingHandlers(
   hcg(outcome = t41_d$outcome, id = t41_d$id, recruiter_id = t41_d$recruiter_id, degree = t41_d$degree, time = seq_along(t41_d$id), population_size = 3000, small_fraction = FALSE, seed_weights = t41_sw),
   warning = function(w) invokeRestart("muffleWarning"))
 t41_hw2 <- rds_weights(t41_hfit2)$weights
-t41_rw2 <- rds_weights(t41_d$degree, t41_sw,
-                            population_size = 3000)$weights
+t41_rw2 <- rds_estimate(outcome, id, recruiter_id, degree, data = t41_d,
+                        method = "ss", population_size = 3000,
+                        seed_weights = t41_sw)$fit$weights
 check("T41 SS path == m=1 HCG finite-population weights",
       max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2))) < 1e-5,
       sprintf("max rel gap %.1e",
               max(abs(t41_rel(t41_hw2) - t41_rel(t41_rw2)))))
 t41_e1 <- tryCatch({
-  rds_weights(t41_d$degree, rep(NA_real_, nrow(t41_d))); ""
+  rds_estimate(outcome, id, recruiter_id, degree, data = t41_d, method = "ss",
+               seed_weights = rep(NA_real_, nrow(t41_d))); ""
 }, error = function(e) conditionMessage(e))
-check("T41 validation: all-NA seed weights refused",
-      grepl("no seeds", t41_e1))
+check("T41 validation: seed weights not matching the tree refused",
+      grepl("NA pattern|exactly the seed rows", t41_e1))
 
 
 # ---- T42: seeded-diagonal support rule (every seeded group owns its

@@ -146,7 +146,23 @@ rds_weights.rds_fit <- function(x, ...) {
     hand <- !solver_backed
     pi_seed_scaled[hand & is_seed] <-
       (sum(w_raw) / as.numeric(seed_weights))[hand & is_seed]
-    pi_seed_scaled[hand & !is_seed] <- n_seeds
+    # Recruits: the imputed channel, SHAPED BY THE DECLARED DESIGN (E2).
+    # Flat under "srs"/undeclared (exact in aggregate); degree-proportional
+    # under "ppd", N * pi_T = n_seeds * d / dbar with dbar the overall mean
+    # degree, matching the seed_rate block B passes its per-group solves.
+    # This branch was missing: the closed form hard-coded the flat form, so
+    # a "ppd" declaration was silently ignored on the small-fraction path
+    # and its weights came out as if the seeds had been drawn by SRS. Caught
+    # by ladder rung 4, where the two estimators sat 2.4e-03 apart at every
+    # N because a constant like that cannot be removed by growing N.
+    hand_rec <- hand & !is_seed
+    pi_seed_scaled[hand_rec] <-
+      if (identical(fit$seed_design_declared, "ppd")) {
+        dbar_all <- sum(y_hat * mean_degree)
+        if (dbar_all > 0) n_seeds * degree[hand_rec] / dbar_all else n_seeds
+      } else {
+        n_seeds
+      }
   } else {
     # Conditioning (E1): a seed was drawn with certainty and a non-seed was
     # not a seed with certainty, so pi_T is 1 on seeds and 0 elsewhere --

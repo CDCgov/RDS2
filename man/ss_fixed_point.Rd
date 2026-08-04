@@ -13,6 +13,7 @@ ss_fixed_point(
   seed_design = if (is.null(seed_weights)) "fixed" else "srs",
   seed_weights = NULL,
   seed_rate = NULL,
+  seed_scale = NULL,
   tol = 1e-04,
   max_iterations = 2000L,
   damping = 0.5,
