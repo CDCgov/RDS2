@@ -10,6 +10,7 @@ hcg_replicates(
   fun = identity,
   parallel = FALSE,
   ncores = parallel::detectCores(),
+  seed_redraw = c("tilted", "srs"),
   ...
 )
 }
@@ -34,6 +35,22 @@ the unweighted sample quantity, not the weighted one.}
 
 \item{ncores}{Number of processes when \code{parallel = TRUE}.}
 
+\item{seed_redraw}{How replicate seed slots are filled when the fit
+carries seed weights (ignored otherwise). \code{"tilted"} (default): a
+calibrated resample of the observed seed \verb{(group, degree, weight)}
+tuples, drawn with exponentially tilted probabilities that pin the
+resampled weighted tally at the fit -- centered like the parametric
+redraw, while preserving the observed weight-group dependence
+(see \code{SEED_BOOTSTRAP.md}). \code{"srs"}: the parametric redraw -- each
+slot's group drawn iid from \code{y_hat}, its degree a person draw from
+the group's fitted table, its design weight frozen at the slot's
+observed value. \code{"tilted"} falls back to \code{"srs"}, with a message and
+the reason recorded on the result, when the smallest fitted group
+holds fewer than 5 seeds or the tilt is infeasible (\code{y_hat} at or
+outside the hull of the seed tuples, or the solve fails). Replicates
+carry the drawn weights in their \code{seed_weights} column; under
+\code{"srs"} that column equals the observed slot weights.}
+
 \item{...}{Internal and testing options, validated against a known set:
 \code{engine} (\code{"cpp"}/\code{"r"}), \code{seed_groups}, \code{seed_depletion},
 \code{max_retries}, \code{allow_unidentified}, \code{rng}. \code{engine = "r"} selects the R
@@ -44,8 +61,10 @@ and \code{FALSE}.}
 }
 \value{
 List of length \code{n_samples} holding \code{fun}'s value for each
-replicate, with attributes \code{retries} and -- when the fit records its
-pre-recoding outcome -- \code{reconstruction_fallbacks}.
+replicate, with attributes \code{retries}, -- when the fit records its
+pre-recoding outcome -- \code{reconstruction_fallbacks}, and -- when the
+fit carries seed weights -- \code{seed_redraw} (the scheme that actually
+ran) plus \code{seed_redraw_reason} when \code{"tilted"} fell back to \code{"srs"}.
 }
 \description{
 Resamples (outcome, degree) along the fixed observed recruitment tree

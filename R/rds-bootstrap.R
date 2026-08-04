@@ -47,8 +47,10 @@
 #'   fit's 128. Pass `128` for refits configured identically to the point
 #'   fit. Errors on estimators with no quadrature to configure (the
 #'   small-fraction HCG, Volz-Heckathorn).
-#' @param ... Passed to [hcg_replicates()]; internal and testing options only,
-#'   validated against a known set.
+#' @param ... Passed to [hcg_replicates()]. `seed_redraw` (`"tilted"` /
+#'   `"srs"`) selects how a seeded fit's replicate seeds are drawn -- the
+#'   scheme that actually ran lands on the result as `$seed_redraw`; the
+#'   rest are internal and testing options, validated against a known set.
 #' @return The estimate object, with `$se`, `$ci`, `$deff`, `$n_samples` and
 #'   `$replicates` added. `$replicates` is the raw `n_samples` x k matrix of
 #'   replicate estimates; it is returned but not printed.
@@ -272,6 +274,18 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       # the recipe and is reported on the point estimate, and convergence is
       # read straight off the fit below, which is the information the warning
       # carried.
+      #
+      # The replicate carries the seed weights of the seeds it actually
+      # holds (stamped by the generator): identical to the recipe's vector
+      # under the "srs" redraw, per-replicate drawn tuples under the
+      # "tilted" resample. The refit must weight THOSE seeds, so the
+      # replicate's column overrides the recipe's original vector. Rows of
+      # `b` are in recruitment order and the refit's `time = seq_len(...)`
+      # keeps that order, so the column stays aligned through the
+      # preparation reorder.
+      if (!is.null(b$seed_weights)) {
+        hcg_args$seed_weights <- b$seed_weights
+      }
       suppressWarnings(suppressMessages(.rds_estimate_fit(
         outcome = b$outcome, id = b$id, recruiter_id = b$recruiter_id,
         degree = b$degree, time = seq_len(nrow(b)),
@@ -452,6 +466,11 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   estimate$n_unconverged <- sum(!converged)
   estimate$bootstrap_retries <- attr(reps, "retries")
   estimate$reconstruction_fallbacks <- attr(reps, "reconstruction_fallbacks")
+  # Seeded fits only: which seed-redraw scheme the generator actually ran
+  # ("tilted", or "srs" -- requested or fallen back to; the reason rides
+  # along when it was a fallback). NULL on unseeded fits.
+  estimate$seed_redraw <- attr(reps, "seed_redraw")
+  estimate$seed_redraw_reason <- attr(reps, "seed_redraw_reason")
   estimate
 }
 

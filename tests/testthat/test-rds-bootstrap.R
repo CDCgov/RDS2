@@ -638,7 +638,13 @@ test_that("a seeded ss estimate bootstraps end to end", {
                              method = "ss", population_size = 2000,
                              seed_weights = sw, nodes = 64)
   set.seed(11)
-  bs <- suppressWarnings(rds_bootstrap(est_seeded, n_samples = 20))
+  # sb_d's seeds split 4/4, under the tilted resample's 5-per-group floor:
+  # this run doubles as the recorded-fallback path, end to end.
+  expect_message(
+    bs <- suppressWarnings(rds_bootstrap(est_seeded, n_samples = 20)),
+    "falling back")
+  expect_identical(bs$seed_redraw, "srs")
+  expect_match(bs$seed_redraw_reason, "at least 5")
   expect_true(all(is.finite(bs$se)) && all(bs$se > 0))
   expect_equal(nrow(bs$replicates), 20)
 })

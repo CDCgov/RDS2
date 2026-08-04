@@ -1145,7 +1145,9 @@ t38_f1 <- hcg(outcome = t38_d$outcome, id = t38_d$id, recruiter_id = t38_d$recru
 # T39: the PARAMETRIC seed redraw (SEED_WEIGHTS.md section 6.2; plan
 # Step 4). Replicate seed groups are drawn iid from fit$y_hat, degrees
 # come from the drawn group's fitted degree table, and slot weights stay
-# fixed at the observed w.
+# fixed at the observed w. Pinned with seed_redraw = "srs": this test is
+# the srs scheme's contract; the default is the tilted resample
+# (SEED_BOOTSTRAP.md), whose contract lives in test-seed-redraw.R.
 t39_n_seed <- 8L
 t39_w_vals <- c(1, 1, 2, 2, 3, 3, 4, 4)
 t39_d <- local({
@@ -1162,7 +1164,7 @@ t39_fit <- withCallingHandlers(
 t39_fit$weights <- rep(1, nrow(t39_d))
 t39_gof <- function(eng) {
   set.seed(392)
-  reps <- hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 250L, engine = eng)
+  reps <- hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 250L, seed_redraw = "srs", engine = eng)
   drawn_groups <- unlist(lapply(reps, function(b)
     as.integer(b$outcome[t39_sp])))
   observed <- tabulate(drawn_groups, 2L)

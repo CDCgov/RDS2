@@ -89,8 +89,11 @@
     # population, and only when N is known, use the exact successive
     # sampling inclusion instead -- fitted on the SEED DEGREES ALONE, so it
     # never touches the estimator's own solve and seed_weights stays data
-    # rather than becoming a fitted quantity (the bootstrap holds seed slot
-    # weights fixed across replicates and would break otherwise).
+    # rather than becoming a fitted quantity. The bootstrap depends on
+    # that: both redraw schemes treat a seed's weight as data attached to
+    # a unit -- frozen at the slot under "srs", riding with the resampled
+    # tuple under "tilted" (hcg-replicates.R) -- never re-derived from a
+    # replicate's fit.
     #
     # THE 1% BOUNDARY IS A REAL DISCONTINUITY, measured 2026-08-03 rather
     # than assumed. Comparing the two rules on identical seeds, both Kish

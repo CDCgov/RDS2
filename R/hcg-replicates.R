@@ -94,6 +94,21 @@
 #'   the unweighted sample quantity, not the weighted one.
 #' @param parallel Fork the replicates across processes.
 #' @param ncores Number of processes when `parallel = TRUE`.
+#' @param seed_redraw How replicate seed slots are filled when the fit
+#'   carries seed weights (ignored otherwise). `"tilted"` (default): a
+#'   calibrated resample of the observed seed `(group, degree, weight)`
+#'   tuples, drawn with exponentially tilted probabilities that pin the
+#'   resampled weighted tally at the fit -- centered like the parametric
+#'   redraw, while preserving the observed weight-group dependence
+#'   (see `SEED_BOOTSTRAP.md`). `"srs"`: the parametric redraw -- each
+#'   slot's group drawn iid from `y_hat`, its degree a person draw from
+#'   the group's fitted table, its design weight frozen at the slot's
+#'   observed value. `"tilted"` falls back to `"srs"`, with a message and
+#'   the reason recorded on the result, when the smallest fitted group
+#'   holds fewer than 5 seeds or the tilt is infeasible (`y_hat` at or
+#'   outside the hull of the seed tuples, or the solve fails). Replicates
+#'   carry the drawn weights in their `seed_weights` column; under
+#'   `"srs"` that column equals the observed slot weights.
 #' @param ... Internal and testing options, validated against a known set:
 #'   `engine` (`"cpp"`/`"r"`), `seed_groups`, `seed_depletion`,
 #'   `max_retries`, `allow_unidentified`, `rng`. `engine = "r"` selects the R
@@ -102,8 +117,10 @@
 #'   per-replicate seed, so results stop matching between `parallel = TRUE`
 #'   and `FALSE`.
 #' @return List of length `n_samples` holding `fun`'s value for each
-#'   replicate, with attributes `retries` and -- when the fit records its
-#'   pre-recoding outcome -- `reconstruction_fallbacks`.
+#'   replicate, with attributes `retries`, -- when the fit records its
+#'   pre-recoding outcome -- `reconstruction_fallbacks`, and -- when the
+#'   fit carries seed weights -- `seed_redraw` (the scheme that actually
+#'   ran) plus `seed_redraw_reason` when `"tilted"` fell back to `"srs"`.
 #' @details
 #' The bootstrap holds the observed recruitment tree fixed and re-draws each
 #' recruit's group from the fitted transition matrix and their degree from the
@@ -136,6 +153,7 @@ hcg_replicates <- function(fit,
                           fun = identity,
                           parallel = FALSE,
                           ncores = parallel::detectCores(),
+                          seed_redraw = c("tilted", "srs"),
                           ...) {
   # Everything comes from the fit, and deliberately so.
   #
@@ -262,28 +280,43 @@ hcg_replicates <- function(fit,
   stopifnot(length(seed_rows) > 0)
   recruit_rows <- seq_len(n)[-seed_rows]
 
-  # Design-weighted seeds: the PARAMETRIC seed redraw (SEED_WEIGHTS.md
-  # section 6.2). When the FIT used seed weights, the seeds are asserted to
-  # be random draws from the population, so the parametric bootstrap must
-  # redraw them from the FITTED population exactly as it redraws recruits:
-  # each replicate seed slot's group is drawn iid from y_hat, its degree
-  # from the group's fitted population degree table (a PERSON draw,
-  # proportional to counts -- the design selects people irrespective of
-  # degree, unlike the recruits' size-biased edge-end draw), and its design
-  # weight stays FIXED at the slot's observed w (a design constant). This
-  # centers every replicate component at the fit, which quantile intervals
-  # need. (A w-weighted resample of the OBSERVED seed tuples was
-  # implemented first and rejected by measurement: it reproduces the SD --
-  # calibration 0.99-1.02 -- but injects the seed information twice, once
-  # through the fitted theta that generates the tree and once through the
-  # resample, randomly shifting the bootstrap distribution's center off
-  # y_hat by ~0.5 SD and leaving percentile intervals at 0.86-0.92
-  # coverage; see studies/random_seed/bootstrap.) The slot weights ride on
-  # the replicate as a `seed_weights` column (NA off seeds) so `fun` can
-  # refit the seeded estimator. seed_weights = NULL preserves the
+  # Design-weighted seeds: the seeds are asserted to be random draws from
+  # the population, so the bootstrap must redraw them, and `seed_redraw`
+  # picks how (full account: SEED_BOOTSTRAP.md).
+  #
+  # "srs" -- the PARAMETRIC redraw (SEED_WEIGHTS.md section 6.2): each
+  # slot's group iid from y_hat, its degree from the group's fitted
+  # population degree table (a PERSON draw, proportional to counts), its
+  # design weight frozen at the slot's observed w. Centers every replicate
+  # component at the fit, which quantile intervals need -- but freezing
+  # the weights severs the weight-group dependence, which swaps the
+  # seed-channel variance mixing under weight-group correlation
+  # (SEED_BOOTSTRAP.md section 3).
+  #
+  # "tilted" (default; ruling 2026-08-04) -- a calibrated resample of the
+  # OBSERVED seed tuples under exponentially tilted probabilities that pin
+  # the resampled weighted tally at the fit: centered like "srs" AND
+  # preserving the weight-group dependence. It is NOT the plain resample
+  # that was implemented first and rejected by measurement -- that one
+  # reproduced the SD (calibration 0.99-1.02) but injected the seed
+  # information twice, once through the fitted theta that generates the
+  # tree and once through the resample's center, randomly shifting the
+  # bootstrap center off y_hat by ~0.5 SD (percentile coverage 0.86-0.92;
+  # studies/random_seed/bootstrap, and the recreation in
+  # studies/random_seed/bootstrap/exploratory). The tilt removes exactly
+  # that center chase; measured indistinguishable from "srs" on every
+  # centering metric. Falls back to "srs" (recorded, announced) when any
+  # fitted group holds fewer than 5 seeds or the tilt is infeasible.
+  #
+  # Either way the replicate's seed weights ride on it as a
+  # `seed_weights` column (NA off seeds) so `fun` can refit the seeded
+  # estimator: the drawn tuples' weights under "tilted", the frozen slot
+  # weights under "srs". seed_weights = NULL preserves the
   # conditional-on-seeds bootstrap (and every bit-identity contract)
   # exactly -- the correct mode when the fit treated seeds as fixed.
   seed_parametric <- !is.null(seed_weights)
+  seed_redraw <- match.arg(seed_redraw)
+  seed_redraw_reason <- NULL
   if (seed_parametric) {
     if (length(seed_weights) != n) {
       stop("seed_weights must have one entry per subject (NA for ",
@@ -304,8 +337,23 @@ hcg_replicates <- function(fit,
            "use seed_groups = \"observed\" (the default)", call. = FALSE)
     }
     n_seed_slots <- length(seed_rows)
-    seed_slot_weights_full <- rep(NA_real_, n)
-    seed_slot_weights_full[seed_rows] <- seed_slot_w
+    # The tilted resample needs its probabilities up front; they depend only
+    # on the observed tuples and y_hat, never on the replicate. Every
+    # failure mode falls back to the srs redraw -- RECORDED on the result
+    # and announced once, never silent (the channel_source principle).
+    p_tilt <- NULL
+    if (identical(seed_redraw, "tilted")) {
+      tilt <- .seed_tilt(group_index[seed_rows], seed_slot_w,
+                         as.numeric(fit$y_hat), n_groups)
+      if (is.null(tilt$fail)) {
+        p_tilt <- tilt$p
+      } else {
+        seed_redraw <- "srs"
+        seed_redraw_reason <- tilt$fail
+        message("hcg_replicates: seed redraw falling back to \"srs\": ",
+                tilt$fail)
+      }
+    }
   }
 
   # Refuse to manufacture uncertainty that the data cannot support. The
@@ -407,10 +455,24 @@ hcg_replicates <- function(fit,
     if (length(pool) == 0) degree else pool
   })
 
-  # Parametric seed redraw for one replicate: groups iid from y_hat,
-  # degrees a PERSON draw from the group's fitted degree table (counts,
-  # not counts * value), size-biased observed-pool fallback for a drawn
-  # group with no table mass.
+  # Seed redraw for one replicate, per the active scheme.
+  #
+  # "srs" (the parametric redraw): groups iid from y_hat, degrees a PERSON
+  # draw from the group's fitted degree table (counts, not counts * value),
+  # size-biased observed-pool fallback for a drawn group with no table
+  # mass, slot weights frozen at the observed w.
+  #
+  # "tilted": slots drawn with replacement from the OBSERVED seed tuples
+  # (group, degree, weight) -- the tuple rides intact, so the weight-group
+  # dependence the seed-channel variance lives on is preserved -- with the
+  # tilted probabilities computed above, which pin the resampled weighted
+  # tally at the fit. Centered like the srs redraw (this is NOT the
+  # rejected uniform/w-weighted resample, whose center chased the realized
+  # seeds); derivations, measurements and the fallback ruling are in
+  # SEED_BOOTSTRAP.md.
+  #
+  # Both schemes consume RNG only inside their own branch, so
+  # seed_redraw = "srs" reproduces the historical draws bit for bit.
   if (seed_parametric) {
     draw_seed_parametric <- function() {
       drawn_group <- sample.int(n_groups, n_seed_slots, replace = TRUE,
@@ -425,7 +487,20 @@ hcg_replicates <- function(fit,
           pool[sample.int(length(pool), 1, prob = pool)]
         }
       }, numeric(1))
-      list(group = drawn_group, degree = drawn_degree)
+      list(group = drawn_group, degree = drawn_degree,
+           w = seed_slot_w)
+    }
+    seed_slot_group <- group_index[seed_rows]
+    seed_slot_degree <- degree[seed_rows]
+    draw_seed_slots <- if (identical(seed_redraw, "tilted")) {
+      function() {
+        idx <- sample.int(n_seed_slots, n_seed_slots, replace = TRUE,
+                          prob = p_tilt)
+        list(group = seed_slot_group[idx], degree = seed_slot_degree[idx],
+             w = seed_slot_w[idx])
+      }
+    } else {
+      draw_seed_parametric
     }
   }
 
@@ -438,10 +513,12 @@ hcg_replicates <- function(fit,
     # TODO(remove-rds-compat): the "yhat" branch exists only for
     # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
     # when that contract is retired.
+    drawn_seed_w <- NULL
     if (seed_parametric) {
-      drawn_seeds <- draw_seed_parametric()
+      drawn_seeds <- draw_seed_slots()
       boot_group[seed_rows] <- drawn_seeds$group
       boot_degree[seed_rows] <- drawn_seeds$degree
+      drawn_seed_w <- drawn_seeds$w
       if (seed_depletion && !small_fraction) {
         for (s in seed_rows) {
           g <- boot_group[s]
@@ -526,7 +603,12 @@ hcg_replicates <- function(fit,
     )
     replicate_frame <- .apply_reconstruction(replicate_frame)
     if (seed_parametric) {
-      replicate_frame$seed_weights <- seed_slot_weights_full
+      # The replicate carries the weights of the seeds it actually holds:
+      # the drawn tuples' weights under "tilted", the frozen slot weights
+      # (identically) under "srs". The refit reads this column.
+      sw_full <- rep(NA_real_, n)
+      sw_full[seed_rows] <- drawn_seed_w
+      replicate_frame$seed_weights <- sw_full
     }
     replicate_frame
   }
@@ -551,13 +633,15 @@ hcg_replicates <- function(fit,
     seed_fixed_degree <- numeric(n)
     replicate_row_names <- c(NA_integer_, -n)
     function() {
+      drawn_seed_w <- NULL
       if (seed_parametric) {
         # The seed draw uses R's sample.int, the tree draw R's unif_rand
         # stream inside C++; both consume the same RNG sequentially, so
         # set.seed reproduces replicates as before.
-        drawn_seeds <- draw_seed_parametric()
+        drawn_seeds <- draw_seed_slots()
         seed_fixed_group[seed_rows] <- drawn_seeds$group
         seed_fixed_degree[seed_rows] <- drawn_seeds$degree
+        drawn_seed_w <- drawn_seeds$w
       }
       drawn <- hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value,
                                  table_count, table_offset, pool_value,
@@ -575,7 +659,9 @@ hcg_replicates <- function(fit,
                             class = "factor")
       )
       if (seed_parametric) {
-        columns$seed_weights <- seed_slot_weights_full
+        sw_full <- rep(NA_real_, n)
+        sw_full[seed_rows] <- drawn_seed_w
+        columns$seed_weights <- sw_full
       }
       .apply_reconstruction(structure(
         columns,
@@ -712,6 +798,14 @@ hcg_replicates <- function(fit,
 
   results <- lapply(raw, `[[`, "value")
   attr(results, "retries") <- sum(vapply(raw, `[[`, integer(1), "retries"))
+  if (seed_parametric) {
+    # Which seed-redraw scheme actually ran (the requested one, or the srs
+    # fallback), so no caller has to infer it from replicate contents.
+    attr(results, "seed_redraw") <- seed_redraw
+    if (!is.null(seed_redraw_reason)) {
+      attr(results, "seed_redraw_reason") <- seed_redraw_reason
+    }
+  }
   if (!is.null(recon_tab)) {
     # How often a replicate unit landed in a (group, degree) cell that was
     # never observed and had to fall back to the group-marginal pool. A high
@@ -720,4 +814,82 @@ hcg_replicates <- function(fit,
       sum(vapply(raw, `[[`, integer(1), "recon"))
   }
   results
+}
+
+# Exponential tilt of the observed seed tuples (SEED_BOOTSTRAP.md section 4):
+# probabilities p_s over the seed slots such that the resampled weighted
+# tally share is pinned at the fit, E_p[w 1[G = g]] = y_hat_g E_p[w] for
+# every fitted group. Solved through the strictly convex dual: theta
+# minimizes log(sum_s exp(theta' u_s)) with u_s = w_s (e_{G_s} -
+# y_hat)_{1..K-1}, whose gradient at the minimum IS the calibration
+# (Hall & Presnell 1999; the empirical-likelihood exponential-tilting
+# dual). Damped Newton with backtracking; every failure mode returns a
+# reason instead of a result, and the caller falls back to the srs
+# redraw -- recorded on the result, never silent.
+#
+# THE 5-SEED FLOOR IS A RULING (author, 2026-08-04), not a measurement:
+# below it the tilt is often still computable but rests on too few atoms
+# per group to be trusted, and the srs redraw's certified centering is the
+# safer arm. A group with NO seeds (fitted mass, empty slot support) fails
+# this floor too, which is the support limit of any observed-tuple
+# resample. Revisit against the S = 500 gate study (SEED_BOOTSTRAP.md
+# section 7).
+#
+# The tilt is invariant to the weights' scale (u is linear in w, and
+# rescaling w rescales theta inversely, leaving p unchanged), so weights
+# are normalized to mean 1 and the gradient tolerance is absolute on that
+# scale. 1e-8 pins the tally to far below any statistical resolution;
+# Newton's quadratic convergence reaches it in a handful of iterations
+# from theta = 0 whenever y_hat is interior to the tuple hull.
+.seed_tilt <- function(group, w, y_hat, n_groups, min_group_seeds = 5L,
+                       tol = 1e-8, max_iterations = 100L) {
+  counts <- tabulate(group, nbins = n_groups)
+  if (min(counts) < min_group_seeds) {
+    return(list(fail = sprintf(
+      "the smallest fitted group holds %d seed(s); the tilted resample needs at least %d in every group",
+      min(counts), min_group_seeds)))
+  }
+  w <- w / mean(w)
+  E <- diag(n_groups)[group, -n_groups, drop = FALSE]
+  u <- w * sweep(E, 2, y_hat[-n_groups])
+  logZ <- function(th) {
+    s <- drop(u %*% th)
+    mx <- max(s)
+    mx + log(sum(exp(s - mx)))
+  }
+  theta <- numeric(n_groups - 1L)
+  f <- logZ(theta)
+  for (it in seq_len(max_iterations)) {
+    s <- drop(u %*% theta)
+    s <- s - max(s)
+    p <- exp(s)
+    p <- p / sum(p)
+    g <- drop(crossprod(u, p))
+    if (sqrt(sum(g * g)) <= tol) {
+      return(list(p = p, theta = theta, iterations = it))
+    }
+    H <- crossprod(u, p * u) - tcrossprod(g)
+    step <- tryCatch(solve(H, g), error = function(e) NULL)
+    if (is.null(step) || any(!is.finite(step))) {
+      return(list(fail = paste0(
+        "the tilt's Newton system is singular; y_hat sits at or outside ",
+        "the hull of the observed seed tuples")))
+    }
+    lambda <- 1
+    repeat {
+      cand <- theta - lambda * step
+      fc <- logZ(cand)
+      if (fc <= f + 1e-11) break
+      lambda <- lambda / 2
+      if (lambda < 1e-8) {
+        return(list(fail = paste0(
+          "the tilt's line search stalled; y_hat sits at or outside the ",
+          "hull of the observed seed tuples")))
+      }
+    }
+    theta <- cand
+    f <- fc
+  }
+  list(fail = sprintf("the tilt did not converge in %d Newton iterations",
+                      max_iterations))
 }
