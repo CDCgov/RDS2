@@ -400,3 +400,95 @@ test_that("ladder rung 4: a declared design alone tends to the same place", {
   expect_lt(g[3], 1e-3)
   expect_gt(g[1] / g[3], 20)
 })
+
+# The skewed configuration slice-vs-global normalization is visible in.
+# lr4_data is BLIND to it by construction: prevalence is balanced, seeds
+# split evenly, and degrees are iid across groups, so the group-slice Hajek
+# numerator sum(w_g)/w_s coincides with the global pin y_g * n_eff / w_s and
+# the group dbar with the overall one. That coincidence is how the
+# 2026-08-03 slice-normalization defect passed this gate. Here prevalence is
+# ~0.87/0.13 while the 48 seeds (a 20% share, so the seed channel is
+# material) split 24/24, and the groups' degree scales differ ~5x, so the
+# slice pin, the ppd shape divisor, and the global pin all separate.
+#
+# THE METRIC IS y_hat AND mean_degree, NOT THE WEIGHTS. rds_weights
+# calibrates group masses to N * y_hat[k], which absorbs most of a
+# normalization error: the defect above sat at a 2e-4 y_hat / 7e-3 dbar
+# plateau here while moving the normalized weights by only ~3e-6 -- inside
+# the weight-metric gates. Estimator agreement is asserted on the fitted
+# quantities themselves.
+lr4_skew <- local({
+  set.seed(2308)
+  n <- 240L; m <- 48L
+  rid <- c(rep("seed", m), as.character(sample.int(m, n - m, replace = TRUE)))
+  outcome <- factor(c(rep(c("a", "b"), m / 2),
+                      sample(c("a", "b"), n - m, TRUE, prob = c(0.85, 0.15))))
+  degree <- ifelse(outcome == "a", sample(3:6, n, TRUE),
+                   sample(15:30, n, TRUE))
+  data.frame(id = as.character(seq_len(n)), recruiter_id = rid,
+             degree = degree, outcome = outcome,
+             time = seq_len(n), stringsAsFactors = FALSE)
+})
+
+test_that("ladder rung 4: seeded agreement survives skew", {
+  is_seed <- lr4_skew$recruiter_id == "seed"
+  # PRECONDITIONS: the power this configuration exists for. The seeds' group
+  # shares sit far from the prevalences, and the group degree scales differ.
+  expect_gt(abs(mean(lr4_skew$outcome[!is_seed] == "a") -
+                  mean(lr4_skew$outcome[is_seed] == "a")), 0.2)
+  dbars <- tapply(lr4_skew$degree, lr4_skew$outcome, mean)
+  expect_gt(max(dbars) / min(dbars), 3)
+  q <- function(e) suppressWarnings(suppressMessages(e))
+  for (design in c("srs", "ppd")) {
+    sw <- RDS2:::.seed_weights_from_design(NULL, lr4_skew$degree, is_seed,
+                                           design, NULL)
+    sf <- q(hcg_small_fraction(outcome = lr4_skew$outcome, id = lr4_skew$id,
+                               recruiter_id = lr4_skew$recruiter_id,
+                               degree = lr4_skew$degree,
+                               seed_weights = sw, seed_design = design))
+    Ns <- c(1e5, 1e6, 1e7)
+    gy <- numeric(3); gd <- numeric(3)
+    for (k in seq_along(Ns)) {
+      fp <- q(hcg_exact(outcome = lr4_skew$outcome, id = lr4_skew$id,
+                        recruiter_id = lr4_skew$recruiter_id,
+                        degree = lr4_skew$degree, time = lr4_skew$time,
+                        population_size = Ns[k],
+                        seed_weights = sw, seed_design = design))
+      gy[k] <- max(abs(sf$y_hat - fp$y_hat))
+      gd[k] <- max(abs(sf$mean_degree / fp$mean_degree - 1))
+    }
+    # Slice normalization plateaued at gy ~ 2e-4, gd ~ 2e-3 (srs) / 7e-3
+    # (ppd) at every N on these data; the global pin decays ~ 1/N to
+    # gy ~ 1-2e-6 and gd ~ 2-6e-6 by N = 1e7. Thresholds sit ~10x above
+    # the fixed values and ~10x below the defect's.
+    expect_lt(gy[3], 2e-5)
+    expect_lt(gd[3], 1e-4)
+    expect_gt(gy[1] / gy[3], 5)          # vanishing, not merely bounded
+  }
+})
+
+test_that("seeded small-fraction: a seeds-only group's mean degree is its design-weighted seed mean", {
+  # Group c holds two seeds and no recruits. Its mean degree is the
+  # n_B -> 0 limit of block B's degenerate exit: the design-weighted mean
+  # of the group's OWN seed degrees (the overall recruit mean -- the
+  # pre-2026-08-03 fallback -- answers a different question). ppd weights
+  # (1/degree) make the two distinguishable: the limit is the harmonic mean
+  # of the seed degrees, 2 / (1/5 + 1/20) = 8.
+  n_rec <- 26
+  d <- data.frame(
+    id = as.character(seq_len(4 + n_rec)),
+    recruiter_id = c(rep("x", 4), rep(c("1", "2"), length.out = n_rec)),
+    degree = c(4, 6, 5, 20, rep(c(3, 7, 9, 11), length.out = n_rec)),
+    outcome = c("a", "a", "c", "c", rep(c("a", "b"), length.out = n_rec)),
+    stringsAsFactors = FALSE)
+  is_seed <- !(d$recruiter_id %in% d$id)
+  # PRECONDITION: c is seeds-only.
+  expect_true(all(is_seed[d$outcome == "c"]))
+  expect_equal(sum(d$outcome == "c"), 2)
+  sw <- RDS2:::.seed_weights_from_design(NULL, d$degree, is_seed, "ppd", NULL)
+  fp <- suppressWarnings(
+    hcg_small_fraction(outcome = d$outcome, id = d$id,
+                       recruiter_id = d$recruiter_id, degree = d$degree,
+                       seed_weights = sw, seed_design = "ppd"))
+  expect_equal(fp$mean_degree[["c"]], 2 / (1 / 5 + 1 / 20))
+})

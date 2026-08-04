@@ -631,34 +631,56 @@ hcg_small_fraction <- function(outcome,
     numeric(1)
   )
 
-  # Seeded only: the group mean degree given a prevalence vector. The
-  # recruits' imputed seed channel is the GLOBAL rate n_seeds_total * y_g
-  # (decision E2) -- a group slice must NOT re-derive it from its own seed
-  # count, which is what block B's comment in hcg_exact warns about and
-  # what an earlier version of this did, leaving the two estimators 3.8%
-  # apart in the weights.
+  # Seeded only: the group mean degree given a prevalence vector. EVERY
+  # design quantity here is GLOBALLY pinned (decision E2), exactly as block
+  # B pins its per-group solves in hcg_exact -- a group slice must not
+  # re-derive a property of the seed design from its own members, because
+  # the design never looked at the outcome:
+  #   * recruits' imputed channel: the global rate on the N_g scale,
+  #     n_s * y_g flat under srs, shaped by degree over the OVERALL mean
+  #     degree sum(y * dbar) under ppd (the N_g-scaled mirror of block B's
+  #     seed_rate). An earlier version re-derived the rate from the group's
+  #     own seed count (two estimators 3.8% apart in the weights); the ppd
+  #     shape divisor was likewise the group's own dbar until 2026-08-03.
+  #   * seeds' own channel: the global Hajek numerator, y_g * n_eff / w_s
+  #     (the N_g-scaled mirror of block B's seed_scale). Normalizing within
+  #     the slice (sum(w_g)/w_s) made a design probability depend on the
+  #     group split, reduced a lone seed's channel to exactly 1 whatever
+  #     its weight, and held the two estimators 1.5e-3 apart in y_hat at
+  #     EVERY N under skewed prevalence -- invisible to the balanced rung-4
+  #     data, where seed shares track prevalences (measured 2026-08-03; the
+  #     global pin agrees with hcg_exact at N = 1e8 to 7e-8, the
+  #     conditioned control's own convergence floor).
+  #   * a group holding seeds and no recruits: the n_B -> 0 limit of block
+  #     B's degenerate exit, the design-weighted mean of its own seed
+  #     degrees -- not the overall recruit mean, which answers a different
+  #     question. (An empty group -- an unused factor level -- keeps the
+  #     overall fallback, mirroring the unseeded vapply above.)
   n_seeds_total <- sum(is_seed)
   sw_full_sf <- if (is.null(seed_norm)) NULL else {
     v <- rep(NA_real_, length(degree)); v[is_seed] <- seed_norm$weights; v
   }
   seeded_mean_degree <- function(y) {
+    dbar_overall <- sum(y * mean_degree)
     vapply(seq_along(groups), function(gi) {
       in_g <- outcome == groups[gi]
       dg <- degree[in_g]
       sg <- is_seed[in_g]
-      if (!any(!sg)) return(overall_mean_degree)
-      a_rec <- n_seeds_total * y[gi]
-      a <- numeric(length(dg))
+      if (!length(dg)) return(overall_mean_degree)
       w_raw <- sw_full_sf[in_g][sg]
-      a[sg] <- if (length(w_raw)) sum(w_raw) / w_raw else numeric(0)
+      if (!any(!sg)) return(sum(w_raw * dg[sg]) / sum(w_raw))
+      # Both channels are pinned globally, so they are loop-invariant: the
+      # fixed point iterates only the recruit channel's own dbar.
+      a <- numeric(length(dg))
+      a[sg] <- if (length(w_raw)) y[gi] * seed_norm$n_eff / w_raw else numeric(0)
+      a[!sg] <- if (identical(seed_design, "ppd")) {
+        n_seeds_total * y[gi] * dg[!sg] / dbar_overall
+      } else {
+        n_seeds_total * y[gi]
+      }
       n_b <- sum(!sg)
       dbar <- mean_degree[gi]
       for (it in seq_len(200L)) {
-        a[!sg] <- if (identical(seed_design, "ppd")) {
-          a_rec * dg[!sg] / dbar
-        } else {
-          a_rec
-        }
         w <- 1 / (a + n_b * dg / dbar)
         upd <- sum(dg * w) / sum(w)
         if (abs(upd - dbar) < 1e-12 * max(1, dbar)) { dbar <- upd; break }
