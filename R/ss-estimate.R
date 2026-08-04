@@ -254,6 +254,23 @@
     stop("seed_design = \"", seed_design, "\" needs `seeds` to say which ",
          "rows are seeds.", call. = FALSE)
   }
+  if (!is.null(seeds) && !is.null(seed_weights)) {
+    # The same contract ss_fixed_point() enforces. .estimate_ss checks the
+    # pattern against the tree before calling here, but this function is
+    # also the bootstrap's refit path, where the weights column rides in on
+    # a generated replicate -- misalignment must be loud, not a silently
+    # different estimate.
+    if (length(seed_weights) != n ||
+        any(is.na(seed_weights[seeds])) ||
+        any(!is.na(seed_weights[!seeds]))) {
+      stop("`seed_weights` must have one entry per degree: a positive weight ",
+           "on every seed row and NA on every non-seed row", call. = FALSE)
+    }
+    w_chk <- as.numeric(seed_weights[seeds])
+    if (!all(is.finite(w_chk)) || any(w_chk <= 0)) {
+      stop("seed weights must be positive and finite", call. = FALSE)
+    }
+  }
   # Mean degree over the degrees the estimator actually inverts: the
   # recruits'. Seeds are conditioned on, not sampled, so their degrees carry
   # no size-bias to undo -- and every other VH-limit path in the package
@@ -326,6 +343,9 @@
     mean_degree = mean_degree,
     pi_recruit = pi_recruit_scaled,
     pi_seed_channel = pi_seed_scaled,
+    # As resolved (generated from a declared design when not supplied); the
+    # bootstrap generator reads it off the fit, mirroring ss_fixed_point().
+    seed_weights = seed_weights,
     population_size = population_size,
     converged = TRUE,
     recipe = list(kind = "vh", population_size = population_size,

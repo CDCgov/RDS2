@@ -197,6 +197,24 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
     }
     args[names(hcg_params)] <- hcg_params
   }
+  # SEEDED estimates: the generating fit carries the estimate's resolved
+  # seed weights and declared design (read off the SS fit, which stores
+  # them). This is generator parity (invariant 9) on the generating side --
+  # it makes the generating population the seeded fit's, and it is the
+  # switch (`seed_parametric` in hcg_replicates()) that redraws the seeds
+  # per replicate and stamps `seed_weights` on each one for the seeded
+  # refit in .replicate_estimator(). Attached AFTER the hcg_params merge:
+  # parity is a property of the estimator, not an option to override.
+  # estimate$data and fit$seed_weights are both in the user's row order, and
+  # .rds_estimate_fit() re-sorts the weights with the frame.
+  sw <- estimate$fit$seed_weights
+  if (!is.null(sw)) {
+    ha <- args$hcg_args
+    if (is.null(ha)) ha <- list()
+    ha$seed_weights <- sw
+    ha$seed_design <- estimate$fit$recipe$seed_design
+    args$hcg_args <- ha
+  }
   do.call(.rds_estimate_fit, args)$fit
 }
 
@@ -275,11 +293,28 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       # conditioned on the real one; without this the replicates weight a
       # different estimator and the SE measures the wrong thing.
       b_seeds <- !(b$recruiter_id %in% b$id)
+      # The same invariant on the seeded side: a seeded point estimate
+      # refits SEEDED, with the design weights the generator stamped on the
+      # replicate's seed slots (hcg_replicates holds slot weights fixed
+      # across replicates; the slots are the seed rows, so the column is
+      # aligned with b_seeds by construction, and the solver re-checks the
+      # NA pattern). A seeded estimate whose replicate arrives without the
+      # column means the generator and the refit have drifted apart --
+      # refuse rather than silently refit the conditioned estimator, which
+      # is what this branch did until 2026-08-04.
+      seeded <- isTRUE(ss$seeded)
+      if (seeded && is.null(b$seed_weights)) {
+        stop("internal error: the estimate is seeded but its bootstrap ",
+             "replicate carries no seed_weights column; the generator and ",
+             "the replicate refit have drifted apart.", call. = FALSE)
+      }
+      b_sw <- if (seeded) b$seed_weights else NULL
       f <- if (identical(ss$kind, "vh")) {
-        .vh_fit(b$degree, ss$population_size, seeds = b_seeds)
+        .vh_fit(b$degree, ss$population_size, seeds = b_seeds,
+                seed_weights = b_sw, seed_design = ss$seed_design)
       } else suppressWarnings(suppressMessages(ss_fixed_point(
         degrees = b$degree, population_size = ss$population_size,
-        seeds = b_seeds,
+        seeds = b_seeds, seed_weights = b_sw, seed_design = ss$seed_design,
         inclusion = ss$inclusion, tol = ss$tol,
         max_iterations = ss$max_iterations, damping = ss$damping,
         nodes = refit_nodes %||% ss$nodes %||% 64)))

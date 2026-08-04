@@ -133,8 +133,10 @@
 #'   \item{n_at_floor}{number of classes clipped to their sample-count
 #'     floor (with \code{seeds}: pool classes at their recruit-count
 #'     floor); nonzero only near census.}
-#'   \item{seeds, degrees, population_size, recipe}{the inputs and settings
-#'     this fit was produced under; \code{recipe} records
+#'   \item{seeds, seed_weights, degrees, population_size, recipe}{the inputs
+#'     and settings this fit was produced under (\code{seed_weights} as
+#'     resolved: generated from a declared design when not supplied, `NULL`
+#'     when conditioning). \code{recipe} records
 #'     \code{seeds_aware}, \code{seeds_conditioned}, \code{seeded},
 #'     \code{n_seeds} and \code{seed_design}.
 #'     `rds_estimate(method = "ss")` reads them, so that bootstrapping
@@ -448,8 +450,10 @@ ss_fixed_point <- function(degrees,
 #                     the kernel, not on the fit.
 #   n_at_floor        classes sitting at their recruit-count floor; nonzero
 #                     only near census.
-#   seeds, degrees, population_size, recipe
-#                     the inputs this fit was produced under.
+#   seeds, seed_weights, degrees, population_size, recipe
+#                     the inputs this fit was produced under. seed_weights
+#                     rides on the fit so the bootstrap generator can hand
+#                     the seed design to its generating fit (invariant 9).
 .ss_fixed_point_seeded <- function(degrees, N, inclusion, seeds, seed_weights,
                                    seed_design, seed_rate, tol,
                                    max_iterations, damping, start, nodes,
@@ -586,7 +590,8 @@ ss_fixed_point <- function(degrees,
       weights = w,
       iterations = 0L, converged = TRUE, residual = 0,
       damping = damping, calibration = NA_real_, n_at_floor = 0L,
-      seeds = seeds, degrees = degrees, population_size = N, recipe = recipe
+      seeds = seeds, seed_weights = seed_weights,
+      degrees = degrees, population_size = N, recipe = recipe
     ))
   }
 
@@ -648,7 +653,8 @@ ss_fixed_point <- function(degrees,
       iterations = 0L, converged = TRUE, residual = 0,
       damping = damping, calibration = 1,
       n_at_floor = as.integer(abs(Kp - n_B) < 1e-9),
-      seeds = seeds, degrees = degrees, population_size = N, recipe = recipe
+      seeds = seeds, seed_weights = seed_weights,
+      degrees = degrees, population_size = N, recipe = recipe
     ))
   }
 
@@ -749,6 +755,7 @@ ss_fixed_point <- function(degrees,
     calibration = sum(Kp * pis_pool) / n_B,
     n_at_floor = sum(Kp[nd_rec > 0] <= nd_rec[nd_rec > 0] + 1e-6),
     seeds = seeds,
+    seed_weights = seed_weights,
     degrees = degrees,
     population_size = N,
     recipe = recipe

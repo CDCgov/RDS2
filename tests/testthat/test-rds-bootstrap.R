@@ -554,3 +554,91 @@ test_that("dropping refit weights leaves a continuous bootstrap se intact", {
   expect_true(is.finite(bs$se) && bs$se > 0)
   expect_equal(nrow(bs$replicates), 30)
 })
+
+# ---- seeded method = "ss": generator/refit parity ---------------------------
+#
+# A seeded SS estimate must bootstrap the SEEDED estimator: the generating
+# fit carries the estimate's seed weights (so hcg_replicates redraws the
+# seeds and stamps seed_weights on every replicate), and the replicate refit
+# runs the joint solver with them. Until 2026-08-04 the refit silently
+# dropped the seed channel and the SE measured the conditioned estimator --
+# the replicate refit reproduced the CONDITIONED point estimate to 5e-11
+# while sitting 8e-3 from the seeded one it should replay.
+
+sb_d <- local({
+  set.seed(97)
+  n <- 80L; m <- 8L
+  rid <- character(n); rid[1:m] <- "s0"
+  for (i in (m + 1):n) rid[i] <- as.character(sample.int(i - 1L, 1L))
+  outcome <- c(rep(c("x", "y"), m / 2),
+               sample(c("x", "y"), n - m, TRUE, prob = c(0.75, 0.25)))
+  degree <- ifelse(outcome == "x", sample(2:6, n, TRUE),
+                   sample(12:25, n, TRUE))
+  sw <- rep(NA_real_, n); sw[1:m] <- 1 / degree[1:m]
+  # Rows are in recruitment order by construction (a recruiter always
+  # precedes its recruits). `time` is not read by the order-free ss
+  # estimator itself, but the finite-population generator the BOOTSTRAP
+  # builds from the estimate requires it.
+  data.frame(id = as.character(seq_len(n)), recruiter_id = rid,
+             degree = degree, outcome = outcome, sw = sw,
+             time = seq_len(n), stringsAsFactors = FALSE)
+})
+
+test_that("a seeded ss replicate refit replays the seeded estimator", {
+  # nodes = 64 on the point fits so the refit (which runs at ss$nodes) is
+  # the same quadrature and equality is exact rather than certified-close.
+  est_seeded <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                             method = "ss", population_size = 2000,
+                             seed_weights = sw, nodes = 64)
+  est_cond <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                           method = "ss", population_size = 2000, nodes = 64)
+  # PRECONDITION: the two estimators differ measurably here, or parity
+  # would be vacuous.
+  expect_gt(max(abs(est_seeded$estimate - est_cond$estimate)), 1e-4)
+
+  est_fun <- RDS2:::.replicate_estimator(est_seeded, weights = FALSE)
+  b <- est_seeded$data
+  b$outcome <- est_seeded$raw_outcome
+  b$seed_weights <- sb_d$sw            # what the generator stamps on a replicate
+  rep_est <- est_fun(b)
+  expect_equal(rep_est$estimate, est_seeded$estimate)
+  # A seeded estimate refuses a replicate that lost its seed_weights column
+  # rather than silently refitting the conditioned estimator.
+  b$seed_weights <- NULL
+  expect_error(est_fun(b), "seed_weights")
+
+  # The VH limit, same contract (no quadrature, so equality is exact).
+  est_vh <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                         method = "ss", seed_weights = sw)
+  est_fun_vh <- RDS2:::.replicate_estimator(est_vh, weights = FALSE)
+  b_vh <- est_vh$data
+  b_vh$outcome <- est_vh$raw_outcome
+  b_vh$seed_weights <- sb_d$sw
+  expect_equal(est_fun_vh(b_vh)$estimate, est_vh$estimate)
+})
+
+test_that("the ss generator carries the seed design to the generating fit", {
+  est_seeded <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                             method = "ss", population_size = 2000,
+                             seed_weights = sw, nodes = 64)
+  gen <- suppressWarnings(RDS2:::.bootstrap_generator(est_seeded, list()))
+  expect_false(is.null(gen$seed_weights))
+  expect_identical(gen$seed_design_declared, "srs")
+  # Design-generated weights (no explicit vector) ride the ss fit the same
+  # way, so the generator can read them off.
+  est_gen <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                          method = "ss", population_size = 2000,
+                          seed_design = "ppd", nodes = 64)
+  expect_false(is.null(est_gen$fit$seed_weights))
+  expect_identical(est_gen$fit$recipe$seed_design, "ppd")
+})
+
+test_that("a seeded ss estimate bootstraps end to end", {
+  est_seeded <- rds_estimate(outcome, id, recruiter_id, degree, time = time, data = sb_d,
+                             method = "ss", population_size = 2000,
+                             seed_weights = sw, nodes = 64)
+  set.seed(11)
+  bs <- suppressWarnings(rds_bootstrap(est_seeded, n_samples = 20))
+  expect_true(all(is.finite(bs$se)) && all(bs$se > 0))
+  expect_equal(nrow(bs$replicates), 20)
+})

@@ -134,8 +134,10 @@ a check on the inclusion-probability computation, not on the fit.}
 \item{n_at_floor}{number of classes clipped to their sample-count
 floor (with \code{seeds}: pool classes at their recruit-count
 floor); nonzero only near census.}
-\item{seeds, degrees, population_size, recipe}{the inputs and settings
-this fit was produced under; \code{recipe} records
+\item{seeds, seed_weights, degrees, population_size, recipe}{the inputs
+and settings this fit was produced under (\code{seed_weights} as
+resolved: generated from a declared design when not supplied, \code{NULL}
+when conditioning). \code{recipe} records
 \code{seeds_aware}, \code{seeds_conditioned}, \code{seeded},
 \code{n_seeds} and \code{seed_design}.
 \code{rds_estimate(method = "ss")} reads them, so that bootstrapping
