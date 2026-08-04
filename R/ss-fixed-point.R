@@ -414,7 +414,9 @@ ss_fixed_point <- function(degrees,
 #               sum(w over ALL seeds)/N_population, so pi_T_s = seed_scale /
 #               w_s. Same reasoning as seed_rate, applied to the observed
 #               side. NULL uses this call's slice, correct when the slice is
-#               the whole sample.
+#               the whole sample. The pin is also what makes a seeded solve
+#               LEGAL for a slice holding no seeds at all (see the m = 0
+#               guard below).
 #   tol, max_iterations, damping, start, nodes
 #               iteration control, as the legacy solver. `start` is a
 #               population_count vector to warm-start from, or NULL.
@@ -479,9 +481,16 @@ ss_fixed_point <- function(degrees,
   # m = 0 is legitimate (a group whose members are all recruits, or a subset
   # slice with no seeds): the pin set is empty, S = 0, and (C2) degrades to
   # the historical estimating equation while still returning the per-subject
-  # channels. Only the SEEDED regime needs at least one seed, since the
-  # Hajek channel has nothing to scale by otherwise.
-  if (m == 0L && seeded) {
+  # channels. The SEEDED regime at m = 0 additionally needs `seed_scale`:
+  # the seeds' Hajek numerator is normally computed from the slice's own
+  # seeds, and with none there is nothing to scale by -- unless the caller
+  # pinned it globally, which is exactly the block-B case of a seeded fit
+  # whose group happens to hold no seeds. Such a group MUST stay in the
+  # seeded regime: its recruits still carry the imputed seed channel at the
+  # pinned global rate, and handing it to the conditioned regime instead
+  # would zero that channel and weight the group under a different
+  # estimating equation from its siblings.
+  if (m == 0L && seeded && is.null(seed_scale)) {
     stop("seed_weights supplied but `seeds` marks no rows as seeds",
          call. = FALSE)
   }

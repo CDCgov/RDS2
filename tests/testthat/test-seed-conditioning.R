@@ -37,6 +37,68 @@ test_that("argument regimes: the table in plan 2 section 1.2", {
     "one entry per degree")
 })
 
+test_that("seeded engine at m = 0: legal exactly when the channel is pinned", {
+  # Unpinned (the user-facing single-population call), the seeds' Hajek
+  # numerator comes from the slice's own seeds and there are none: refuse.
+  expect_error(
+    ss_fixed_point(sc_deg, population_size = sc_N,
+                   seeds = rep(FALSE, length(sc_deg)),
+                   seed_weights = rep(NA_real_, length(sc_deg))),
+    "marks no rows")
+  # Pinned (block B handing over a group of a seeded fit that happens to
+  # hold no seeds), m = 0 is well-defined: S = 0, every row is a recruit,
+  # and the recruits still carry the imputed seed channel at the pinned
+  # global rate. This crashed whole seeded hcg_exact fits until 2026-08-03.
+  rate <- 0.02
+  f <- ss_fixed_point(sc_deg, population_size = sc_N,
+                      seeds = rep(FALSE, length(sc_deg)),
+                      seed_weights = rep(NA_real_, length(sc_deg)),
+                      seed_rate = rate, seed_scale = 0.05)
+  expect_true(f$converged)
+  expect_true(f$recipe$seeded)
+  expect_equal(sum(f$seed_count), 0)
+  expect_equal(sum(f$population_count), sc_N)
+  expect_equal(sum(f$weights), sc_N)
+  # The imputed seed channel is the pinned flat rate on every row -- the
+  # reason a seedless group of a seeded fit must NOT fall back to the
+  # conditioned regime, which would zero it.
+  expect_equal(f$pi_T, rep(rate, length(sc_deg)))
+  expect_true(all(f$pi > f$pi_T))
+})
+
+test_that("seeded hcg_exact runs when a group holds no seeds", {
+  # Both seeds sit in group a; group b exists only among recruits. Block B
+  # hands the seeded engine group b as an all-recruits slice with all-NA
+  # weights and the globally pinned channel -- before the m = 0 pin this
+  # crashed the whole fit ("seed_weights supplied but `seeds` marks no rows
+  # as seeds").
+  n <- 40
+  id <- as.character(seq_len(n))
+  rid <- c("x", "x", as.character(seq_len(n - 2) + 1L))   # chain: i <- i - 1
+  outcome <- c("a", "a", rep(c("a", "b"), length.out = n - 2))
+  degree <- rep(c(3, 5, 4, 6, 2), length.out = n)
+  sw <- c(0.8, 1.2, rep(NA_real_, n - 2))
+  # PRECONDITIONS: the configuration this test exists for. Group b is
+  # sampled but seedless; both seeds are in group a.
+  is_seed <- !(rid %in% id)
+  expect_equal(which(is_seed), 1:2)
+  expect_true(any(outcome == "b"))
+  expect_true(all(outcome[is_seed] == "a"))
+  fp <- hcg_exact(outcome = outcome, id = id, recruiter_id = rid,
+                  degree = degree, time = seq_len(n),
+                  population_size = 400, seed_weights = sw)
+  expect_equal(sum(fp$y_hat), 1)
+  expect_true(all(fp$y_hat > 0))
+  db <- fp$degree_fits[["b"]]
+  expect_true(db$recipe$seeded)
+  expect_equal(sum(db$seed_count), 0)
+  # Per-subject channels are on the group fit, aligned to its members in
+  # row order (rds_weights reads them off), and the seedless group's
+  # recruits carry a nonzero imputed seed channel at the global rate.
+  expect_equal(length(db$pi_recruit), sum(outcome == "b"))
+  expect_true(all(db$pi_T > 0))
+})
+
 test_that("conditioned solver: K = K' + S, floors, sums, pinned seeds", {
   f <- ss_fixed_point(sc_deg, population_size = sc_N, seeds = sc_is_seed)
   expect_true(f$converged)
