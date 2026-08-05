@@ -17,16 +17,31 @@ make_seeded <- function(n = 220L, m = 12L, seed = 4L) {
 
 # Invariant 16: the default is bit-identical to the pre-feature behaviour,
 # and "fixed" said out loud is the same thing.
-test_that("seed_design defaults to conditioning, identically to before", {
+test_that("the convenience default estimates identically to conditioning", {
+  # This test used to pin the default at "fixed". The default is now
+  # "convenience" (author's ruling, 2026-08-05), and the assertion it was
+  # really making is MORE valuable under the new default than under the old
+  # one: it is the proof of the ruling's central claim, that estimation is
+  # unchanged by the new level. "convenience" and "fixed" both generate no
+  # seed weights, so neither touches the inclusion channel or the (S1)
+  # likelihood augmentation; they differ only in what the BOOTSTRAPS do with
+  # the seed rows (R/seed-channel.R). tolerance = 0 -- bit-identical, not
+  # close.
   d <- make_seeded()
   a <- hcg(outcome, id, recruiter_id, degree, time, data = d,
            population_size = 4000)
   b <- hcg(outcome, id, recruiter_id, degree, time, data = d,
            population_size = 4000, seed_design = "fixed")
+  cv <- hcg(outcome, id, recruiter_id, degree, time, data = d,
+            population_size = 4000, seed_design = "convenience")
   expect_equal(coef(a), coef(b), tolerance = 0)
   expect_equal(weights(a), weights(b), tolerance = 0)
-  expect_identical(a$seed_design_declared, "fixed")
+  expect_equal(coef(cv), coef(b), tolerance = 0)
+  expect_equal(weights(cv), weights(b), tolerance = 0)
+
+  expect_identical(a$seed_design_declared, "convenience")
   expect_null(a$seed_weights)
+  expect_null(cv$seed_weights)
 })
 
 # Invariant 15: "srs" is the equal-weight case, not a separate rule.
@@ -104,12 +119,20 @@ test_that("seed_design = 'fixed' with seed_weights is an error", {
   )
 })
 
-test_that("a NULL seed_design forwarded internally resolves, never to 'fixed'", {
+test_that("a NULL seed_design resolves by the VALUES, not by match.arg", {
   # match.arg(NULL, choices) returns choices[1]; if that leaked through, a
   # legacy caller forwarding seed_design = NULL alongside weights would hit
   # the contradiction error. rds_weights.default does exactly this.
-  expect_identical(RDS2:::.check_seed_design(NULL, NULL), "fixed")
+  #
+  # The hazard did not go away when the declaration space grew -- it changed
+  # identity. choices[1] is now "convenience" rather than "fixed", and
+  # "convenience" contradicts supplied weights just as "fixed" did, so the
+  # second assertion is still the one guarding the leak.
+  expect_identical(RDS2:::.check_seed_design(NULL, NULL), "convenience")
   expect_identical(RDS2:::.check_seed_design(NULL, c(1, NA)), "srs")
+  # and the leak itself, stated directly
+  expect_error(RDS2:::.check_seed_design("convenience", c(1, NA)),
+               "contradict")
 })
 
 test_that("the small-fraction path takes the declaration too", {

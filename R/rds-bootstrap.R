@@ -209,14 +209,30 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   # parity is a property of the estimator, not an option to override.
   # estimate$data and fit$seed_weights are both in the user's row order, and
   # .rds_estimate_fit() re-sorts the weights with the frame.
+  #
+  # THE DECLARATION IS FORWARDED UNCONDITIONALLY, not only when weights
+  # exist. Until 2026-08-05 the only unweighted declaration was "fixed", so an
+  # unforwarded declaration and the constructed fit's default agreed and the
+  # omission was invisible. With "convenience" as the new default they no
+  # longer agree: an SS estimate declared `seed_design = "fixed"` produced a
+  # generator declaring "convenience", and its seed rows were resampled in
+  # every replicate -- silently overriding the user's conditional
+  # declaration. Measured before the fix: seed outcomes moved in 6 of 6
+  # replicates. This is the AI_LESSONS section 1 shape (a default that
+  # changes an estimator's behaviour for a caller who asked for the
+  # opposite), and test-seed-channel.R asserts the round trip.
+  ha <- args$hcg_args
+  if (is.null(ha)) ha <- list()
+  decl <- estimate$seed_design_declared
+  if (!is.null(decl)) ha$seed_design <- decl
   sw <- estimate$fit$seed_weights
   if (!is.null(sw)) {
-    ha <- args$hcg_args
-    if (is.null(ha)) ha <- list()
     ha$seed_weights <- sw
+    # The weighted case keeps its own precedence: the SS fit stores the
+    # design SHAPE ("srs"/"ppd"), which is what the generating fit needs.
     ha$seed_design <- estimate$fit$recipe$seed_design
-    args$hcg_args <- ha
   }
+  args$hcg_args <- ha
   do.call(.rds_estimate_fit, args)$fit
 }
 
@@ -478,7 +494,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
 #' @export
 confint.rds_estimate <- function(object, parm, level = 0.95, ...) {
-  if (is.null(object$se)) {
+  if (is.null(object[["se"]])) {
     stop("this estimate has no standard error yet. Run rds_bootstrap() on it first.",
          call. = FALSE)
   }
@@ -504,7 +520,12 @@ summary.rds_estimate <- function(object, ...) {
     n_missing = object$n_missing,
     estimator = object$recipe$estimator %||% "hcg",
     pooled_groups = object$pooled_groups,
-    se = object$se, ci = object$ci, deff = object$deff,
+    # `[["se"]]`, not `$se`: `$` partial-matches, so on an un-bootstrapped
+    # estimate `$se` silently returns any other field whose name starts with
+    # "se" (it returned `seed_design_declared` on 2026-08-05, making summary
+    # and print report a bootstrap that never ran). Exact matching here and at
+    # every other presence-sensitive `se` read in the package.
+    se = object[["se"]], ci = object$ci, deff = object$deff,
     n_samples = object$n_samples,
     n_unconverged = object$n_unconverged,
     # Effective sample size: what an SRS would have needed to reach this
@@ -519,7 +540,7 @@ summary.rds_estimate <- function(object, ...) {
 
 #' @export
 as.data.frame.summary.rds_estimate <- function(x, ...) {
-  .estimate_table(x$estimate, x$se, x$ci, x$deff, x$n_eff)
+  .estimate_table(x$estimate, x[["se"]], x$ci, x$deff, x$n_eff)
 }
 
 #' @export
@@ -535,7 +556,7 @@ print.summary.rds_estimate <- function(x, ...) {
               else format(x$population_size)))
   cat("\n")
   .cat_subset(x)
-  if (is.null(x$se)) {
+  if (is.null(x[["se"]])) {
     cat("\nEstimate:\n"); print(round(x$estimate, 4))
     return(invisible(x))
   }

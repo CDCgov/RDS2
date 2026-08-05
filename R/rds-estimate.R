@@ -53,16 +53,26 @@
 #'   columns. Available under both methods: the successive-sampling family
 #'   absorbs the seed design through the same joint solver, at a
 #'   non-degenerate seed channel.
-#' @param seed_design How the seeds were drawn: `"fixed"` (they were not a
-#'   random draw, so condition on them), `"srs"` (equal probability) or
-#'   `"ppd"` (proportional to degree, as when seeds come from the leaves of
-#'   an earlier study). Declaring `"srs"` or `"ppd"` without `seed_weights`
-#'   generates the weights that design implies, so the design can be stated
-#'   instead of hand-built. When weights ARE supplied it declares the shape
-#'   of the recruits' imputed seed channel instead. Defaults to `"fixed"`
-#'   with no weights and `"srs"` with them; `"fixed"` together with
-#'   `seed_weights` is a contradiction and errors. Available under both
-#'   methods.
+#' @param seed_design How the seeds were drawn: `"convenience"` (default --
+#'   they were a convenience sample, with no design to describe),
+#'   `"fixed"` (they were not a random draw, so condition on them),
+#'   `"srs"` (equal probability) or `"ppd"` (proportional to degree, as when
+#'   seeds come from the leaves of an earlier study). Declaring `"srs"` or
+#'   `"ppd"` without `seed_weights` generates the weights that design implies,
+#'   so the design can be stated instead of hand-built. When weights ARE
+#'   supplied it declares the shape of the recruits' imputed seed channel
+#'   instead. Defaults to `"convenience"` with no weights and `"srs"` with
+#'   them; `"convenience"` or `"fixed"` together with `seed_weights` is a
+#'   contradiction and errors. Available under both methods.
+#'
+#'   `"convenience"` and `"fixed"` produce the same estimate -- neither
+#'   generates weights, so neither enters the estimator. They differ in what
+#'   [rds_bootstrap()] does: `"convenience"` resamples the observed seeds with
+#'   replacement, propagating the uncertainty about which seeds entered the
+#'   study, while `"fixed"` conditions on them.
+#'
+#'   `"fixed"` is deprecated and will be removed; use `"convenience"` unless
+#'   you specifically want inference conditional on the observed seeds.
 #' @param ... Estimator-specific options, validated against the selected
 #'   method's known set and **never silently ignored** -- an option belonging
 #'   to the other method errors, naming which method it applies to.
@@ -244,7 +254,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
                          data = NULL, method = c("hcg", "ss"),
                          population_size = NULL, small_fraction = NULL,
                          subset = NULL, weights = TRUE, impute_degree = TRUE,
-                         seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+                         seed_design = if (is.null(seed_weights)) "convenience" else "srs",
                          seed_weights = NULL,
                          ...) {
   method <- match.arg(method)
@@ -325,6 +335,13 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
   # Only the front door knows how the subset was written; the internal fit
   # functions take an evaluated logical vector.
   out$subset_label <- subset_label
+  # The resolved seed declaration, recorded on the ESTIMATE. The HCG fit
+  # carries it too (`fit$seed_design_declared`), but the SS estimator builds
+  # its generating fit from scratch in .ss_generator(), so the declaration has
+  # to survive somewhere the generator can read it. Only the front door knows
+  # what was declared once "convenience" and "fixed" both mean "no weights"
+  # and differ only in what the bootstrap does.
+  out$seed_design_declared <- seed_design
   out
 }
 
@@ -638,7 +655,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 
 #' @export
 as.data.frame.rds_estimate <- function(x, ...) {
-  .estimate_table(x$estimate, x$se, x$ci, x$deff)
+  .estimate_table(x$estimate, x[["se"]], x$ci, x$deff)
 }
 
 # The subset line for the printed preamble. An estimate conditional on
@@ -695,7 +712,7 @@ print.rds_estimate <- function(x, ...) {
   # standard error and interval; without one, on its own. `$replicates` is
   # never printed -- it is B x k of raw draws, and printing it would bury
   # everything else.
-  if (is.null(x$se)) {
+  if (is.null(x[["se"]])) {
     if (x$outcome_type == "continuous") {
       cat(sprintf("\nWeighted mean: %.4f   (sd %.4f)\n", x$estimate,
                   x$sd[["sd"]]))

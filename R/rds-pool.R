@@ -201,7 +201,7 @@ rds_pool <- function(..., population_size = NULL,
   # on the RNG state. The replicates are still returned, for anyone wanting
   # the pooled distribution itself.
   {
-    ses <- lapply(ests, function(e) if (is.null(e$se)) NULL else align(e$se))
+    ses <- lapply(ests, function(e) if (is.null(e[["se"]])) NULL else align(e[["se"]]))
     no_se <- vapply(ses, is.null, logical(1))
     if (all(no_se)) {
       # A pooled point estimate with no uncertainty is a legitimate thing to

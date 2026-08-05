@@ -557,7 +557,7 @@ hcg_small_fraction <- function(outcome,
                                degree,
                                data = NULL,
                                population_size = NULL,
-                               seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+                               seed_design = if (is.null(seed_weights)) "convenience" else "srs",
                                seed_weights = NULL,
                                weights = FALSE) {
   # NOTE: seed_design is NOT touched here. Its default is a promise that
@@ -870,7 +870,7 @@ hcg_exact <- function(outcome,
                       max_iterations = 100L,
                       verbose = FALSE,
                       nodes = 128,
-                      seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+                      seed_design = if (is.null(seed_weights)) "convenience" else "srs",
                       seed_weights = NULL,
                       weights = FALSE) {
   # seed_design is NOT touched until seed_weights is resolved below: its

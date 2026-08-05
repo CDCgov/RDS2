@@ -250,7 +250,7 @@
     # successive-sampling refinement is undefined in this limit.
     seed_weights <- .seed_weights_from_design(seed_weights, degrees, seeds,
                                               seed_design, NULL)
-  } else if (!identical(seed_design, "fixed")) {
+  } else if (.seed_design_is_weighted(seed_design)) {
     stop("seed_design = \"", seed_design, "\" needs `seeds` to say which ",
          "rows are seeds.", call. = FALSE)
   }
@@ -352,7 +352,7 @@
                   seeds_aware = !is.null(seeds),
                   seeds_conditioned = !is.null(seeds) && is.null(seed_weights),
                   seeded = !is.null(seed_weights),
-                  seed_design = if (identical(seed_design, "fixed")) NULL else
+                  seed_design = if (!.seed_design_is_weighted(seed_design)) NULL else
                     seed_design,
                   n_seeds = if (is.null(seeds)) NA_integer_ else
                     as.integer(sum(seeds)))

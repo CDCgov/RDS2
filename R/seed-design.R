@@ -11,36 +11,75 @@
 # !is.null(seed_weights)` in hcg-replicates.R fires as it always has, so
 # the bootstrap redraws the seeds and the generator layer is untouched.
 
-# Validate the declaration against the weights, and catch the one
-# combination that asserts two contradictory things.
+# THE DECLARATION SPACE (author's ruling, 2026-08-05; LB_MIGRATION_PLAN.md
+# section 2 and decision 2):
+#
+#   "convenience"  DEFAULT. The seeds are a convenience sample: no design,
+#                  no weights, and the bootstrap injects the entry variance
+#                  by resampling the observed seed tuples with replacement.
+#   "fixed"        DEPRECATED, RETAINED. Strictly seed-conditional: the
+#                  bootstrap leaves the seed rows alone.
+#   "srs" / "ppd"  A declared probability design; weights are generated and
+#                  the bootstrap redraws the seeds parametrically.
+#
+# Estimation is IDENTICAL under "convenience" and "fixed" -- neither
+# generates weights, so neither touches the inclusion channel or the (S1)
+# likelihood augmentation. The two differ only in what the bootstraps do,
+# which is why the level has to be carried on the fit
+# (`seed_design_declared`) rather than inferred from the weights.
+#
+# "fixed" IS SCAFFOLDING WITH AN EXPIRY. It is retained only so the existing
+# battery and panel numbers stay reproducible through the package during the
+# LB migration; the reasoning for its removal stands (if conditioning is
+# worse, no one should use it). EXPIRY: remove once the LBB panel and the
+# seed battery have been re-run and re-pinned under "convenience". A gate,
+# not a date. After removal, seed-conditional inference stays reachable by
+# driving hcg_replicates/lb_replicates directly and leaving the seed rows
+# untouched.
+#
+# FALSE FRIEND: sample_rds() -- the SIMULATOR -- has its own `seed_design`
+# argument where "fixed" means "place these explicit seed ids". That
+# parameter is unrelated to this inferential declaration and is untouched,
+# both now and at removal.
+
+# Validate the declaration against the weights, and catch the combinations
+# that assert two contradictory things.
 #
 # The default in every caller's signature is
-#   seed_design = if (is.null(seed_weights)) "fixed" else "srs"
+#   seed_design = if (is.null(seed_weights)) "convenience" else "srs"
 # which makes every case decidable from the VALUES alone, with no missing()
 # gymnastics: with weights present the default would have produced "srs",
-# so seeing "fixed" means the caller typed it.
+# so seeing "convenience"/"fixed" means the caller typed it.
 .check_seed_design <- function(seed_design, seed_weights) {
   # NULL means "not specified" and resolves by the same rule the signature
   # defaults state. Handled HERE as well as in the signatures because an
   # internal caller that forwards `seed_design = NULL` bypasses the default
   # entirely -- and match.arg(NULL, choices) silently returns choices[1],
-  # i.e. "fixed", which would then collide with any supplied weights. That
-  # is exactly how rds_weights.default broke on first run. The two
-  # statements of the rule must agree; change both together.
+  # which would then collide with any supplied weights. That is exactly how
+  # rds_weights.default broke on first run. The two statements of the rule
+  # must agree; change both together.
   if (is.null(seed_design)) {
-    return(if (is.null(seed_weights)) "fixed" else "srs")
+    return(if (is.null(seed_weights)) "convenience" else "srs")
   }
-  seed_design <- match.arg(seed_design, c("fixed", "srs", "ppd"))
-  if (identical(seed_design, "fixed") && !is.null(seed_weights)) {
-    stop("seed_design = \"fixed\" and seed_weights contradict each other: ",
-         "\"fixed\" says the seeds are not a random draw and should be ",
-         "conditioned on, while seed_weights says they are a probability ",
-         "sample with these inclusion probabilities. Drop one -- supply ",
-         "seed_weights alone (the design is then assumed \"srs\" unless ",
-         "you say otherwise), or seed_design = \"fixed\" alone.",
+  seed_design <- match.arg(seed_design,
+                           c("convenience", "fixed", "srs", "ppd"))
+  if (seed_design %in% c("convenience", "fixed") && !is.null(seed_weights)) {
+    stop("seed_design = \"", seed_design, "\" and seed_weights contradict ",
+         "each other: \"", seed_design, "\" says the seeds are not a ",
+         "probability sample with known inclusion probabilities, while ",
+         "seed_weights says they are. Drop one -- supply seed_weights alone ",
+         "(the design is then assumed \"srs\" unless you say otherwise), or ",
+         "seed_design = \"", seed_design, "\" alone.",
          call. = FALSE)
   }
   seed_design
+}
+
+# Does this declaration generate seed weights? "convenience" and "fixed" do
+# not; "srs" and "ppd" do. One statement of the rule, so the weight-side and
+# the bootstrap-side cannot drift apart.
+.seed_design_is_weighted <- function(seed_design) {
+  !is.null(seed_design) && seed_design %in% c("srs", "ppd")
 }
 
 # Generate seed weights from a declared design, or pass supplied ones
@@ -68,7 +107,7 @@
 .seed_weights_from_design <- function(seed_weights, degree, is_seed,
                                       seed_design, population_size = NULL) {
   if (!is.null(seed_weights)) return(seed_weights)
-  if (identical(seed_design, "fixed")) return(NULL)
+  if (!.seed_design_is_weighted(seed_design)) return(NULL)
 
   d <- as.numeric(degree[is_seed])
   m <- length(d)

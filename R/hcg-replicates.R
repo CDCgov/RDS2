@@ -46,6 +46,81 @@
 # no missing data anywhere, categorical outcome. Continuous outcomes and
 # missing-data handling belong to a higher-level wrapper.
 
+# The identification refusals, extracted so BOTH generators run the identical
+# check on the identical quantities. lb_bootstrap() must refuse exactly what
+# rds_bootstrap() refuses (LB_MIGRATION_PLAN.md section 3), and the only way
+# to guarantee that is ONE implementation -- a second copy of these two
+# conditions would drift the moment either is touched (AI_LESSONS section 4).
+#
+# `caller` names the function in the message so the user is told where the
+# refusal came from; the CONDITIONS and the classifications are identical.
+.check_identified <- function(group_index, n_groups, group_levels,
+                              recruiter_index, recruit_rows,
+                              caller = "hcg_replicates") {
+  sampled_count <- tabulate(group_index, n_groups)
+  if (n_groups < 2L || !length(recruit_rows)) return(invisible(NULL))
+  transition_table <- table(
+    factor(group_index[recruiter_index[recruit_rows]], seq_len(n_groups)),
+    factor(group_index[recruit_rows], seq_len(n_groups))
+  )
+  incoming <- colSums(transition_table) - diag(transition_table)
+  outgoing <- rowSums(transition_table) - diag(transition_table)
+  row_total <- rowSums(transition_table)
+  unidentified <- incoming == 0 & sampled_count > 0
+  if (any(unidentified)) {
+    stop(
+      caller, ": group(s) ",
+      paste(group_levels[unidentified], collapse = ", "),
+      " were sampled but never recruited into from another group, so ",
+      "their prevalence is not identified by the recruitment ",
+      "structure; bootstrap uncertainty for the share vector would be ",
+      "fictitious. See studies/bootstrap/README.md (zero-in-column ",
+      "pathology). Set allow_unidentified = TRUE to override.",
+      call. = FALSE
+    )
+  }
+  ## The mirror condition: a group that recruits but only ever within
+  ## itself. Its diagonal alone regenerates its flow row-sum
+  ## (t_gg / rt_g = 1), so f_g -> Inf is an exact ray of the reversible
+  ## fixed point and the fitted prevalence is driven toward the upper
+  ## feasibility boundary -- not rescuable by estimation, and
+  ## replicates generated from such a fit are near-deterministic.
+  inward_only <- outgoing == 0 & row_total > 0 & sampled_count > 0
+  if (any(inward_only)) {
+    stop(
+      caller, ": group(s) ",
+      paste(group_levels[inward_only], collapse = ", "),
+      " recruited only within themselves (no outgoing cross-group ",
+      "recruitments), so their prevalence is not identified and is ",
+      "driven toward the upper feasibility boundary; bootstrap ",
+      "uncertainty would be fictitious. See ",
+      "studies/bootstrap/FRACTION_STUDY.md (diagonal-only-row ",
+      "pathology). Set allow_unidentified = TRUE to override.",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
+# The same refusals, derived from a fit rather than from the engine's already
+# computed indices. This is what lb_bootstrap() runs on the OBSERVED fit: the
+# coloured world it then builds is exempt (kernel (M3) is constructed, not
+# estimated, and its cross-colour mass is positive by construction), but the
+# fit the user handed in is not.
+.check_fit_identified <- function(fit, caller) {
+  d <- fit$data
+  outcome <- as.factor(d$outcome)
+  group_levels <- levels(outcome)
+  group_index <- as.integer(outcome)
+  n_groups <- length(group_levels)
+  recruiter_index <- match(d$recruiter_id, d$id)
+  seed_rows <- which(!(d$recruiter_id %in% d$id))
+  recruit_rows <- if (length(seed_rows)) seq_len(nrow(d))[-seed_rows] else
+    seq_len(nrow(d))
+  .check_identified(group_index, n_groups, group_levels, recruiter_index,
+                    recruit_rows, caller = caller)
+}
+
 #' Draw replicate samples from a fitted HCG
 #'
 #' Resamples (outcome, degree) along the fixed observed recruitment tree
@@ -360,49 +435,8 @@ hcg_replicates <- function(fit,
   # checks are recomputed here (not trusted from the fit's provenance)
   # because `fit` may come from anywhere.
   if (!allow_unidentified) {
-    sampled_count <- tabulate(group_index, n_groups)
-    if (n_groups >= 2L && length(recruit_rows)) {
-      transition_table <- table(
-        factor(group_index[recruiter_index[recruit_rows]], seq_len(n_groups)),
-        factor(group_index[recruit_rows], seq_len(n_groups))
-      )
-      incoming <- colSums(transition_table) - diag(transition_table)
-      outgoing <- rowSums(transition_table) - diag(transition_table)
-      row_total <- rowSums(transition_table)
-      unidentified <- incoming == 0 & sampled_count > 0
-      if (any(unidentified)) {
-        stop(
-          "hcg_replicates: group(s) ",
-          paste(group_levels[unidentified], collapse = ", "),
-          " were sampled but never recruited into from another group, so ",
-          "their prevalence is not identified by the recruitment ",
-          "structure; bootstrap uncertainty for the share vector would be ",
-          "fictitious. See studies/bootstrap/README.md (zero-in-column ",
-          "pathology). Set allow_unidentified = TRUE to override.",
-          call. = FALSE
-        )
-      }
-      ## The mirror condition: a group that recruits but only ever within
-      ## itself. Its diagonal alone regenerates its flow row-sum
-      ## (t_gg / rt_g = 1), so f_g -> Inf is an exact ray of the reversible
-      ## fixed point and the fitted prevalence is driven toward the upper
-      ## feasibility boundary -- not rescuable by estimation, and
-      ## replicates generated from such a fit are near-deterministic.
-      inward_only <- outgoing == 0 & row_total > 0 & sampled_count > 0
-      if (any(inward_only)) {
-        stop(
-          "hcg_replicates: group(s) ",
-          paste(group_levels[inward_only], collapse = ", "),
-          " recruited only within themselves (no outgoing cross-group ",
-          "recruitments), so their prevalence is not identified and is ",
-          "driven toward the upper feasibility boundary; bootstrap ",
-          "uncertainty would be fictitious. See ",
-          "studies/bootstrap/FRACTION_STUDY.md (diagonal-only-row ",
-          "pathology). Set allow_unidentified = TRUE to override.",
-          call. = FALSE
-        )
-      }
-    }
+    .check_identified(group_index, n_groups, group_levels, recruiter_index,
+                      recruit_rows, caller = "hcg_replicates")
     #impossible <- y_hat * population_size < sampled_count - 1e-6
     #if (any(impossible)) {
     #  stop(
@@ -473,36 +507,32 @@ hcg_replicates <- function(fit,
   #
   # Both schemes consume RNG only inside their own branch, so
   # seed_redraw = "srs" reproduces the historical draws bit for bit.
-  if (seed_parametric) {
-    draw_seed_parametric <- function() {
-      drawn_group <- sample.int(n_groups, n_seed_slots, replace = TRUE,
-                                prob = y_hat)
-      drawn_degree <- vapply(drawn_group, function(g) {
-        counts <- degree_tables[[g]]$count
-        if (any(counts > 0)) {
-          degree_tables[[g]]$value[sample.int(length(counts), 1,
-                                              prob = counts)]
-        } else {
-          pool <- observed_pool[[g]]
-          pool[sample.int(length(pool), 1, prob = pool)]
-        }
-      }, numeric(1))
-      list(group = drawn_group, degree = drawn_degree,
-           w = seed_slot_w)
-    }
-    seed_slot_group <- group_index[seed_rows]
-    seed_slot_degree <- degree[seed_rows]
-    draw_seed_slots <- if (identical(seed_redraw, "tilted")) {
-      function() {
-        idx <- sample.int(n_seed_slots, n_seed_slots, replace = TRUE,
-                          prob = p_tilt)
-        list(group = seed_slot_group[idx], degree = seed_slot_degree[idx],
-             w = seed_slot_w[idx])
-      }
-    } else {
-      draw_seed_parametric
-    }
+  # All four declarations resolve here, through the one channel (seed-channel.R).
+  # `seed_scheme` is "fixed" for an undeclared or conditional fit, in which
+  # case the drawer consumes no RNG and every pre-channel bit-identity
+  # contract holds unchanged.
+  seed_scheme <- .seed_scheme(fit$seed_design_declared, seed_parametric,
+                              seed_redraw)
+  seed_redrawn <- !identical(seed_scheme, "fixed")
+  if (seed_redrawn && seed_groups != "observed") {
+    # `seed_groups = "yhat"` models the seed groups instead of taking them
+    # from the sample; a redraw scheme replaces that model outright. Silently
+    # letting the redraw win would make the argument a no-op, so refuse --
+    # the same refusal the parametric path already makes.
+    stop("seed_design = \"", seed_scheme, "\" redraws the seed rows, which ",
+         "replaces the seed-group model; use seed_groups = \"observed\" ",
+         "(the default)", call. = FALSE)
   }
+  seed_slot_group <- group_index[seed_rows]
+  seed_slot_degree <- degree[seed_rows]
+  draw_seed_slots <- .seed_channel(
+    seed_scheme,
+    seed_slot_group = seed_slot_group,
+    seed_slot_degree = seed_slot_degree,
+    seed_slot_w = if (seed_parametric) seed_slot_w else NULL,
+    p_tilt = if (seed_parametric) p_tilt else NULL,
+    n_groups = n_groups, y_hat = y_hat,
+    degree_tables = degree_tables, observed_pool = observed_pool)
 
   draw_replicate <- function() {
     running_count <- lapply(degree_tables, `[[`, "count")
@@ -514,7 +544,7 @@ hcg_replicates <- function(fit,
     # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
     # when that contract is retired.
     drawn_seed_w <- NULL
-    if (seed_parametric) {
+    if (seed_redrawn) {
       drawn_seeds <- draw_seed_slots()
       boot_group[seed_rows] <- drawn_seeds$group
       boot_degree[seed_rows] <- drawn_seeds$degree
@@ -634,10 +664,13 @@ hcg_replicates <- function(fit,
     replicate_row_names <- c(NA_integer_, -n)
     function() {
       drawn_seed_w <- NULL
-      if (seed_parametric) {
+      if (seed_redrawn) {
         # The seed draw uses R's sample.int, the tree draw R's unif_rand
         # stream inside C++; both consume the same RNG sequentially, so
-        # set.seed reproduces replicates as before.
+        # set.seed reproduces replicates as before. Under "convenience" the
+        # drawn degree is a resampled OBSERVED seed degree, so handing it to
+        # the engine as a fixed degree is exactly right -- the engine only
+        # draws a degree itself where none was supplied.
         drawn_seeds <- draw_seed_slots()
         seed_fixed_group[seed_rows] <- drawn_seeds$group
         seed_fixed_degree[seed_rows] <- drawn_seeds$degree
