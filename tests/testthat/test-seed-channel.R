@@ -240,3 +240,62 @@ test_that("a redraw scheme refuses the seed-group model", {
                    allow_unidentified = TRUE, seed_groups = "yhat"),
     "seed_groups")
 })
+
+test_that("both engines honour the drawn seed tuples identically", {
+  # The compiled engine takes the seed draw as `seed_fixed_degree` and uses it
+  # only when positive (src/hcg_boot_draw.cpp:97). If it ignored the supplied
+  # degree and redrew from the pool, the convenience channel's DEGREE
+  # component would be silently discarded under the default engine -- the
+  # channel would move seed groups and nothing else, on the path almost every
+  # user takes. Reading the C++ is not proof the two agree; this is.
+  #
+  # The seed slots are drawn in R, before either engine runs, so at a matched
+  # seed the seed ROWS must be identical across engines even though the tree
+  # draw consumes RNG differently afterwards.
+  fit <- make_fit(declared = "convenience")
+  d <- fit$data
+  sr <- which(!(d$recruiter_id %in% d$id))
+  expect_gt(length(sr), 1L)                        # precondition
+
+  seed_rows_of <- function(engine) {
+    set.seed(4242)
+    reps <- hcg_replicates(fit, n_samples = 5, fun = function(b) b,
+                           allow_unidentified = TRUE, engine = engine)
+    lapply(reps, function(b)
+      data.frame(outcome = as.character(b$outcome)[sr],
+                 degree = b$degree[sr], stringsAsFactors = FALSE))
+  }
+  expect_identical(seed_rows_of("r"), seed_rows_of("cpp"))
+
+  # PRECONDITION: the drawn degrees are not all equal to the observed ones,
+  # i.e. the resample really did move degrees -- otherwise the two engines
+  # would agree trivially by both leaving them alone.
+  got <- seed_rows_of("cpp")
+  moved <- vapply(got, function(x) !identical(x$degree, d$degree[sr]),
+                  logical(1))
+  expect_true(any(moved))
+
+  # and every drawn degree is an observed SEED degree, not a pool draw from
+  # the wider group -- the tuple rode intact through the compiled path too
+  for (x in got) expect_true(all(x$degree %in% d$degree[sr]))
+})
+
+test_that("a seeded (tilted) fit also survives the compiled path intact", {
+  fit <- make_fit(declared = "ppd")
+  d <- fit$data
+  sr <- which(!(d$recruiter_id %in% d$id))
+  sw <- rep(NA_real_, nrow(d)); sw[sr] <- 1 / d$degree[sr]
+  fit$seed_weights <- sw
+
+  both <- lapply(c("r", "cpp"), function(eng) {
+    set.seed(77)
+    reps <- suppressMessages(
+      hcg_replicates(fit, n_samples = 4, fun = function(b) b,
+                     allow_unidentified = TRUE, engine = eng))
+    lapply(reps, function(b)
+      data.frame(outcome = as.character(b$outcome)[sr],
+                 degree = b$degree[sr],
+                 w = b$seed_weights[sr], stringsAsFactors = FALSE))
+  })
+  expect_identical(both[[1]], both[[2]])
+})

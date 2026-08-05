@@ -10,7 +10,7 @@ ss_fixed_point(
   population_size,
   inclusion = c("normal", "exact"),
   seeds = NULL,
-  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+  seed_design = if (is.null(seed_weights)) "convenience" else "srs",
   seed_weights = NULL,
   seed_rate = NULL,
   seed_scale = NULL,
@@ -68,6 +68,11 @@ for callers (block B) whose group is a slice of a larger design: the
 flat probability under \code{"srs"}/undeclared, or the per-degree rate
 \eqn{n_s/(N\bar d)} under \code{"ppd"}. Default: computed from this call's
 own sample.}
+
+\item{seed_scale}{Optional scalar pinning the seeds' Hajek numerator,
+the companion to \code{seed_rate} for the same block-B callers: it fixes the
+total the seed channel is scaled to instead of deriving it from this
+call's own sample. Default: derived.}
 
 \item{tol}{Convergence tolerance, in PERSONS: converged when the undamped
 fixed-point update moves no class count by more than \code{tol}.

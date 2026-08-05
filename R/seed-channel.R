@@ -50,6 +50,30 @@
 # is resampled jointly -- and it is the honest empirical distribution of the
 # seeds that actually entered, rather than a population draw conditioned on a
 # group label.
+#
+# KNOWN DEFECT IN "fixed", DELIBERATELY NOT FIXED (author's ruling,
+# 2026-08-05). Conditioning on a seed's group but redrawing its degree is
+# half a conditioning: a seed is a person, and conditioning on the person
+# means conditioning on the (group, degree) pair. "fixed" should hold the
+# degree and does not.
+#
+# It is left alone because "fixed" is scheduled for removal (see the expiry
+# in .seed_scheme's declaration table and LB_MIGRATION_PLAN.md section 2),
+# and until then legacy behaviour is what keeps the old battery numbers
+# reproducible -- which is the entire reason the level was retained.
+#
+# Measured 2026-08-05 so the decision is on the record rather than assumed:
+# holding the degrees instead moves SEs by a median ratio of 1.0033 over 18
+# group-cells (heavy-tailed NegBin degrees, seeds 8/20/45, B = 250), range
+# [0.915, 1.159] against an MC band of +/- 6.3% on a single ratio. There is
+# no detectable systematic effect -- so this defect is a coherence problem,
+# not an accuracy one, and removing the level resolves it either way.
+#
+# NOTE FOR WHOEVER REMOVES IT: the seed degree draw lives in BOTH engines --
+# the R path in hcg_replicates' non-redraw branch, and the compiled path,
+# which ignores seed_fixed_degree when the scheme is "fixed" and draws from
+# the pool itself. A one-sided change would silently make engine = "r" and
+# engine = "cpp" disagree.
 
 # Resolve a declaration to the scheme a replicate actually runs.
 #

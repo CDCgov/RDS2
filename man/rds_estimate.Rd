@@ -17,7 +17,7 @@ rds_estimate(
   subset = NULL,
   weights = TRUE,
   impute_degree = TRUE,
-  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+  seed_design = if (is.null(seed_weights)) "convenience" else "srs",
   seed_weights = NULL,
   ...
 )
@@ -72,16 +72,26 @@ from those weights either way.}
 Applies identically under both methods -- they share one preparation
 pipeline.}
 
-\item{seed_design}{How the seeds were drawn: \code{"fixed"} (they were not a
-random draw, so condition on them), \code{"srs"} (equal probability) or
-\code{"ppd"} (proportional to degree, as when seeds come from the leaves of
-an earlier study). Declaring \code{"srs"} or \code{"ppd"} without \code{seed_weights}
-generates the weights that design implies, so the design can be stated
-instead of hand-built. When weights ARE supplied it declares the shape
-of the recruits' imputed seed channel instead. Defaults to \code{"fixed"}
-with no weights and \code{"srs"} with them; \code{"fixed"} together with
-\code{seed_weights} is a contradiction and errors. Available under both
-methods.}
+\item{seed_design}{How the seeds were drawn: \code{"convenience"} (default --
+they were a convenience sample, with no design to describe),
+\code{"fixed"} (they were not a random draw, so condition on them),
+\code{"srs"} (equal probability) or \code{"ppd"} (proportional to degree, as when
+seeds come from the leaves of an earlier study). Declaring \code{"srs"} or
+\code{"ppd"} without \code{seed_weights} generates the weights that design implies,
+so the design can be stated instead of hand-built. When weights ARE
+supplied it declares the shape of the recruits' imputed seed channel
+instead. Defaults to \code{"convenience"} with no weights and \code{"srs"} with
+them; \code{"convenience"} or \code{"fixed"} together with \code{seed_weights} is a
+contradiction and errors. Available under both methods.
+
+\code{"convenience"} and \code{"fixed"} produce the same estimate -- neither
+generates weights, so neither enters the estimator. They differ in what
+\code{\link[=rds_bootstrap]{rds_bootstrap()}} does: \code{"convenience"} resamples the observed seeds with
+replacement, propagating the uncertainty about which seeds entered the
+study, while \code{"fixed"} conditions on them.
+
+\code{"fixed"} is deprecated and will be removed; use \code{"convenience"} unless
+you specifically want inference conditional on the observed seeds.}
 
 \item{seed_weights}{Design weights for randomly selected seeds: one entry
 per subject, a positive weight at every seed and \code{NA} elsewhere.
@@ -268,7 +278,9 @@ rds_estimate(factor(disease), data = rdsmadrona, method = "ss",
 rds_estimate(factor(disease), data = rdsmadrona, method = "ss")
 
 # One degree fit reused across outcomes (SS weights ignore the outcome).
-f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+seeds <- !(rdsmadrona$recruiter_id \%in\% rdsmadrona$id)
+f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+                    seeds = seeds)
 rds_estimate(factor(disease), data = rdsmadrona, method = "ss", fit = f)
 rds_estimate(todiseased, data = rdsmadrona, method = "ss", fit = f)
 

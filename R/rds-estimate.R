@@ -239,7 +239,9 @@
 #' rds_estimate(factor(disease), data = rdsmadrona, method = "ss")
 #'
 #' # One degree fit reused across outcomes (SS weights ignore the outcome).
-#' f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000)
+#' seeds <- !(rdsmadrona$recruiter_id %in% rdsmadrona$id)
+#' f <- ss_fixed_point(degree, data = rdsmadrona, population_size = 1000,
+#'                     seeds = seeds)
 #' rds_estimate(factor(disease), data = rdsmadrona, method = "ss", fit = f)
 #' rds_estimate(todiseased, data = rdsmadrona, method = "ss", fit = f)
 #'

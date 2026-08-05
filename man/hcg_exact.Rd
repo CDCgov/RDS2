@@ -16,7 +16,7 @@ hcg_exact(
   max_iterations = 100L,
   verbose = FALSE,
   nodes = 128,
-  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+  seed_design = if (is.null(seed_weights)) "convenience" else "srs",
   seed_weights = NULL,
   weights = FALSE
 )

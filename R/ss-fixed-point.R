@@ -78,6 +78,10 @@
 #'   flat probability under `"srs"`/undeclared, or the per-degree rate
 #'   \eqn{n_s/(N\bar d)} under `"ppd"`. Default: computed from this call's
 #'   own sample.
+#' @param seed_scale Optional scalar pinning the seeds' Hajek numerator,
+#'   the companion to `seed_rate` for the same block-B callers: it fixes the
+#'   total the seed channel is scaled to instead of deriving it from this
+#'   call's own sample. Default: derived.
 #'
 #' @details Admissibility is enforced by clipping: every iterate satisfies
 #'   \eqn{K_d \ge n_d} (a class's population count can never be below its

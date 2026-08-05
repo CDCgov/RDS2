@@ -11,7 +11,7 @@ hcg_small_fraction(
   degree,
   data = NULL,
   population_size = NULL,
-  seed_design = if (is.null(seed_weights)) "fixed" else "srs",
+  seed_design = if (is.null(seed_weights)) "convenience" else "srs",
   seed_weights = NULL,
   weights = FALSE
 )
