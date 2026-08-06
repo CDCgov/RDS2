@@ -98,8 +98,33 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
     return(out)
   }
 
-  # B1: solve the fixed point once and build the kernel and home posterior.
-  kb <- .lb_kernel(lb$a, lb$r, theta, mu)
+  # B1: build the kernel and home posterior from the ALREADY-SOLVED
+  # theta-star.
+  #
+  # `.lb_fit()` solves the (M4) fixed point at the winning (a, r) and returns
+  # it. theta-star IS the world -- .lb_build_K() is a pure function of it, and
+  # L and W are closed forms of (r, mu) and (a, mu) -- so there is nothing to
+  # recompute here. Re-solving from cold was a redundant second solve that
+  # could fail where the search's own solve had succeeded: 359 of 28,000 panel
+  # sims (2026-08-06), concentrated in cells with extremely skewed margins
+  # where mu_g -> 0 makes W[z,g] = sqrt(a_z) delta/mu_g + ... ill-conditioned.
+  # Every one of those had a converged solve thrown away.
+  #
+  # A caller-supplied `lb` need not carry `ts` (nothing stops a hand-built
+  # one), so the solve remains available as a fallback.
+  if (!is.null(lb$ts)) {
+    # VERIFY, DO NOT TRUST. A theta-star that does not collapse onto this
+    # fit's theta-hat would break lag-1 exactness -- the method's core claim --
+    # SILENTLY, which is worse than the loud failure it replaces. Checked
+    # through the same .lb_collapse() the solver uses, so there is one
+    # implementation of (M4).
+    C <- .lb_collapse(lb$ts, mu, lb$a, lb$r)
+    if (is.null(C) || max(abs(C - theta)) > 1e-6) {
+      stop("the supplied latent-layer theta-star does not collapse onto this fit's transition matrix; it does not belong to these amplitudes, this rate, or this fit.",
+           call. = FALSE)
+    }
+  }
+  kb <- .lb_kernel(lb$a, lb$r, theta, mu, ts = lb$ts)
   if (is.null(kb)) {
     stop("the latent bottleneck fixed point did not converge at the fitted amplitudes; no replicate world exists for this fit.",
          call. = FALSE)

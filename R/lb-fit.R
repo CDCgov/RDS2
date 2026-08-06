@@ -153,6 +153,15 @@
   # domain: the data wanted more tail persistence than the search allows, so
   # the reported r is a boundary, not an interior optimum. Surfaced as a
   # diagnostic, never acted on automatically.
+  # `ts` IS THE SOLVED theta-star AT (a, r) -- returned, not discarded.
+  # B1 used to re-solve the fixed point from cold at exactly these
+  # parameters, and that redundant second solve failed on 359 of 28,000
+  # panel sims (2026-08-06) even though the search's own solve had already
+  # converged. There is nothing to recompute: theta-star IS the world, and
+  # .lb_build_K() is a pure function of it. `best$ts` comes from the final
+  # .lb_chain_acf(a, r, ...) call inside fit_at_r, so it is the theta-star
+  # that matches the `a` and `r` returned beside it -- lb_replicates()
+  # verifies that against (M4) rather than trusting it.
   list(ok = TRUE, a = best$a, r = best_r, capped = best_r > 0.949,
-       all_zero = FALSE, sse3 = best$sse3)
+       all_zero = FALSE, sse3 = best$sse3, ts = best$ts)
 }

@@ -110,25 +110,36 @@
 # genuine pathology -- A-LB4 (structural zeros, near-reducible theta-hat)
 # exists to measure how often that second case fires. Preserved as-is for
 # R-LB1; do not "clean up" into a plain division.
-.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 300L,
-                           warm = NULL) {
-  m <- nrow(theta)
+# (M4) the collapse map C(theta-star): the colour chain's own
+# stationary-collapsed one-step mixing. Extracted so the SOLVER and any
+# VERIFIER share one implementation -- a second copy of this equation would
+# drift the moment either is touched (AI_LESSONS section 4). Returns NULL on
+# a non-finite kernel, which the solver treats as failure.
+.lb_collapse <- function(ts, mu, a, r) {
+  m <- nrow(ts)
   L <- r * diag(m) + (1 - r) * matrix(mu, m, m, byrow = TRUE)   # (M1)
   W <- .lb_W(a, mu)
   gidx <- rep(1:m, each = m)
+  K <- .lb_build_K(ts, L, W)
+  if (any(!is.finite(K))) return(NULL)
+  piK <- .lb_stationary(K)
+  C <- matrix(0, m, m)
+  for (g in 1:m) {
+    i <- which(gidx == g)
+    wgt <- piK[i] / sum(piK[i])
+    for (h in 1:m)
+      C[g, h] <- sum(wgt * rowSums(K[i, which(gidx == h), drop = FALSE]))
+  }
+  if (any(!is.finite(C))) return(NULL)
+  C
+}
+
+.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 300L,
+                           warm = NULL) {
   ts <- if (is.null(warm)) theta else warm
   for (it in seq_len(maxit)) {
-    K <- .lb_build_K(ts, L, W)
-    if (any(!is.finite(K))) return(NULL)
-    piK <- .lb_stationary(K)
-    C <- matrix(0, m, m)
-    for (g in 1:m) {
-      i <- which(gidx == g)
-      wgt <- piK[i] / sum(piK[i])
-      for (h in 1:m)
-        C[g, h] <- sum(wgt * rowSums(K[i, which(gidx == h), drop = FALSE]))
-    }
-    if (any(!is.finite(C))) return(NULL)
+    C <- .lb_collapse(ts, mu, a, r)
+    if (is.null(C)) return(NULL)
     if (max(abs(C - theta)) < tol) return(ts)
     ts <- ts * ifelse(C > 0, theta / C, 1)
     rs <- rowSums(ts)
