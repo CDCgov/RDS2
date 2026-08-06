@@ -290,3 +290,68 @@ test_that("A-LB9 property fuzzer: bounded, but never crashes or lies", {
     }
   }
 })
+
+test_that("A-LB10 outcome levels containing the old separator survive intact", {
+  # REGRESSION. Colour labels were once paste0(group, "|", home), collapsed by
+  # stripping the last "|"-segment. On levels that themselves contain "|" the
+  # strip produced a string matching no level, so every row of every replicate
+  # came back NA -- silently, with no error anywhere. Measured before the fix:
+  # 260 of 260 rows NA. This project's own hidden-block worlds label outcomes
+  # "A|low"/"A|high", so it was reachable, not hypothetical.
+  #
+  # Colours are now the colour index and the collapse is integer division, so
+  # level CONTENT cannot affect it. The awkward levels below are the point.
+  for (lv in list(c("A|low", "A|high", "B|low"),
+                  c("a", "a|b", "a|b|c"),
+                  c("x.y", "x|y", "x y"))) {
+    set.seed(9)
+    n <- 240L; ns <- 12L
+    id <- as.character(seq_len(n))
+    rid <- character(n); rid[seq_len(ns)] <- "seed"
+    for (i in (ns + 1L):n) rid[i] <- id[sample.int(i - 1L, 1L)]
+    oc <- sample(lv, n, TRUE, prob = c(.5, .3, .2))
+    for (i in (ns + 1L):n)
+      if (runif(1) < 0.5) oc[i] <- oc[match(rid[i], id)]
+    d <- data.frame(id = id, recruiter_id = rid,
+                    degree = sample(3:25, n, TRUE), outcome = oc,
+                    time = seq_len(n), stringsAsFactors = FALSE)
+    est <- rds_estimate(outcome, id, recruiter_id, degree, time, data = d,
+                        method = "hcg", population_size = 5200,
+                        transition_combine_rare_groups = FALSE)
+    fitted_lv <- levels(factor(est$fit$data$outcome))
+    expect_length(fitted_lv, 3L)                    # precondition
+
+    set.seed(1)
+    reps <- lb_replicates(est$fit, 3, fun = function(b) b)
+    for (b in reps) {
+      expect_false(anyNA(b$outcome))                # the bug, stated directly
+      expect_identical(levels(b$outcome), fitted_lv)
+      expect_true(all(as.character(b$outcome) %in% fitted_lv))
+      expect_equal(nrow(b), n)
+    }
+  }
+})
+
+test_that("A-LB10 lb_bootstrap gives finite SEs on separator-laden levels", {
+  # The generator-level regression above would surface at the driver as either
+  # a total failure or -- worse -- NA standard errors. Pin the end to end.
+  lv <- c("A|low", "A|high", "B|low")
+  set.seed(9)
+  n <- 240L; ns <- 12L
+  id <- as.character(seq_len(n))
+  rid <- character(n); rid[seq_len(ns)] <- "seed"
+  for (i in (ns + 1L):n) rid[i] <- id[sample.int(i - 1L, 1L)]
+  oc <- sample(lv, n, TRUE, prob = c(.5, .3, .2))
+  for (i in (ns + 1L):n)
+    if (runif(1) < 0.5) oc[i] <- oc[match(rid[i], id)]
+  d <- data.frame(id = id, recruiter_id = rid, degree = sample(3:25, n, TRUE),
+                  outcome = oc, time = seq_len(n), stringsAsFactors = FALSE)
+  est <- rds_estimate(outcome, id, recruiter_id, degree, time, data = d,
+                      method = "hcg", population_size = 5200,
+                      transition_combine_rare_groups = FALSE)
+  set.seed(3)
+  b <- lb_bootstrap(est, n_samples = 20)
+  expect_true(all(is.finite(b$se)))
+  expect_true(all(b$se > 0))
+  expect_identical(names(b$se), names(est$estimate))
+})

@@ -95,10 +95,22 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
   population_size <- sum(as.numeric(fit$group_size))
   y_hat <- as.numeric(fit$y_hat)
 
-  # Colour labels, in the canonical (g - 1) * m + z order.
-  colour <- character(m * m)
-  for (g in seq_len(m)) for (z in seq_len(m))
-    colour[(g - 1L) * m + z] <- paste0(levels_g[g], "|", levels_g[z])
+  # Colour labels are the colour INDEX, not a composed string.
+  #
+  # They used to be paste0(group, "|", home), collapsed back by stripping the
+  # last "|"-segment. That silently corrupts any fit whose outcome levels
+  # themselves contain "|": for levels c("A|low", "A|high"), the colour
+  # ("A|high", "A|low") is labelled "A|high|A|low" and the strip yields
+  # "A|high|A", which matches no level -- so EVERY row of EVERY replicate
+  # came back NA. Measured 2026-08-05: 260 of 260 rows NA on a 3-level fit.
+  # Reachable here, not hypothetical: this project's own hidden-block worlds
+  # label outcomes "A|low"/"A|high".
+  #
+  # There is no separator that is safe by construction, so the fix is to stop
+  # encoding structure in a string. The index carries it exactly:
+  # colour = (g - 1) * m + z, and the group comes back by integer division.
+  # Faster too -- no regex per replicate.
+  colour <- as.character(seq_len(m * m))
 
   # Colour node shares and integer population counts. Shares are exact; the
   # counts are rounded with the largest colour absorbing the remainder so they
@@ -145,8 +157,7 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
       seed_design_declared = declared,
       data = data.frame(
         id = d$id, recruiter_id = d$recruiter_id, degree = d$degree,
-        outcome = factor(paste0(levels_g[gi], "|", levels_g[z]),
-                         levels = colour),
+        outcome = factor(as.character((gi - 1L) * m + z), levels = colour),
         stringsAsFactors = FALSE))
     # allow_unidentified = TRUE is CONSTRUCTION-SPECIFIC and legitimate here:
     # kernel (M3) is built, not estimated, and has positive cross-colour mass
@@ -156,10 +167,11 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
     # with rds_bootstrap); this bypass must never be read as accepting a fit
     # the standard bootstrap would refuse.
     r <- hcg_replicates(cf, 1L, fun = function(rd) {
-      # Collapse: strip the home, restore the observed levels, and renumber
-      # `time` to the row order the engine emitted.
-      rd$outcome <- factor(sub("\\|[^|]*$", "", as.character(rd$outcome)),
-                           levels = levels_g)
+      # Collapse: drop the home by integer division, restore the observed
+      # levels, and renumber `time` to the row order the engine emitted.
+      # Exact for any level content -- see the colour-label note above.
+      ci <- as.integer(as.character(rd$outcome))
+      rd$outcome <- factor(levels_g[(ci - 1L) %/% m + 1L], levels = levels_g)
       rd$time <- seq_len(nrow(rd))
       if (is.null(fun)) rd else fun(rd)
     }, allow_unidentified = TRUE, ...)
