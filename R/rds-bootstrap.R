@@ -410,14 +410,22 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
       # missing value, so they fill with 0 rather than NA. Dropping such
       # replicates instead would truncate exactly the tail the standard error
       # is trying to measure.
+      # Aligned BY POSITION, not by name. Name-based subassignment
+      # (`row[hit] <- v[hit]`) looks equivalent and is not: R's name matching
+      # never matches the empty string, so a group level of "" silently
+      # APPENDS an element instead of assigning one, and the row then fails to
+      # fit the matrix ("number of items to replace is not a multiple of
+      # replacement length"). An empty factor level is unusual but entirely
+      # legal user data, and it broke both bootstraps identically.
+      # match() has no such special case.
       row <- stats::setNames(numeric(k), nm)
-      hit <- intersect(names(v), nm)
-      row[hit] <- v[hit]
-      extra <- setdiff(names(v), nm)
-      if (length(extra)) {
+      pos <- match(names(v), nm)
+      if (anyNA(pos)) {
         stop(sprintf("a bootstrap replicate produced group(s) %s that the estimate does not have. This should be impossible -- replicates are drawn over the fitted group set -- and means the generator and the estimate disagree about the outcome.",
-                     paste0("`", extra, "`", collapse = ", ")), call. = FALSE)
+                     paste0("`", names(v)[is.na(pos)], "`", collapse = ", ")),
+             call. = FALSE)
       }
+      row[pos] <- as.numeric(v)
       mat[b, ] <- row
     }
   }

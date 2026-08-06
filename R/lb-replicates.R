@@ -70,6 +70,20 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
                  lb$reason %||% "unknown reason"), call. = FALSE)
   }
 
+  # NAME THE PER-GROUP DIAGNOSTICS. `theta` carries no dimnames, so the group
+  # order is positional throughout the layer -- correct, but it means an
+  # unnamed amplitude vector cannot be checked against anything by the person
+  # reading it. `$lb$a` is documented as per-group and reaches the user
+  # through lb_bootstrap(); handing back a bare numeric there invites the
+  # reader to guess the alignment. Named here, once, so every path (fitted or
+  # caller-supplied, coloured or nested) returns the same shape.
+  nm_g <- function(v) if (length(v) == m) stats::setNames(v, levels_g) else v
+  lb$a <- nm_g(lb$a)
+  if (!is.null(lb$moments)) {
+    for (f in c("rho2", "rho3", "chain2", "chain3", "e2", "e3"))
+      lb$moments[[f]] <- nm_g(lb$moments[[f]])
+  }
+
   # B2-alt, the NESTED BRANCH. With every amplitude at zero the colour world
   # IS the theta-hat world, so there is nothing to construct: hand the
   # original fit to the engine unchanged. Taking this shortcut rather than
