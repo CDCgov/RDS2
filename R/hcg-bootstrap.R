@@ -7,7 +7,7 @@
 # standard error.
 #
 # The split is real: an HCG generator can drive an SS estimator, which is
-# exactly what rds_bootstrap() on a method = "ss" estimate does. But it is an
+# exactly what hcg_bootstrap() on a method = "ss" estimate does. But it is an
 # INTERNAL
 # split. There is no user-facing choice of generating model here -- replicates
 # always come from an HCG fitted to this estimate's own outcome. See
@@ -92,27 +92,27 @@
 #'                     time = seq_len(nrow(rdsmadrona)),
 #'                     population_size = 1000)
 #' set.seed(1)
-#' est <- rds_bootstrap(est, n_samples = 50)
+#' est <- hcg_bootstrap(est, n_samples = 50)
 #' est
 #' confint(est)
 #' @export
-rds_bootstrap <- function(estimate, n_samples = 500, ...) {
-  UseMethod("rds_bootstrap")
+hcg_bootstrap <- function(estimate, n_samples = 500, ...) {
+  UseMethod("hcg_bootstrap")
 }
 
 #' @export
-rds_bootstrap.default <- function(estimate, n_samples = 500, ...) {
+hcg_bootstrap.default <- function(estimate, n_samples = 500, ...) {
   if (inherits(estimate, "rds_fit")) {
-    stop("rds_bootstrap() takes an ESTIMATE, not a fit. A fit knows the model but not which quantity you are estimating, so it cannot recompute anything. Use rds_estimate() first and bootstrap its result; for replicate samples from a bare fit, the generator layer is hcg_replicates().",
+    stop("hcg_bootstrap() takes an ESTIMATE, not a fit. A fit knows the model but not which quantity you are estimating, so it cannot recompute anything. Use rds_estimate() first and bootstrap its result; for replicate samples from a bare fit, the generator layer is hcg_replicates().",
          call. = FALSE)
   }
-  stop(sprintf("rds_bootstrap() has no method for an object of class %s. It takes the result of rds_estimate().",
+  stop(sprintf("hcg_bootstrap() has no method for an object of class %s. It takes the result of rds_estimate().",
                paste0("`", class(estimate)[1], "`")), call. = FALSE)
 }
 
-#' @rdname rds_bootstrap
+#' @rdname hcg_bootstrap
 #' @export
-rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
+hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
                                        parallel = FALSE,
                                        ncores = parallel::detectCores(),
                                        hcg_params = list(),
@@ -240,7 +240,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
 # Rebuild THIS estimator, configured as it was, as a function of a replicate.
 #
-# Two callers want this: rds_bootstrap(), which keeps the estimate, and
+# Two callers want this: hcg_bootstrap(), which keeps the estimate, and
 # rds_replicate_weights(), which keeps the weights. Both must be the estimator
 # the user actually ran -- replicate weights from a differently-configured fit
 # would be a plausible-looking wrong answer -- so they share one builder.
@@ -458,7 +458,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   # the correction 1 - n/N = 0.50. Nothing was wrong with the bootstrap, whose
   # calibration against known truth is established in studies/bootstrap (SE
   # ratios 0.82-1.06 under the shipped defaults) -- the reference was.
-  # Regression-checked in test-rds-bootstrap.R.
+  # Regression-checked in test-hcg-bootstrap.R.
   # (N - n)/(N - 1), the exact SRSWOR factor, not the (1 - n/N) approximation:
   # this is the baseline studies/bootstrap tabulates deff against
   # (R/calibration.R), and a deff that did not match the study's would be
@@ -503,7 +503,7 @@ rds_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 #' @export
 confint.rds_estimate <- function(object, parm, level = 0.95, ...) {
   if (is.null(object[["se"]])) {
-    stop("this estimate has no standard error yet. Run rds_bootstrap() on it first.",
+    stop("this estimate has no standard error yet. Run hcg_bootstrap() on it first.",
          call. = FALSE)
   }
   # Recomputed from `$se` rather than read off `$ci` so that `level` works.

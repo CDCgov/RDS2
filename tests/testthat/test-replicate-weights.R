@@ -57,7 +57,7 @@ test_that("each column's Hajek proportion IS that replicate's own estimate", {
   # draw. That makes the two runs comparable replicate by replicate.
   set.seed(202); w <- rds_replicate_weights(rw_e, n_samples = 12,
                                             include_sample_weights = FALSE)
-  set.seed(202); b <- rds_bootstrap(rw_e, n_samples = 12)
+  set.seed(202); b <- hcg_bootstrap(rw_e, n_samples = 12)
   is_one <- rdsmadrona$disease == 1
   from_weights <- vapply(w, function(col) sum(col[is_one]) / sum(col),
                          numeric(1))
@@ -72,7 +72,7 @@ test_that("the identity holds for a CONTINUOUS outcome too", {
   e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
   set.seed(404); w <- rds_replicate_weights(e, n_samples = 12,
                                             include_sample_weights = FALSE)
-  set.seed(404); b <- rds_bootstrap(e, n_samples = 12)
+  set.seed(404); b <- hcg_bootstrap(e, n_samples = 12)
   y <- rdsmadrona$todiseased
   from_weights <- vapply(w, function(col) sum(col * y) / sum(col), numeric(1))
   expect_equal(unname(from_weights), unname(b$replicates[, 1]))
@@ -84,7 +84,7 @@ test_that("the identity survives excluded subjects", {
   e <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
   set.seed(505); w <- rds_replicate_weights(e, n_samples = 10,
                                             include_sample_weights = FALSE)
-  set.seed(505); b <- rds_bootstrap(e, n_samples = 10)
+  set.seed(505); b <- hcg_bootstrap(e, n_samples = 10)
   keep <- !is.na(d$disease)
   is_one <- keep & d$disease == 1
   from_weights <- vapply(w, function(col) sum(col[is_one]) / sum(col[keep]),
@@ -97,7 +97,7 @@ test_that("the identity survives excluded subjects", {
 test_that("the survey package reproduces the bootstrap standard error", {
   skip_if_not_installed("survey")
   set.seed(303); w <- rds_replicate_weights(rw_e, n_samples = 40)
-  set.seed(303); b <- rds_bootstrap(rw_e, n_samples = 40)
+  set.seed(303); b <- hcg_bootstrap(rw_e, n_samples = 40)
   d <- survey::svrepdesign(data = rdsmadrona, weights = w$weights,
                            repweights = w[-1], type = "bootstrap",
                            combined.weights = TRUE)
@@ -137,7 +137,7 @@ test_that("an ss_estimate's columns land on the user's row order", {
   set.seed(105); w <- rds_replicate_weights(e, n_samples = 8)
   expect_equal(w$weights, e$weights)
   is_one <- rdsmadrona$disease == 1
-  set.seed(105); b <- rds_bootstrap(e, n_samples = 8)
+  set.seed(105); b <- hcg_bootstrap(e, n_samples = 8)
   from_weights <- vapply(w[-1], function(col) sum(col[is_one]) / sum(col),
                          numeric(1))
   expect_equal(unname(from_weights), unname(b$replicates[, "1"]))

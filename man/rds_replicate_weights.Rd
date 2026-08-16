@@ -31,10 +31,10 @@ columns describe the design the estimate was actually produced under.}
 \item{ncores}{Number of processes when \code{parallel = TRUE}.}
 
 \item{hcg_params}{Named list of settings for the generating HCG fit; see
-\code{\link[=rds_bootstrap]{rds_bootstrap()}}.}
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.}
 
 \item{refit_nodes}{Quadrature nodes for the per-replicate refits; same
-contract as in \code{\link[=rds_bootstrap]{rds_bootstrap()}}.}
+contract as in \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.}
 
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}.}
 }
@@ -58,7 +58,7 @@ normalised to 1. That makes \code{combined.weights = TRUE} the correct
 on the estimand's value as well as degree, so a replicate unit is always
 placed on an original respondent holding the same value, and the weighted
 proportion or mean computed from a column is identically that replicate's
-own estimate. \code{svrepdesign()} therefore reproduces \code{\link[=rds_bootstrap]{rds_bootstrap()}}'s
+own estimate. \code{svrepdesign()} therefore reproduces \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}'s
 standard error rather than approximating it -- for a continuous outcome as
 well as a categorical one.
 
@@ -66,7 +66,7 @@ well as a categorical one.
 regression covariate, is not what the attribution matched on: the chosen
 respondent shares the estimand and degree but not that column's value. The
 columns then carry the variability of the weights without the variability
-of the values. Use \code{\link[=rds_bootstrap]{rds_bootstrap()}} when this package can compute the
+of the values. Use \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} when this package can compute the
 estimand, and replicate weights when it cannot.
 }
 \examples{
@@ -88,5 +88,5 @@ if (requireNamespace("survey", quietly = TRUE)) {
 }
 }
 \seealso{
-\code{\link[=rds_bootstrap]{rds_bootstrap()}}, \code{\link[=rds_pool_weights]{rds_pool_weights()}}
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, \code{\link[=rds_pool_weights]{rds_pool_weights()}}
 }

@@ -17,7 +17,7 @@ Respondent-driven sampling reaches populations that have no sampling frame:
 you recruit a handful of seeds, give them coupons, and let the sample grow
 along the social network. The catch is that the resulting sample is not a
 random one. People with more connections are reached more often, so the raw
-sample over-represents whoever is best connected — and if that correlates with
+sample over-represents whoever is best connected. If that correlates with
 what you are measuring, the unweighted estimate is wrong.
 
 This vignette walks the whole path on one dataset: get the data in, look at it,
@@ -36,8 +36,8 @@ what makes it useful for a walkthrough: **HIV prevalence is exactly 0.40**.
 
 ## Getting the tree in
 
-Every entry point needs the recruitment tree — an `id` and a `recruiter_id`
-per subject — plus `degree`, the self-reported network size that drives the
+Every entry point needs the recruitment tree (an `id` and a `recruiter_id`
+per subject) plus `degree`, the self-reported network size that drives the
 whole correction.
 
 ```{r}
@@ -67,12 +67,12 @@ arrived with no coupon and is a seed.
 
 A duplicated `id` binds recruits to the wrong recruiter. A missing
 `recruiter_id` turns someone into a seed. Neither shows up as anything but a
-slightly different number, so neither is left to your vigilance —
+slightly different number, so neither is left to your vigilance.
 `rds_estimate()` checks the tree before estimating and **errors** rather than
 warns.
 
-The same check is available on its own, which is what you want while cleaning
-data — before you have anything estimable:
+The same check is available on its own, which is what you want while
+cleaning data, before you have anything estimable:
 
 ```{r}
 rds_validate_tree(id, recruiter_id, time, data = d)
@@ -83,9 +83,9 @@ checks the times against the tree: nobody may be interviewed before the person
 who recruited them.
 
 That last one is worth checking rather than leaving alone, because unlike the
-others it has a defensible automatic fix and so gets one. When an estimator
+others it has a defensible automatic fix. When an estimator
 needs an order it moves the offending subject forward to their recruiter's
-time — and tells you it did:
+time, and tells you it did:
 
 ```{r}
 messy <- d
@@ -104,9 +104,9 @@ fixed <- repair_time(time, id, recruiter_id, data = messy)
 c(imputed = attr(fixed, "n_imputed"), moved = attr(fixed, "n_repaired"))
 ```
 
-Missing times are filled from the tree — from the recruiter, or from the
-earliest recruit, or from the median as a last resort — and inverted ones are
-moved forward. There is a matching tool for network size:
+Missing times are filled from the tree (from the recruiter, from the
+earliest recruit, or from the median as a last resort), and inverted ones
+are moved forward. There is a matching tool for network size:
 `condition_degree()` raises any reported degree that is smaller than the number
 of network members you can actually see in the tree.
 
@@ -158,8 +158,8 @@ rds_differential_activity(degree, hiv, data = d, method = "hcg",
 
 ### The other half: homophily
 
-Differential activity biases the estimate. **Homophily** — recruiting people
-like yourself — does something different: it costs precision and leaves the
+Differential activity biases the estimate. **Homophily**, recruiting people
+like yourself, does something different: it costs precision and leaves the
 expected value alone.
 
 ```{r}
@@ -170,7 +170,7 @@ Assortativity is 0 under random mixing and 1 when recruitment never crosses
 groups, so +0.21 puts these chains about a fifth of the way from chance toward
 never leaving a group. The `deff >=` line prices that: this much clustering
 already costs half again the variance of a simple random sample of the same
-size. It is a floor rather than an estimate — it counts chain mixing only, so
+size. It is a floor rather than an estimate, counting chain mixing only, so
 the unequal weights and the shape of the tree are still to be paid for, and
 the `deff` from the bootstrap further down is the number to quote.
 
@@ -183,13 +183,14 @@ rds_homophily(hiv, data = d, method = "hcg",
               population_size = 10000)$assortativity
 ```
 
-Between them the two diagnostics say what the sample will and will not cost
-you: differential activity moves the point estimate and the weights undo it;
-homophily widens the interval and nothing undoes it.
+Between them the two diagnostics describe what the sample costs.
+Differential activity moves the point estimate, and the weights correct
+for it. Homophily widens the interval, and the price appears in the design
+effect rather than in anything a weight can fix.
 
 ## Estimate
 
-Start with no `data` argument at all — every column passed in by hand, as a
+Start with no `data` argument at all, every column passed in by hand as a
 plain vector:
 
 ```{r}
@@ -197,8 +198,8 @@ rds_estimate(d$hiv, d$id, d$recruiter_id, d$degree, d$time,
              population_size = 10000)
 ```
 
-0.391 against a truth of 0.40 — well within one standard error, as the interval
-below will show.
+0.391 against a truth of 0.40, well within one standard error, as the
+interval below will show.
 
 ### How the column arguments are resolved
 
@@ -207,7 +208,7 @@ shorter forms possible: each column argument is evaluated **inside `data`
 first, then in the calling environment**. So a bare column name, an extracted
 vector, and a computed expression are all the same call.
 
-This is *tidy evaluation* — the same scheme `dplyr` and `ggplot2` use — so if
+This is *tidy evaluation*, the same scheme `dplyr` and `ggplot2` use, so if
 you know `.data` and `.env` from there, they work here too. More on that below.
 
 Give it a `data` and you can name the columns bare:
@@ -217,8 +218,8 @@ rds_estimate(hiv, id = id, recruiter_id = recruiter_id, degree = degree,
              time = time, data = d, population_size = 10000)$estimate
 ```
 
-And when a column already carries the name the argument expects — as `id`,
-`recruiter_id`, `degree` and `time` all do here — you can leave it out
+And when a column already carries the name the argument expects, as `id`,
+`recruiter_id`, `degree` and `time` all do here, you can leave it out
 entirely. This is the same call as the two above:
 
 ```{r}
@@ -238,7 +239,7 @@ rds_estimate(factor(var1), id = SER, recruiter_id = recruiter.id,
              data = rdstime, population_size = 3000)$estimate
 ```
 
-Note `factor(var1)` — a *computed expression*, resolved by the same rule.
+Note `factor(var1)`: a *computed expression*, resolved by the same rule.
 `var1` is stored as 0/1 numeric, and a numeric outcome gives a weighted mean;
 wrapping it in `factor()` asks for proportions instead. The estimand follows
 the declared type of what you pass, never the data inside it. (`hiv` needed no
@@ -261,7 +262,7 @@ an asymptotic approximation that is exact as population size goes to infinity.
 Note the estimates here are similar as our sample fraction (500/10000 = 5%) is 
 fairly small.
 
-`method = "ss"` would select the successive-sampling family instead — see 
+`method = "ss"` would select the successive-sampling family instead; see
 `vignette("estimators")`.
 
 The per-subject weights come back aligned to the rows you passed in, on the
@@ -275,7 +276,7 @@ head(round(weights(est), 2))
 ## Get a confidence interval
 
 ```{r}
-est <- rds_bootstrap(est, n_samples = 200)
+est <- lb_bootstrap(est, n_samples = 200)
 est
 ```
 
@@ -285,12 +286,35 @@ confint(est)
 
 The bootstrap resamples along the observed recruitment tree under the fitted
 model and recomputes *the same estimator* on each replicate, so the interval
-describes the quantity actually reported. `deff` is the design effect — the
-bootstrap variance over what a simple random sample of the same size would have
-given. Above 1 means the RDS design cost you precision relative to an SRS,
-which it usually does.
+describes the quantity actually reported. `deff` is the design effect: the
+bootstrap variance over what a simple random sample of the same size would
+have given. Above 1 means the RDS design cost you precision relative to an SRS,
+which it usually does. `n_samples` controls the number of bootstrap replicate
+samples to calculate. We recommend at least 500 for publication.
+
+The package has two bootstrap functions `lb_bootstrap` (shown above) and 
+`hcg_bootstrap`. `hcg_bootstrap` takes differential activity and homophily into
+account and is the parametric bootstrap for RDS over the homophily configuration
+graph model. `lb_bootstrap` is the latent bottleneck bootstrap and adds terms 
+that adjust for deep dependence structures in the social network. It is the
+recommended default based on calibration simulation studies done in real networks.
 
 ## The whole care cascade
+
+For readers who do not work in HIV: the *care cascade* is the sequence of
+steps between living with HIV and being effectively treated for it. A
+person must first be **diagnosed**, a diagnosed person may then start
+antiretroviral therapy (**on ART**), and a treated person's medication may
+then reduce the virus in their blood below detectable levels (virally
+**suppressed**). Suppression is the clinical goal: a suppressed person
+stays healthy and does not transmit the virus. Each step conditions on the
+one before, so each is reported as a proportion of the people who reached
+the previous step. UNAIDS frames global targets this way as the
+**95-95-95** goals: 95% of people living with HIV diagnosed, 95% of the
+diagnosed on treatment, and 95% of the treated suppressed. The dataset
+carries one column per step (`hiv`, `diagnosed`, `on_art`, `suppressed`),
+and estimating each step with the right denominator is what the rest of
+this section is about.
 
 ### Who each question applies to
 
@@ -309,8 +333,8 @@ HIV-positive one.
 table(diagnosed = d$diagnosed, on_art = d$on_art, useNA = "ifany")
 ```
 
-`on_art` is `NA` for those 212 *and* for the 50 undiagnosed — you cannot be on
-treatment for a diagnosis you do not have.
+`on_art` is `NA` for those 212 *and* for the 50 undiagnosed, because you
+cannot be on treatment for a diagnosis you do not have.
 
 ```{r}
 table(on_art = d$on_art, suppressed = d$suppressed, useNA = "ifany")
@@ -319,11 +343,11 @@ table(on_art = d$on_art, suppressed = d$suppressed, useNA = "ifany")
 `suppressed` is different again. A viral load is drawn from every diagnosed
 patient, so it is recorded for everyone HIV-positive: `NA` only for the 212
 negatives. The 50 undiagnosed and the 35 diagnosed-but-untreated are `No`, not
-missing — and note the empty cells, because essentially nobody untreated is
-virally suppressed.
+missing. Note the empty cells: essentially nobody untreated is virally
+suppressed.
 
 That last table is why the denominator needs thought. As recorded,
-`suppressed` answers the UNAIDS question — suppression among **all** people
+`suppressed` answers the UNAIDS question, suppression among **all** people
 living with HIV. The classic third 95 asks about the **treated**, which is a
 different denominator.
 
@@ -334,46 +358,47 @@ their recruits.
 
 ### One step at a time
 
-First 95 — diagnosis among people living with HIV. Truth is 0.90:
+First 95: diagnosis among people living with HIV. Truth is 0.90:
 
 ```{r}
 diagnosed_est <- rds_estimate(diagnosed, data = d, population_size = 10000)
-diagnosed_est <- rds_bootstrap(diagnosed_est, n_samples = 150)
+diagnosed_est <- lb_bootstrap(diagnosed_est, n_samples = 150)
 diagnosed_est
 ```
 
-Second 95 — treatment among the diagnosed. The `NA` pattern already restricts
-the denominator, so no `subset` is needed. Truth is 0.90:
+Second 95: treatment among the diagnosed. The `NA` pattern already
+restricts the denominator, so no `subset` is needed. Truth is 0.90:
 
 ```{r}
 on_art_est <- rds_estimate(on_art, data = d, population_size = 10000)
-on_art_est <- rds_bootstrap(on_art_est, n_samples = 150)
+on_art_est <- lb_bootstrap(on_art_est, n_samples = 150)
 confint(on_art_est)
 ```
 
-Third 95 — suppression among the treated. Here the `NA` pattern is *not* what
-we want, so restrict the denominator explicitly with `subset`. Truth is 0.90:
+Third 95: suppression among the treated. Here the `NA` pattern is *not*
+what we want, so restrict the denominator explicitly with `subset`. Truth
+is 0.90:
 
 ```{r}
 suppressed_art <- rds_estimate(suppressed, data = d, population_size = 10000,
                                subset = on_art == "Yes")
-suppressed_art <- rds_bootstrap(suppressed_art, n_samples = 150)
+suppressed_art <- lb_bootstrap(suppressed_art, n_samples = 150)
 confint(suppressed_art)
 ```
 
-And the same column with no `subset`, which is the UNAIDS reading —
+And the same column with no `subset`, which is the UNAIDS reading:
 suppression among all people living with HIV. Truth is `0.9^3` = `r round(0.9^3, 3)`:
 
 ```{r}
 suppressed_all <- rds_estimate(suppressed, data = d, population_size = 10000)
-suppressed_all <- rds_bootstrap(suppressed_all, n_samples = 150)
+suppressed_all <- lb_bootstrap(suppressed_all, n_samples = 150)
 confint(suppressed_all)
 ```
 
 `subset` uses exactly the same machinery as a missing outcome: the excluded
 subjects stay in the tree and lose their weight, so restricting a denominator
-never breaks a chain. Compare the two suppression estimates — same column, same
-data, and the only difference is which people are in the denominator.
+never breaks a chain. Compare the two suppression estimates: same column, same data, and the
+only difference is which people are in the denominator.
 
 ### What the weighting bought
 
@@ -408,12 +433,12 @@ cascade$error_rds   <- cascade$rds   - cascade$truth
 print(format(cascade, digits = 3), row.names = FALSE)
 ```
 
-Every unweighted estimate is biased, and the *direction* is worth reading.
+Every unweighted estimate is biased.
 HIV prevalence is biased **upward** by 0.18: high-degree people are more likely
 to be positive, so RDS over-reaches them. Every cascade step below it is biased
 **downward**: among people living with HIV, the best-connected are the least
-engaged in care. Both come from the same degree gradient — it simply points the
-other way once you condition on being positive.
+engaged in care. Both come from the same degree gradient, which simply points the other
+way once you condition on being positive.
 
 The weighted estimates recover every step to within 0.016, and the `n` column
 shows the denominators shrinking as each step conditions on the one before.
@@ -426,7 +451,7 @@ Population means may also be estimated and intervals constructed
 ```{r}
 age_est <- rds_estimate(age, data = d, population_size = 10000)
 mean(d$age)
-rds_bootstrap(age_est, n_samples=150)
+lb_bootstrap(age_est, n_samples=150)
 ```
 
 ## Parallel processing the bootstraps
@@ -437,7 +462,7 @@ windows machines as they cannot fork processes.
 
 ```{r}
 rds_estimate(on_art, data = d, population_size = 10000) |>
-  rds_bootstrap(n_samples = 500, parallel = TRUE, ncores = 2) |>
+  lb_bootstrap(n_samples = 500, parallel = TRUE, ncores = 2) |>
   print() |>
   system.time()
 ```
@@ -448,16 +473,15 @@ which is the most a package check is permitted to use.
 **The answer does not depend on how many cores you used.** Each replicate is
 drawn from its own seed, and those seeds are themselves drawn in the parent
 process before any replicate starts, so `set.seed(1)` followed by a parallel
-bootstrap reproduces the serial run replicate for replicate. Your session's
-random number generator is left exactly as it was, too — nothing here switches
-you to a different generator behind your back.
+bootstrap reproduces the serial run replicate for replicate. Your session's random number generator is also left exactly as it was;
+nothing here switches you to a different generator.
 
 ## Where next
 
-- **`vignette("estimators")`** — HCG, successive sampling, Volz–Heckathorn, and
+- **`vignette("estimators")`**: HCG, successive sampling, Volz–Heckathorn, and
   when the finite-population correction matters.
-- **`vignette("diagnostics")`** — is the sample trustworthy, and what the
+- **`vignette("diagnostics")`**: is the sample trustworthy, and what the
   package does with missing data, continuous outcomes, `subset`, and
   recruitment time.
-- **`vignette("aggregation")`** — a country estimate from several sites,
+- **`vignette("aggregation")`**: a country estimate from several sites,
   replicate weights, and survey-package regression.

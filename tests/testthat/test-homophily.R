@@ -292,7 +292,7 @@ test_that("deff_lower stays below the bootstrap design effect", {
                                        population_size = 10000))
   h <- rds_homophily(method = "hcg", fit = est)
   set.seed(11)
-  b <- suppressMessages(rds_bootstrap(est, n_samples = 120))
+  b <- suppressMessages(hcg_bootstrap(est, n_samples = 120))
   expect_lt(h$deff_lower, b$deff[[1]])
   expect_gt(h$deff_lower, 1)              # assortative here, so above 1
 })

@@ -113,8 +113,8 @@ make_fit <- function(n = 160L, n_seed = 12L, seed = 7L, declared = NULL) {
 test_that("an undeclared hand-built fit keeps its observed seed groups", {
   # NOTE what "fixed" does and does not fix. The engine's long-standing seed
   # model keeps each seed's observed GROUP and redraws its DEGREE size-biased
-  # from that group's observed pool (hcg-replicates.R, the seed_groups =
-  # "observed" branch). So the conditional mode conditions on the seed groups,
+  # from that group's observed pool (hcg-replicates.R, the non-redrawn seed
+  # branch). So the conditional mode conditions on the seed groups,
   # not on the seed degrees. That is pre-existing behaviour, unchanged here.
   fit <- make_fit()
   seed_rows <- which(!(fit$data$recruiter_id %in% fit$data$id))
@@ -167,7 +167,7 @@ test_that("declaring fixed reproduces the undeclared draws bit for bit", {
 })
 
 test_that("the declaration survives the bootstrap generator hop, both methods", {
-  # REGRESSION. rds_bootstrap() does not hand hcg_replicates() the estimate:
+  # REGRESSION. hcg_bootstrap() does not hand hcg_replicates() the estimate:
   # it builds a generating fit first. The HCG path returns estimate$fit
   # unchanged, but .ss_generator() CONSTRUCTS one, and until 2026-08-05 it
   # forwarded the declaration only when seed weights existed. With
@@ -231,14 +231,6 @@ test_that("a declared-fixed SS estimate does not resample its seeds", {
     !identical(as.character(b$outcome)[sr],
                as.character(gen_c$data$outcome)[sr]), logical(1))
   expect_true(any(moved))
-})
-
-test_that("a redraw scheme refuses the seed-group model", {
-  fit <- make_fit(declared = "convenience")
-  expect_error(
-    hcg_replicates(fit, n_samples = 2, fun = function(b) b,
-                   allow_unidentified = TRUE, seed_groups = "yhat"),
-    "seed_groups")
 })
 
 test_that("both engines honour the drawn seed tuples identically", {

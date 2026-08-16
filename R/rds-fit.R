@@ -12,7 +12,7 @@
 # unconditionally with no argument: ss_fixed_point() has always returned
 # `weights = K_d / n_d` and is left alone.
 #
-# Before Phase 1 rds_bootstrap() demanded `fit$weights` that no estimator
+# Before Phase 1 hcg_bootstrap() demanded `fit$weights` that no estimator
 # produced, so callers had to splice it in by hand, undocumented. With
 # `weights = TRUE` a fit is now directly usable.
 

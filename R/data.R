@@ -117,7 +117,7 @@
 #' | `rdscascade100k`  | 1.97 | 0.554 | 0.413 | +0.41 | 3.30 |
 #'
 #' Read *naive* against the degree ratio for differential activity, and *deff*
-#' against `lambda2` for homophily. `deff` is from [rds_bootstrap()] at
+#' against `lambda2` for homophily. `deff` is from [hcg_bootstrap()] at
 #' `n_samples = 200`; `lambda2` from [rds_homophily()].
 #' Looking for homophily in the point estimates will find nothing, because
 #' there is nothing there to find.

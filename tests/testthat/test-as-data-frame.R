@@ -18,7 +18,7 @@ test_that("as.data.frame.rds_estimate: estimate only before a bootstrap", {
 test_that("as.data.frame.rds_estimate: full table after a bootstrap", {
   e <- rds_estimate(hiv, data = d, population_size = 1000)
   set.seed(2)
-  e <- rds_bootstrap(e, n_samples = 30)
+  e <- hcg_bootstrap(e, n_samples = 30)
   tab <- as.data.frame(e)
   expect_identical(names(tab), c("estimate", "se", "lower", "upper", "deff"))
   expect_identical(tab$se, as.numeric(e$se))
@@ -35,7 +35,7 @@ test_that("a continuous outcome gets one row named mean", {
 test_that("as.data.frame.summary.rds_estimate adds n_eff", {
   e <- rds_estimate(hiv, data = d, population_size = 1000)
   set.seed(2)
-  e <- rds_bootstrap(e, n_samples = 30)
+  e <- hcg_bootstrap(e, n_samples = 30)
   tab <- as.data.frame(summary(e))
   expect_true("n_eff" %in% names(tab))
   expect_identical(tab$n_eff, as.numeric(summary(e)$n_eff))
@@ -43,9 +43,9 @@ test_that("as.data.frame.summary.rds_estimate adds n_eff", {
 
 test_that("as.data.frame.rds_pool matches the pooled table", {
   set.seed(3)
-  a <- rds_bootstrap(rds_estimate(hiv, data = d, population_size = 1000),
+  a <- hcg_bootstrap(rds_estimate(hiv, data = d, population_size = 1000),
                      n_samples = 30)
-  b <- rds_bootstrap(rds_estimate(hiv, data = rdscascade2500,
+  b <- hcg_bootstrap(rds_estimate(hiv, data = rdscascade2500,
                                   population_size = 2500), n_samples = 30)
   p <- rds_pool(west = a, central = b)
   tab <- as.data.frame(p)

@@ -549,37 +549,15 @@ check("T19 Euler identity: log-cell gradient sums to zero",
 }   # end requireNamespace(numDeriv) guard, T19
 
 # ------------------------------------------------------------------
-# TODO(remove-rds-compat): T21/T22 test the RDS-compatibility settings
-# (engine = "r", seed_groups = "yhat", seed_depletion = FALSE) and are
-# removed together with those options.
-# T21/T22: hcg_replicates is output-identical to RDS::HCG.bootstrap --
-# same fit + same seed => bit-identical bootstrap samples. T21 uses a
-# natural hcg.estimate fit (both small-fraction branches); T22 uses a
-# doctored fit that routes draws into an unobserved group, exercising the
-# empty-table and seed-pool fallback draws.
+# T21/T22 REMOVED 2026-08-16 with the RDS-compatibility contract
+# (RDS2_BOOTSTRAP_CLEANUP_PLAN.md). They pinned hcg_replicates as
+# bit-identical to RDS::HCG.bootstrap under the compatibility settings
+# (engine = "r", seed_groups = "yhat", seed_depletion = FALSE,
+# rng = "stream"), all of which were removed with the contract. The
+# validation stands in git history, and the oracle fixture keeps the
+# frozen reference output. The t21_* objects below survive because
+# T24/T25 use them.
 # ------------------------------------------------------------------
-# source("sim_hcg_m.R") -- now vendored as helper-sim-hcg.R
-# PINNED: `ref` is the frozen RDS::HCG.bootstrap output rather than a live
-# call. The seed is still set immediately before the RDS2 call, so the RNG
-# state RDS2 sees is exactly what it saw when the reference was captured.
-t21_run <- function(d, N, sf, B, fit, seed, ref, allow_unidentified = FALSE) {
-  set.seed(seed)
-  # RDS-compatibility settings: the identity contract holds under these,
-  # not under the defaults (observed seeds + seed depletion).
-  #
-  # rng = "stream" is part of that set. RDS draws all B replicates from one
-  # continuous RNG stream; RDS2 defaults to a seed per replicate so that a
-  # forked run reproduces a serial one (gap J). The DRAW LOGIC under test is
-  # untouched by that choice -- given an RNG state, replicate j is identical
-  # either way -- but where replicate j's state comes from is not, so
-  # reproducing a whole 25-replicate sequence needs the stream mode.
-  mine <- hcg_replicates(boot_fit(list(theta = fit$theta, y_hat = fit$yhat,
-                                   weights = fit$weights), outcome = d$outcome, id = d$id, recruiter_id = d$recruiter_id, degree = d$degree, population_size = N, small_fraction = sf), n_samples = B, engine = "r", seed_groups = "yhat", seed_depletion = FALSE, allow_unidentified = allow_unidentified, rng = "stream")
-  sum(vapply(seq_len(B), function(j)
-    identical(ref[[j]]$degree, unname(mine[[j]]$degree)) &&
-    identical(ref[[j]]$outcome,
-              as.character(mine[[j]]$outcome)), logical(1)))
-}
 set.seed(4001)
 t21_sim <- simulate_hcg_m(round(1200 * (2:4) / sum(2:4)),
                           lapply(1:3, function(g) seq(g, g + 4)),
@@ -587,29 +565,6 @@ t21_sim <- simulate_hcg_m(round(1200 * (2:4) / sum(2:4)),
 t21_d <- t21_sim$data
 t21_d$outcome <- factor(as.character(t21_d$outcome))
 t21_fit <- oracle$t21_fit                        # PINNED RDS:::hcg.estimate fit
-t21_small <- t21_run(t21_d, 1200, sf = TRUE, B = 25, t21_fit, seed = 71,
-                     ref = oracle$t21_small)
-t21_finite <- t21_run(t21_d, 1200, sf = FALSE, B = 25, t21_fit, seed = 72,
-                      ref = oracle$t21_finite)
-check("T21 bootstrap output-identical to RDS::HCG.bootstrap",
-      t21_small == 25 && t21_finite == 25,
-      sprintf("small-fraction %d/25, finite-population %d/25 identical",
-              t21_small, t21_finite))
-
-set.seed(31)
-t22_n <- 40
-t22_d <- data.frame(
-  id = as.character(seq_len(t22_n)),
-  recruiter_id = c("seed", as.character(seq_len(t22_n - 1))),
-  degree = sample(2:6, t22_n, replace = TRUE),
-  outcome = factor(rep("A", t22_n), levels = c("A", "B"))
-)
-t22_fit <- list(theta = rbind(c(0.99, 0.01), c(0.5, 0.5)),
-                yhat = c(0.95, 0.05), weights = rep(1, t22_n))
-t22_same <- t21_run(t22_d, 400, sf = TRUE, B = 50, t22_fit, seed = 99,
-                    ref = oracle$t22, allow_unidentified = TRUE)
-check("T22 bootstrap fallback paths identical (doctored empty group)",
-      t22_same == 50, sprintf("%d/50 identical", t22_same))
 
 # ------------------------------------------------------------------
 # T24/T25: the compiled bootstrap engine (src/hcg_boot_draw.cpp).
@@ -636,12 +591,12 @@ check("T24 cpp bootstrap engine seed-reproducible and valid",
 t24_seed_rows <- which(t21_d$recruiter_id == "seed")
 t24_obs_ok <- all(vapply(c("cpp", "r"), function(eng) {
   set.seed(85)
-  boots <- hcg_replicates(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = 10, engine = eng, seed_groups = "observed")
+  boots <- hcg_replicates(boot_fit(t24_fit, outcome = t21_d$outcome, id = t21_d$id, recruiter_id = t21_d$recruiter_id, degree = t21_d$degree, population_size = 1200, small_fraction = FALSE), n_samples = 10, engine = eng)
   all(vapply(boots, function(x)
     identical(as.character(x$outcome[t24_seed_rows]),
               as.character(t21_d$outcome[t24_seed_rows])), logical(1)))
 }, logical(1)))
-check("T24 seed_groups='observed' holds seeds at observed groups (both engines)",
+check("T24 seeds held at observed groups by default (both engines)",
       t24_obs_ok)
 
 t25_B <- 1500
@@ -1192,6 +1147,8 @@ check("T39 parametric seed redraw: groups ~ y_hat (GOF both engines)",
               t39_r$chisq, t39_cpp$chisq, t39_crit,
               t39_r$degree_ok, t39_cpp$degree_ok,
               t39_r$col_ok, t39_cpp$col_ok))
+# The retired seed_groups option must be refused as unrecognized, never
+# silently ignored (the removal is only safe if a stale caller errors).
 t39_e1 <- tryCatch({
   hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_sw), n_samples = 2L, seed_groups = "yhat")
   ""
@@ -1200,8 +1157,8 @@ t39_e2 <- tryCatch({
   hcg_replicates(boot_fit(t39_fit, outcome = t39_d$outcome, id = t39_d$id, recruiter_id = t39_d$recruiter_id, degree = t39_d$degree, population_size = 1e5, small_fraction = TRUE, seed_weights = t39_w_vals), n_samples = 2L)  # wrong length
   ""
 }, error = function(e) conditionMessage(e))
-check("T39 parametric seed redraw validation: yhat mode and length error",
-      grepl("observed", t39_e1) && grepl("one entry per subject", t39_e2))
+check("T39 parametric seed redraw validation: retired option refused and length error",
+      grepl("unrecognized", t39_e1) && grepl("one entry per subject", t39_e2))
 
 check("T38 seeded finite-population dual fit: converges, simplex, wired",
       t38_f1$converged && abs(sum(t38_f1$y_hat) - 1) < 1e-8 &&

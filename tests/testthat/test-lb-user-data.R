@@ -77,7 +77,7 @@ test_that("A-LB12 an empty-string level does not corrupt the result", {
   d <- user_fit(c("", "a", "b"))
   est <- est_of(d)
   expect_true("" %in% names(est$estimate))          # precondition
-  for (drv in list(rds_bootstrap = rds_bootstrap, lb_bootstrap = lb_bootstrap)) {
+  for (drv in list(hcg_bootstrap = hcg_bootstrap, lb_bootstrap = lb_bootstrap)) {
     set.seed(1)
     b <- drv(est, n_samples = 12)
     expect_sane_bootstrap(b, est)

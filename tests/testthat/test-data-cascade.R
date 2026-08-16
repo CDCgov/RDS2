@@ -214,7 +214,7 @@ test_that("homophily raises the design effect without touching the estimate", {
   fit_deff <- function(nm, N) {
     e <- suppressMessages(rds_estimate(hiv, data = get(nm), time = seq_len(nrow(get(nm))),
                                        population_size = N))
-    set.seed(4); b <- suppressWarnings(rds_bootstrap(e, n_samples = 120))
+    set.seed(4); b <- suppressWarnings(hcg_bootstrap(e, n_samples = 120))
     c(lam2 = sort(abs(eigen(e$fit$theta)$values), decreasing = TRUE)[2],
       deff = b$deff[["Positive"]], est = e$estimate[["Positive"]])
   }

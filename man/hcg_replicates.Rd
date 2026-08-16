@@ -52,12 +52,9 @@ carry the drawn weights in their \code{seed_weights} column; under
 \code{"srs"} that column equals the observed slot weights.}
 
 \item{...}{Internal and testing options, validated against a known set:
-\code{engine} (\code{"cpp"}/\code{"r"}), \code{seed_groups}, \code{seed_depletion},
-\code{max_retries}, \code{allow_unidentified}, \code{rng}. \code{engine = "r"} selects the R
-reference implementation of the compiled draw. \code{rng = "stream"} draws
-every replicate from one continuous stream instead of from a
-per-replicate seed, so results stop matching between \code{parallel = TRUE}
-and \code{FALSE}.}
+\code{engine} (\code{"cpp"}/\code{"r"}), \code{max_retries}, \code{allow_unidentified}.
+\code{engine = "r"} selects the R reference implementation of the compiled
+draw.}
 }
 \value{
 List of length \code{n_samples} holding \code{fun}'s value for each
@@ -73,7 +70,7 @@ to each replicate.
 }
 \details{
 This is the low-level generator. For a standard error and a confidence
-interval on an estimate, use \code{\link[=rds_bootstrap]{rds_bootstrap()}}, which drives this and knows
+interval on an estimate, use \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, which drives this and knows
 how to recompute the estimator on each replicate.
 
 \strong{How many replicates.} A few hundred is enough for an exploratory

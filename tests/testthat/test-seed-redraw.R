@@ -111,12 +111,12 @@ test_that("the hcg replicate refit weights the seeds the replicate carries", {
   expect_false(isTRUE(all.equal(e1, e2, tolerance = 1e-10)))
 })
 
-test_that("rds_bootstrap records the scheme that ran", {
+test_that("hcg_bootstrap records the scheme that ran", {
   est <- suppressWarnings(suppressMessages(
     rds_estimate(outcome, id, recruiter_id, degree, data = sr_d,
                  seed_weights = sw)))
   set.seed(44)
-  bs <- suppressWarnings(rds_bootstrap(est, n_samples = 8))
+  bs <- suppressWarnings(hcg_bootstrap(est, n_samples = 8))
   expect_identical(bs$seed_redraw, "tilted")
   expect_null(bs$seed_redraw_reason)
   expect_true(all(is.finite(bs$se)))

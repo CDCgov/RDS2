@@ -3,7 +3,7 @@
 # This is the GENERATOR half of the two-layer bootstrap. It draws replicate
 # samples from a fitted HCG and applies `fun` to each; it has no opinion about
 # what `fun` computes, forms no interval, and reports no standard error. The
-# ESTIMATOR half is rds_bootstrap() (R/rds-bootstrap.R), which knows what the
+# ESTIMATOR half is hcg_bootstrap() (R/hcg-bootstrap.R), which knows what the
 # point estimate was and how to recompute it.
 #
 # The split is not cosmetic. Phase 2 established by measurement that the
@@ -14,23 +14,30 @@
 #
 # The bootstrap keeps the observed recruitment tree fixed (subject and
 # recruiter ids are unchanged) and resamples the (outcome, degree) pairs
-# along it: seed groups from y_hat with size-biased degrees from the
-# observed pool, then each recruit in order by a Markov step on theta --
-# depletion-adjusted at finite sampling fractions -- with degrees drawn
+# along it: seeds keep their observed groups (or are redrawn by the
+# declared seed scheme; see seed-channel.R) with size-biased degrees from
+# the observed pool, then each recruit in order by a Markov step on theta
+# -- depletion-adjusted at finite sampling fractions -- with degrees drawn
 # from per-group population degree tables that deplete as the tree is
-# walked.
+# walked. Seeds deplete their group's table and edge ends like any other
+# sampled member.
 #
-# OUTPUT-IDENTITY CONTRACT: under the RDS-compatibility settings
-#   engine = "r", seed_groups = "yhat", seed_depletion = FALSE
-# and given the same fit and RNG seed, this implementation produces
-# bit-identical bootstrap samples to RDS::HCG.bootstrap (verified in
-# test_dual.R). The DEFAULTS deviate deliberately -- observed seed groups
+# HISTORY: this began as a port of RDS::HCG.bootstrap carrying an
+# output-identity contract -- bit-identical samples under the
+# compatibility settings (engine = "r", seed_groups = "yhat",
+# seed_depletion = FALSE, rng = "stream"), verified by tests T21/T22
+# against pinned oracle output. The contract was RETIRED 2026-08-16
+# (RDS2_BOOTSTRAP_CLEANUP_PLAN.md) and those settings removed; the
+# validation stands in git history and in the retained oracle fixtures.
+# The defaults had already deviated deliberately -- observed seed groups
 # and seed depletion, adopted after the seed studies
 # (studies/bootstrap/README.md) showed RDS's seed model misstates variance
 # under concentrated seeding with homophily and shifts the bootstrap
-# distribution at high sampling fractions. The identity contract pins
-# three things, each marked QUIRK below and removable later at the cost of
-# bit-identity only (never correctness):
+# distribution at high sampling fractions.
+#
+# The retired contract pinned three things, each marked QUIRK below. They
+# are RETAINED: changing them would shift every pinned replicate snapshot
+# for zero behavioral gain, and none is a correctness cost:
 #   * the per-group degree tables replicate wtd.table(normwt = TRUE)
 #     arithmetic float-for-float, because the counts become sampling
 #     probabilities;
@@ -48,7 +55,7 @@
 
 # The identification refusals, extracted so BOTH generators run the identical
 # check on the identical quantities. lb_bootstrap() must refuse exactly what
-# rds_bootstrap() refuses (LB_MIGRATION_PLAN.md section 3), and the only way
+# hcg_bootstrap() refuses (LB_MIGRATION_PLAN.md section 3), and the only way
 # to guarantee that is ONE implementation -- a second copy of these two
 # conditions would drift the moment either is touched (AI_LESSONS section 4).
 #
@@ -128,7 +135,7 @@
 #' to each replicate.
 #'
 #' This is the low-level generator. For a standard error and a confidence
-#' interval on an estimate, use [rds_bootstrap()], which drives this and knows
+#' interval on an estimate, use [hcg_bootstrap()], which drives this and knows
 #' how to recompute the estimator on each replicate.
 #'
 #' @details
@@ -185,12 +192,9 @@
 #'   carry the drawn weights in their `seed_weights` column; under
 #'   `"srs"` that column equals the observed slot weights.
 #' @param ... Internal and testing options, validated against a known set:
-#'   `engine` (`"cpp"`/`"r"`), `seed_groups`, `seed_depletion`,
-#'   `max_retries`, `allow_unidentified`, `rng`. `engine = "r"` selects the R
-#'   reference implementation of the compiled draw. `rng = "stream"` draws
-#'   every replicate from one continuous stream instead of from a
-#'   per-replicate seed, so results stop matching between `parallel = TRUE`
-#'   and `FALSE`.
+#'   `engine` (`"cpp"`/`"r"`), `max_retries`, `allow_unidentified`.
+#'   `engine = "r"` selects the R reference implementation of the compiled
+#'   draw.
 #' @return List of length `n_samples` holding `fun`'s value for each
 #'   replicate, with attributes `retries`, -- when the fit records its
 #'   pre-recoding outcome -- `reconstruction_fallbacks`, and -- when the
@@ -302,20 +306,11 @@ hcg_replicates <- function(fit,
   # (src/hcg_boot_draw.cpp), which the two are only DISTRIBUTIONALLY
   # equivalent under, so it must stay reachable for the test suite.
   .dots <- list(...)
-  .check_dots(.dots, c("engine", "seed_groups", "seed_depletion",
-                       "max_retries", "allow_unidentified", "rng"),
+  .check_dots(.dots, c("engine", "max_retries", "allow_unidentified"),
               "hcg_replicates")
   engine <- match.arg(.dot(.dots, "engine", "cpp"), c("cpp", "r"))
-  seed_groups <- match.arg(.dot(.dots, "seed_groups", "observed"),
-                           c("observed", "yhat"))
-  seed_depletion <- .dot(.dots, "seed_depletion", TRUE)
   max_retries <- .dot(.dots, "max_retries", 10L)
   allow_unidentified <- .dot(.dots, "allow_unidentified", FALSE)
-  # "per_replicate" (default) makes the result independent of `parallel` and
-  # `ncores`; "stream" reverts to one continuous RNG stream, which the
-  # RDS::HCG.bootstrap bit-identity cross-check needs and nothing else does.
-  rng <- match.arg(.dot(.dots, "rng", "per_replicate"),
-                   c("per_replicate", "stream"))
 
   # The bootstrap walks the observed tree, and both engines require each
   # recruiter to appear before their recruits (src/hcg_boot_draw.cpp:11-12).
@@ -407,10 +402,6 @@ hcg_replicates <- function(fit,
     if (!all(is.finite(seed_slot_w)) || any(seed_slot_w <= 0)) {
       stop("seed weights must be positive and finite", call. = FALSE)
     }
-    if (seed_groups != "observed") {
-      stop("the parametric seed redraw replaces the seed-group model; ",
-           "use seed_groups = \"observed\" (the default)", call. = FALSE)
-    }
     n_seed_slots <- length(seed_rows)
     # The tilted resample needs its probabilities up front; they depend only
     # on the observed tuples and y_hat, never on the replicate. Every
@@ -437,17 +428,6 @@ hcg_replicates <- function(fit,
   if (!allow_unidentified) {
     .check_identified(group_index, n_groups, group_levels, recruiter_index,
                       recruit_rows, caller = "hcg_replicates")
-    #impossible <- y_hat * population_size < sampled_count - 1e-6
-    #if (any(impossible)) {
-    #  stop(
-    #    "hcg_replicates: the fit implies fewer members of group(s) ",
-    #    paste(group_levels[impossible], collapse = ", "),
-    #    " than were sampled (y_hat * N < sampled count): the fit is ",
-    #    "impossible and cannot generate meaningful replicates. Set ",
-    #    "allow_unidentified = TRUE to override.",
-    #    call. = FALSE
-    #  )
-    #}
   }
 
   # Per-group population degree tables: the fit's weights, aggregated by
@@ -514,15 +494,6 @@ hcg_replicates <- function(fit,
   seed_scheme <- .seed_scheme(fit$seed_design_declared, seed_parametric,
                               seed_redraw)
   seed_redrawn <- !identical(seed_scheme, "fixed")
-  if (seed_redrawn && seed_groups != "observed") {
-    # `seed_groups = "yhat"` models the seed groups instead of taking them
-    # from the sample; a redraw scheme replaces that model outright. Silently
-    # letting the redraw win would make the argument a no-op, so refuse --
-    # the same refusal the parametric path already makes.
-    stop("seed_design = \"", seed_scheme, "\" redraws the seed rows, which ",
-         "replaces the seed-group model; use seed_groups = \"observed\" ",
-         "(the default)", call. = FALSE)
-  }
   seed_slot_group <- group_index[seed_rows]
   seed_slot_degree <- degree[seed_rows]
   draw_seed_slots <- .seed_channel(
@@ -540,16 +511,13 @@ hcg_replicates <- function(fit,
     boot_group <- integer(n)
     boot_degree <- numeric(n)
 
-    # TODO(remove-rds-compat): the "yhat" branch exists only for
-    # cross-validation against RDS::HCG.bootstrap; drop it (and T21/T22)
-    # when that contract is retired.
     drawn_seed_w <- NULL
     if (seed_redrawn) {
       drawn_seeds <- draw_seed_slots()
       boot_group[seed_rows] <- drawn_seeds$group
       boot_degree[seed_rows] <- drawn_seeds$degree
       drawn_seed_w <- drawn_seeds$w
-      if (seed_depletion && !small_fraction) {
+      if (!small_fraction) {
         for (s in seed_rows) {
           g <- boot_group[s]
           index <- match(boot_degree[s], degree_tables[[g]]$value)
@@ -561,19 +529,11 @@ hcg_replicates <- function(fit,
         }
       }
     } else {
-      boot_group[seed_rows] <- if (seed_groups == "observed") {
-        group_index[seed_rows]
-      } else {
-        sample.int(n_groups, length(seed_rows), replace = TRUE,
-                   prob = y_hat)
-      }
+      boot_group[seed_rows] <- group_index[seed_rows]
       for (s in seed_rows) {
         pool <- observed_pool[[boot_group[s]]]
         boot_degree[s] <- pool[sample.int(length(pool), 1, prob = pool)]
-        # TODO(remove-rds-compat): make seed depletion unconditional (drop
-        # the flag) when the RDS-compatibility contract is retired;
-        # seed_depletion = FALSE exists only to reproduce RDS's generator.
-        if (seed_depletion && !small_fraction) {
+        if (!small_fraction) {
           g <- boot_group[s]
           index <- match(boot_degree[s], degree_tables[[g]]$value)
           if (!is.na(index)) {
@@ -657,9 +617,7 @@ hcg_replicates <- function(fit,
     recruiter_ref <- recruiter_index
     recruiter_ref[seed_rows] <- 0L
     seed_fixed_group <- integer(n)
-    if (seed_groups == "observed") {
-      seed_fixed_group[seed_rows] <- group_index[seed_rows]
-    }
+    seed_fixed_group[seed_rows] <- group_index[seed_rows]
     seed_fixed_degree <- numeric(n)
     replicate_row_names <- c(NA_integer_, -n)
     function() {
@@ -676,11 +634,11 @@ hcg_replicates <- function(fit,
         seed_fixed_degree[seed_rows] <- drawn_seeds$degree
         drawn_seed_w <- drawn_seeds$w
       }
-      drawn <- hcg_boot_draw_cpp(theta, y_hat, edge_ends, table_value,
+      drawn <- hcg_boot_draw_cpp(theta, edge_ends, table_value,
                                  table_count, table_offset, pool_value,
                                  pool_cumweight, pool_offset, recruiter_ref,
                                  seed_fixed_group, seed_fixed_degree,
-                                 small_fraction, seed_depletion)
+                                 small_fraction)
       if (is.null(drawn)) {
         return(NULL)
       }
@@ -715,7 +673,7 @@ hcg_replicates <- function(fit,
     # of `ncores`: a forked worker handed slot j reproduces exactly what a
     # serial run would have produced in slot j, because the only RNG state
     # either one starts from is replicate_seeds[j].
-    if (!is.null(replicate_seeds)) set.seed(replicate_seeds[j])
+    set.seed(replicate_seeds[j])
     outcome_box <- NULL
     last_error <- NULL
     local_retries <- 0L
@@ -770,13 +728,9 @@ hcg_replicates <- function(fit,
   #
   # sample.int() initialises .Random.seed if the session has not drawn yet,
   # so capturing the state AFTER it is safe with no prior RNG use.
-  replicate_seeds <- NULL
-  rng_state <- NULL
-  if (rng == "per_replicate") {
-    replicate_seeds <- sample.int(.Machine$integer.max, n_samples,
-                                  replace = TRUE)
-    rng_state <- get(".Random.seed", envir = globalenv())
-  }
+  replicate_seeds <- sample.int(.Machine$integer.max, n_samples,
+                                replace = TRUE)
+  rng_state <- get(".Random.seed", envir = globalenv())
 
   use_parallel <- isTRUE(parallel) && n_samples > 1L
   if (use_parallel && .Platform$OS.type == "windows") {
@@ -826,7 +780,7 @@ hcg_replicates <- function(fit,
     # The serial path advanced the global stream; the parallel one could not.
     # Put it back where drawing the seeds left it so the two are
     # indistinguishable to whatever the caller does next.
-    if (!is.null(rng_state)) assign(".Random.seed", rng_state, envir = globalenv())
+    assign(".Random.seed", rng_state, envir = globalenv())
   }
 
   results <- lapply(raw, `[[`, "value")

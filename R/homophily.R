@@ -84,7 +84,7 @@
 #' adds variance.
 #'
 #' It needs no replicates, so unlike a bootstrap design effect it is available
-#' while planning a sample. [rds_bootstrap()] gives the authoritative number
+#' while planning a sample. [hcg_bootstrap()] gives the authoritative number
 #' once there is a sample to resample.
 #'
 #' **Which method.** `"observed"` describes *this sample's chain*: it is
@@ -328,7 +328,7 @@ rds_homophily <- function(outcome, id, recruiter_id, degree, time,
 # variance. Disassortative mixing (lambda < 0) genuinely deflates a chain mean,
 # so values below 1 are returned rather than clamped.
 #
-# Measured against rds_bootstrap(n_samples = 120) on hiv across the four
+# Measured against hcg_bootstrap(n_samples = 120) on hiv across the four
 # rdscascade datasets, this floor held with room to spare:
 #   deff_lower  0.96  1.62  1.51  2.40
 #   bootstrap   1.43  1.82  2.08  3.34

@@ -86,7 +86,7 @@ contradiction and errors. Available under both methods.
 
 \code{"convenience"} and \code{"fixed"} produce the same estimate -- neither
 generates weights, so neither enters the estimator. They differ in what
-\code{\link[=rds_bootstrap]{rds_bootstrap()}} does: \code{"convenience"} resamples the observed seeds with
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}} does: \code{"convenience"} resamples the observed seeds with
 replacement, propagating the uncertainty about which seeds entered the
 study, while \code{"fixed"} conditions on them.
 
@@ -97,7 +97,7 @@ you specifically want inference conditional on the observed seeds.}
 per subject, a positive weight at every seed and \code{NA} elsewhere.
 Supplying them asserts the seeds are a probability sample from the
 target population, so their randomness is carried into the estimate and
-propagated by \code{\link[=rds_bootstrap]{rds_bootstrap()}}. Resolved against \code{data} like the other
+propagated by \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}. Resolved against \code{data} like the other
 columns. Available under both methods: the successive-sampling family
 absorbs the seed design through the same joint solver, at a
 non-degenerate seed channel.}
@@ -203,7 +203,7 @@ point's weights collapse to \code{1/degree} exactly as \code{n/N -> 0}, so leavi
 \strong{\code{method = "ss"} never sorts.} The successive-sampling estimator reads
 per-degree tallies, not a sequence, so it needs no \code{time} and reports no
 recruitment order. The tree is still validated -- and used by
-\code{\link[=rds_bootstrap]{rds_bootstrap()}}, which generates replicates from an HCG fitted to this
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, which generates replicates from an HCG fitted to this
 outcome, the SS estimator having no recruitment model of its own.
 
 \strong{Row order.} The estimator requires recruitment order internally; this

@@ -24,8 +24,8 @@ pool_a <- rds_estimate(factor(disease), data = rdsmadrona[pool_north, ], time = 
 pool_b <- rds_estimate(factor(disease), data = rdsmadrona[!pool_north, ], time = seq_len(nrow(rdsmadrona[!pool_north, ])),
                        population_size = 400)
 set.seed(61)
-pool_ab <- rds_bootstrap(pool_a, n_samples = 40)
-pool_bb <- rds_bootstrap(pool_b, n_samples = 40)
+pool_ab <- hcg_bootstrap(pool_a, n_samples = 40)
+pool_bb <- hcg_bootstrap(pool_b, n_samples = 40)
 
 # ---- the point estimate ----------------------------------------------------
 
@@ -89,7 +89,7 @@ test_that("pooled replicates pair by index and are proportions", {
 
 test_that("unequal replicate counts truncate to the shortest site", {
   set.seed(64)
-  few <- rds_bootstrap(pool_b, n_samples = 11)
+  few <- hcg_bootstrap(pool_b, n_samples = 11)
   p <- rds_pool(north = pool_ab, south = few)
   expect_equal(nrow(p$replicates), 11L)
   # The se is unaffected by the truncation: it never reads the replicates.
@@ -260,9 +260,9 @@ test_that(".pool_collect names unnamed sites and unwraps a list", {
 # ---- the pooled variance is closed form -------------------------------------
 
 test_that("the pooled se is deterministic and matches the closed form", {
-  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+  bw <- hcg_bootstrap(rds_estimate(hiv, data = rdswest,
                                    population_size = 12000), n_samples = 40)
-  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+  bn <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth,
                                    population_size = 4000), n_samples = 40)
   # Same inputs must give the same interval every time: no RNG in pooling.
   a <- rds_pool(west = bw, north = bn)
@@ -276,9 +276,9 @@ test_that("the pooled se is deterministic and matches the closed form", {
 })
 
 test_that("pooled replicates truncate to the shortest site", {
-  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+  bw <- hcg_bootstrap(rds_estimate(hiv, data = rdswest,
                                    population_size = 12000), n_samples = 40)
-  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+  bn <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth,
                                    population_size = 4000), n_samples = 25)
   p <- rds_pool(west = bw, north = bn)
   expect_equal(nrow(p$replicates), 25L)
@@ -290,9 +290,9 @@ test_that("pooled replicates truncate to the shortest site", {
 })
 
 test_that("the replicates are returned but do not drive the se", {
-  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+  bw <- hcg_bootstrap(rds_estimate(hiv, data = rdswest,
                                    population_size = 12000), n_samples = 40)
-  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+  bn <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth,
                                    population_size = 4000), n_samples = 40)
   p <- rds_pool(west = bw, north = bn)
   expect_false(is.null(p$replicates))
@@ -302,9 +302,9 @@ test_that("the replicates are returned but do not drive the se", {
 })
 
 test_that("n_draws is gone", {
-  bw <- rds_bootstrap(rds_estimate(hiv, data = rdswest,
+  bw <- hcg_bootstrap(rds_estimate(hiv, data = rdswest,
                                    population_size = 12000), n_samples = 40)
-  bn <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth,
+  bn <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth,
                                    population_size = 4000), n_samples = 40)
   # Swallowed by `...` and refused by the estimate check, rather than
   # silently ignored.

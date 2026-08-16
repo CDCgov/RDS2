@@ -175,7 +175,7 @@ test_that("the estimate carries the recipe the bootstrap needs", {
 test_that("bootstrapping an SS estimate builds its own HCG generator", {
   e <- rds_estimate(method = "ss", factor(disease), fit = ss_fit, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
-  set.seed(51); e <- rds_bootstrap(e, n_samples = 20)
+  set.seed(51); e <- hcg_bootstrap(e, n_samples = 20)
   expect_equal(dim(e$replicates), c(20L, 2L))
   expect_equal(unname(rowSums(e$replicates)), rep(1, 20), tolerance = 1e-8)
   expect_true(all(is.finite(e$se)))
@@ -189,10 +189,10 @@ test_that("bootstrapping an SS estimate builds its own HCG generator", {
 test_that("the SS bootstrap refits the SS estimator, not the HCG one", {
   e_ss <- rds_estimate(method = "ss", factor(disease), fit = ss_fit, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
-  set.seed(52); e_ss <- rds_bootstrap(e_ss, n_samples = 20)
+  set.seed(52); e_ss <- hcg_bootstrap(e_ss, n_samples = 20)
   e_hcg <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                         population_size = 3000)
-  set.seed(52); e_hcg <- rds_bootstrap(e_hcg, n_samples = 20)
+  set.seed(52); e_hcg <- hcg_bootstrap(e_hcg, n_samples = 20)
   # Same generator seed, same tree -- but different estimators, so the
   # replicate estimates must not coincide.
   expect_false(isTRUE(all.equal(e_ss$replicates, e_hcg$replicates)))
@@ -202,8 +202,8 @@ test_that("an SS bootstrap is reproducible and parallel-invariant", {
   skip_on_os("windows")
   e <- rds_estimate(method = "ss", factor(disease), fit = ss_fit, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
-  set.seed(53); a <- rds_bootstrap(e, n_samples = 6)
-  set.seed(53); b <- rds_bootstrap(e, n_samples = 6, parallel = TRUE,
+  set.seed(53); a <- hcg_bootstrap(e, n_samples = 6)
+  set.seed(53); b <- hcg_bootstrap(e, n_samples = 6, parallel = TRUE,
                                    ncores = 2L)
   expect_identical(a$replicates, b$replicates)
 })
@@ -211,7 +211,7 @@ test_that("an SS bootstrap is reproducible and parallel-invariant", {
 test_that("a continuous SS estimate bootstraps", {
   e <- rds_estimate(method = "ss", todiseased, fit = ss_fit, data = rdsmadrona,
                    time = seq_len(nrow(rdsmadrona)))
-  set.seed(54); e <- rds_bootstrap(e, n_samples = 15)
+  set.seed(54); e <- hcg_bootstrap(e, n_samples = 15)
   expect_equal(dim(e$replicates), c(15L, 1L))
   expect_true(is.finite(e$deff))
 })
@@ -367,7 +367,7 @@ test_that("a VH estimate bootstraps, under an order-free generator", {
   # time -- the VH path is order-free end to end.
   expect_equal(RDS2:::.bootstrap_generator(vh)$estimation_mode,
                "small_fraction")
-  set.seed(61); vh <- rds_bootstrap(vh, n_samples = 20)
+  set.seed(61); vh <- hcg_bootstrap(vh, n_samples = 20)
   expect_equal(dim(vh$replicates), c(20L, 2L))
   expect_true(all(is.finite(vh$se)))
   expect_lt(abs(mean(vh$replicates[, "1"]) - vh$estimate[["1"]]),

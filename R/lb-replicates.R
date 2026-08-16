@@ -21,7 +21,11 @@
 #'   accepts).
 #' @param n_samples Number of replicates.
 #' @param fun Applied to each replicate data frame, which carries the ORIGINAL
-#'   group levels -- the latent home is stripped before `fun` sees it.
+#'   group levels -- the latent home is stripped before `fun` sees it. When
+#'   the fit records a pre-recoding outcome (continuous values behind
+#'   quantile bins, original labels behind a pooled rare group), replicates
+#'   carry reconstructed original values in `outcome` with the fitted group
+#'   in `outcome_group`, exactly as [hcg_replicates()] returns them.
 #'   `NULL` returns the replicate frames themselves.
 #' @param lb A fitted latent layer. `NULL` (default) fits one from `fit`.
 #' @param ... Passed to [hcg_replicates()].
@@ -97,6 +101,22 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
     attr(out, "lb") <- lb
     return(out)
   }
+
+  # The coloured fit built below carries the colour index as its outcome and
+  # cannot carry `outcome_original`, so the ENGINE's reconstruction is inert
+  # on this branch. A fit whose outcome was recoded (continuous bins, pooled
+  # rare groups) would then return replicates holding bin or bucket LABELS,
+  # and a downstream refit would silently estimate label proportions instead
+  # of the user's quantity (measured 2026-08-16: lb SE 0.026 against hcg SE
+  # 0.534 on a mean age of 31.9, deff 0.0049). So the reconstruction is
+  # rebuilt HERE, applied at the collapse step from the same
+  # (fitted group, degree) -> original-value table the engine uses -- the
+  # home is latent structure of the replicate world, independent of the
+  # original value given the fitted group, so collapsing first and then
+  # reconstructing is the same operation the engine performs.
+  recon_tab <- if (!is.null(d$outcome_original)) {
+    .recon_table(d$outcome, d$degree, d$outcome_original)
+  } else NULL
 
   # B1: build the kernel and home posterior from the ALREADY-SOLVED
   # theta-star.
@@ -203,8 +223,9 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
     # by construction, so the engine's identification checks would be asking
     # whether a matrix we wrote down is identified. The OBSERVED fit's checks
     # are the caller's responsibility (lb_bootstrap runs them at full parity
-    # with rds_bootstrap); this bypass must never be read as accepting a fit
+    # with hcg_bootstrap); this bypass must never be read as accepting a fit
     # the standard bootstrap would refuse.
+    recon_fb <- 0L
     r <- hcg_replicates(cf, 1L, fun = function(rd) {
       # Collapse: drop the home by integer division, restore the observed
       # levels, and renumber `time` to the row order the engine emitted.
@@ -212,20 +233,33 @@ lb_replicates <- function(fit, n_samples, fun = NULL, lb = NULL, ...) {
       ci <- as.integer(as.character(rd$outcome))
       rd$outcome <- factor(levels_g[(ci - 1L) %/% m + 1L], levels = levels_g)
       rd$time <- seq_len(nrow(rd))
+      if (!is.null(recon_tab)) {
+        # Same output shape as the engine's own reconstruction: the fitted
+        # group survives as `outcome_group`, `outcome` carries the drawn
+        # original value. The `<<-` accumulator is safe because this inner
+        # call is n_samples = 1 and therefore always serial.
+        rec <- .recon_draw(rd$outcome, rd$degree, recon_tab)
+        recon_fb <<- recon_fb + rec$n_fallback
+        rd$outcome_group <- rd$outcome
+        rd$outcome <- rec$value
+      }
       if (is.null(fun)) rd else fun(rd)
     }, allow_unidentified = TRUE, ...)
     # The engine's per-call diagnostics ride back with the value. Discarding
     # them would silently drop `bootstrap_retries` and
     # `reconstruction_fallbacks` from lb_bootstrap()'s result -- a return-shape
-    # divergence from rds_bootstrap() that T-LB13 exists to catch.
+    # divergence from hcg_bootstrap() that T-LB13 exists to catch.
     list(value = r[[1L]],
          retries = attr(r, "retries") %||% 0L,
-         fallbacks = attr(r, "reconstruction_fallbacks") %||% 0L)
+         # The engine's own counter is inert here (the coloured fit has no
+         # `outcome_original`); the collapse-step reconstruction above is
+         # what counts.
+         fallbacks = (attr(r, "reconstruction_fallbacks") %||% 0L) + recon_fb)
   }
 
   drawn <- lapply(seq_len(n_samples), one)
   out <- lapply(drawn, `[[`, "value")
-  # INTEGER, matching what the engine emits: rds_bootstrap writes these
+  # INTEGER, matching what the engine emits: hcg_bootstrap writes these
   # straight onto the estimate, so a numeric here is a return-type divergence
   # from the standard bootstrap (T-LB13 compares class(), not just presence).
   attr(out, "retries") <-

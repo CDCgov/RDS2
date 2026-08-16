@@ -23,7 +23,7 @@
 # pooling code need no VH branch.
 
 # The estimator proper, on plain vectors. rds_estimate() resolves columns and
-# validates `...` before calling this; rds_bootstrap()'s replicate refit calls
+# validates `...` before calling this; hcg_bootstrap()'s replicate refit calls
 # it directly with a rebuilt fit, so the bootstrap and the point estimate are
 # the same code by construction.
 #
@@ -216,7 +216,7 @@
     # The estimator does not use the tree, but bootstrapping it does: the SS
     # estimator has no recruitment model of its own, so its sampling
     # distribution has to be generated from one that does. Keeping the inputs
-    # here is what lets rds_bootstrap() build that generator without asking
+    # here is what lets hcg_bootstrap() build that generator without asking
     # the user to supply the data a second time.
     data = data.frame(id = ids, recruiter_id = rids, degree = deg,
                       stringsAsFactors = FALSE),

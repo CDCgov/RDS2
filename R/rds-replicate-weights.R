@@ -19,7 +19,7 @@
 # that same (v, d). The column's weight mass on each value therefore equals the
 # replicate's, and the weighted mean or proportion computed from the column is
 # IDENTICALLY the replicate's own estimate -- so svrepdesign reproduces
-# rds_bootstrap()'s standard error rather than approximating it (measured on
+# hcg_bootstrap()'s standard error rather than approximating it (measured on
 # rdsmadrona at B = 25: 0.01100 against 0.01099). That identity is the sharpest
 # available check that the attribution is right, and test-replicate-weights.R
 # asserts it for both a categorical and a continuous outcome.
@@ -34,7 +34,7 @@
 # column -- a second outcome, a regression covariate -- the attributed
 # respondent shares the estimand and degree but not that column's value, so the
 # column transmits the variability of the WEIGHTS without the variability of
-# the VALUES, and intervals will run narrow. Use rds_bootstrap() when this
+# the VALUES, and intervals will run narrow. Use hcg_bootstrap() when this
 # package can compute the estimand; use replicate weights when it cannot.
 #
 # Two departures from RDS. It computes `ids <- which(g == gb[i] & d == db[i])`
@@ -55,12 +55,12 @@
 #'   columns describe the design the estimate was actually produced under.
 #' @param n_samples Number of replicate columns.
 #' @param hcg_params Named list of settings for the generating HCG fit; see
-#'   [rds_bootstrap()].
+#'   [hcg_bootstrap()].
 #' @param include_sample_weights If `TRUE` (default) the first column,
 #'   `weights`, holds the observed sample's weights -- what
 #'   `svrepdesign(weights = )` wants.
 #' @param refit_nodes Quadrature nodes for the per-replicate refits; same
-#'   contract as in [rds_bootstrap()].
+#'   contract as in [hcg_bootstrap()].
 #' @param parallel Fork the replicates across processes.
 #' @param ncores Number of processes when `parallel = TRUE`.
 #' @param ... Passed to [hcg_replicates()].
@@ -77,7 +77,7 @@
 #' on the estimand's value as well as degree, so a replicate unit is always
 #' placed on an original respondent holding the same value, and the weighted
 #' proportion or mean computed from a column is identically that replicate's
-#' own estimate. `svrepdesign()` therefore reproduces [rds_bootstrap()]'s
+#' own estimate. `svrepdesign()` therefore reproduces [hcg_bootstrap()]'s
 #' standard error rather than approximating it -- for a continuous outcome as
 #' well as a categorical one.
 #'
@@ -85,7 +85,7 @@
 #' regression covariate, is not what the attribution matched on: the chosen
 #' respondent shares the estimand and degree but not that column's value. The
 #' columns then carry the variability of the weights without the variability
-#' of the values. Use [rds_bootstrap()] when this package can compute the
+#' of the values. Use [hcg_bootstrap()] when this package can compute the
 #' estimand, and replicate weights when it cannot.
 #' @examples
 #' data(rdsmadrona)
@@ -104,7 +104,7 @@
 #'                            combined.weights = TRUE)
 #'   survey::svymean(~ factor(disease), d)
 #' }
-#' @seealso [rds_bootstrap()], [rds_pool_weights()]
+#' @seealso [hcg_bootstrap()], [rds_pool_weights()]
 #' @export
 rds_replicate_weights <- function(estimate, n_samples = 500,
                                   include_sample_weights = TRUE,

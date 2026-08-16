@@ -104,7 +104,7 @@
 }
 
 # Guard for functions carrying `...` for internal/testing options. A bare
-# `...` silently swallows a misspelling -- rds_bootstrap(n_sample = 100) would
+# `...` silently swallows a misspelling -- hcg_bootstrap(n_sample = 100) would
 # be ignored and the default n_samples used -- which is exactly the class of
 # silent failure this package is being reworked to remove.
 .check_dots <- function(dots, known, call_name) {

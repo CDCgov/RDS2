@@ -93,7 +93,7 @@ data, where HIV prevalence is 0.400 in every population:\tabular{llllll}{
 
 
 Read \emph{naive} against the degree ratio for differential activity, and \emph{deff}
-against \code{lambda2} for homophily. \code{deff} is from \code{\link[=rds_bootstrap]{rds_bootstrap()}} at
+against \code{lambda2} for homophily. \code{deff} is from \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} at
 \code{n_samples = 200}; \code{lambda2} from \code{\link[=rds_homophily]{rds_homophily()}}.
 Looking for homophily in the point estimates will find nothing, because
 there is nothing there to find.

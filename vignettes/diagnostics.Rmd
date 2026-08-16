@@ -13,8 +13,8 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7,
 set.seed(1)
 ```
 
-This vignette follows the order in which an analyst meets the problems: fix
-the degrees, fix the times, fix broken recruitment linkages -- and then,
+This vignette follows the order in which an analyst meets the problems:
+fix the degrees, fix the times, fix broken recruitment linkages, and then,
 with the data sound, ask what the design cost and whether the sample
 converged.
 
@@ -42,7 +42,7 @@ Set `impute_degree = FALSE` to make a missing degree an error instead.
 
 **Zero.** A degree of zero is not treated as missing, because it is not:
 someone who was recruited has at least one network member, so a recorded
-zero is a contradiction -- usually a network-size question that did not
+zero is a contradiction, usually a network-size question that did not
 count recruiters.
 
 ```{r, error = TRUE}
@@ -64,7 +64,7 @@ exaggerated at the top: answers like 400 or 2000 to "how many people do you
 know who..." are not measurements on the same scale as the rest of the
 sample. A wild degree collapses its own subject's weight toward zero and
 distorts the fitted degree distribution around everyone else's. The usual
-practice is a ceiling -- 100 is a common choice:
+practice is a ceiling; 100 is a common choice:
 
 ```{r}
 d_big <- d
@@ -77,15 +77,15 @@ rds_estimate(hiv, data = d_big, population_size = 5000)$fit$mean_degree
 
 Three wild values out of 500 moved both groups' fitted mean degrees; the
 cap largely undoes it. Where to put the ceiling is a judgment about the
-questionnaire, not a statistical constant -- look at the upper tail of your
-own degrees before choosing one.
+questionnaire rather than a statistical constant. Look at the upper tail
+of your own degrees before choosing one.
 
 # Fixing times
 
 The finite-population estimators read the sample as a sequence, so they
 need a `time`: numeric, `Date`, or `POSIXct`. A character or factor time is
-refused rather than coerced -- characters sort lexicographically ("10"
-before "2"), which would silently reorder the sample. Wave is never
+refused rather than coerced, because characters sort lexicographically
+("10" before "2"), which would silently reorder the sample. Wave is never
 substituted for a missing time.
 
 Two kinds of time trouble arise, and both are repairable from the tree.
@@ -114,8 +114,8 @@ c(imputed = attr(fixed, "n_imputed"), moved = attr(fixed, "n_repaired"))
 
 A recruitment linkage goes missing when coupon data is corrupted or a
 coupon number is mis-entered: the subject's `recruiter_id` no longer
-matches anyone, and by the seed convention -- a seed is a subject whose
-recruiter matches nobody -- they silently become a seed. The signature is a
+matches anyone, and by the seed convention (a seed is a subject whose
+recruiter matches nobody) they silently become a seed. The signature is a
 dataset with more seeds than the study actually ran.
 
 The diagnostic is to count the trees and compare against outside knowledge.
@@ -132,23 +132,23 @@ sort(table(seed = rds_seed_id(id, recruiter_id, data = d_cut)),
 
 The extra "seeds" are the severed subjects, each carrying whatever subtree
 hung below them. Real seed ids are known from the study records, so the
-spurious ones can be listed directly --
+spurious ones can be listed directly:
 
 ```{r}
 true_seeds <- unique(rds_seed_id(id, recruiter_id, data = d))
 setdiff(rds_seed_id(id, recruiter_id, data = d_cut), true_seeds)
 ```
 
--- and the repair is not statistical: take the list back to the study
-manager and the coupon logs and restore the linkages. Plotting the tree
+The repair is administrative rather than statistical: take the list back
+to the study manager and the coupon logs and restore the linkages. Plotting the tree
 (`rds_tree_plot()`) helps here too; severed subtrees show up as extra
 top-level chains.
 
-Two related points. `rds_validate_tree()` cannot catch this -- an unmatched
-`recruiter_id` *is* the seed convention -- so the seed count against study
+Two related points. `rds_validate_tree()` cannot catch this (an unmatched
+`recruiter_id` *is* the seed convention), so the seed count against study
 records is the only check. And if you know a linkage is lost, do not
 record the recruiter as `NA`: the package refuses `NA` recruiters
-precisely because a missing linkage is an absence of information, not a
+because a missing linkage is an absence of information rather than a
 statement that the subject was a seed.
 
 # How recruitment actually went
@@ -167,8 +167,8 @@ far the sample can travel from its seeds, and it is the same story the
 convergence plot tells later in estimator terms.
 
 The x-axis on the first three panels is the recruitment **wave**, not a
-count of recruits -- worth saying because the third panel invites the
-misreading. Its *height* is recruits per subject, and it cannot exceed the
+count of recruits, which is worth saying because the third panel invites
+the misreading. Its *height* is recruits per subject, and it cannot exceed the
 study's coupon limit.
 
 The fourth panel is the seeds, largest chain first. A study whose mass sits
@@ -182,10 +182,10 @@ For the same structure subject by subject rather than in aggregate, use
 # What the design costs
 
 With the data sound, the next question is what the recruitment design did
-to the sample. Two forces act on it. **Differential activity** --
-groups differing in network size -- biases the unweighted mean, and the
-weights undo it. **Homophily** -- recruiting people like yourself -- costs
-precision, and nothing undoes it.
+to the sample. Two forces act on it. **Differential activity**, groups
+differing in network size, biases the unweighted mean; the weights correct
+for it. **Homophily**, recruiting people like yourself, costs precision,
+and the cost surfaces in the design effect below.
 
 Both diagnostics work for any number of groups. The cascade state has
 five:
@@ -196,18 +196,18 @@ rds_homophily(cascade, data = d)
 ```
 
 With more than two groups `lambda2` is no longer the assortativity: it is
-the subdominant eigenvalue of the mixing table -- the slowest-mixing
-direction through the group structure -- and the `deff >=` floor is
+the subdominant eigenvalue of the mixing table (the slowest-mixing
+direction through the group structure), and the `deff >=` floor is
 computed from it.
 
 The `deff >=` line above is a floor: it counts only the autocorrelation
-along chains, and it is available without replicates -- before the study
-runs, even, if a mixing table can be guessed at. The full design effect,
+along chains, and it is available without replicates, even before the
+study runs if a mixing table can be guessed at. The full design effect,
 and the one to report, comes from the bootstrap:
 
 ```{r}
 est <- rds_estimate(hiv, data = d, population_size = 5000)
-rds_bootstrap(est, n_samples = 150)$deff
+hcg_bootstrap(est, n_samples = 150)$deff
 ```
 
 # Did the sample converge?
@@ -238,15 +238,15 @@ rds_bottleneck_plot(hiv, data = d, population_size = 5000)
 
 Chains that converge to about the same value are evidence the sample mixed
 across whatever structure the population has. Chains that plateau apart
-mean each is stuck in its own region of the network -- a bottleneck -- and
+mean each is stuck in its own region of the network (a bottleneck), and
 no reweighting can recover what the sample never crossed. Chains shorter
 than `min_chain` (default 25) are dropped from the plot; a sweep over a
 handful of subjects is noise.
 
 ## Where next
 
-- **`vignette("getting-started")`** -- the full walkthrough on one dataset.
-- **`vignette("estimators")`** -- HCG, successive sampling, Volz-Heckathorn,
+- **`vignette("getting-started")`**: the full walkthrough on one dataset.
+- **`vignette("estimators")`**: HCG, successive sampling, Volz-Heckathorn,
   and the bootstrap in detail.
-- **`vignette("aggregation")`** -- a country estimate from several sites,
+- **`vignette("aggregation")`**: a country estimate from several sites,
   replicate weights, and survey-package regression.

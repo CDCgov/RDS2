@@ -18,8 +18,8 @@ are aggregation problems: the first across sites, the second across
 variables.
 
 This vignette uses three simulated studies in three regions of one country.
-They are built so that the aggregation decisions actually bite -- population
-size and HIV prevalence run in **opposite** directions:
+They are built so that the aggregation decisions actually bite, with
+population size and HIV prevalence running in **opposite** directions:
 
 ```{r}
 library(RDS2)
@@ -49,9 +49,9 @@ and almost everything below follows from that gap.
 Bootstrap each site on its own, then pool:
 
 ```{r}
-boot_west  <- rds_bootstrap(hiv_west,  n_samples = 200)
-boot_north <- rds_bootstrap(hiv_north, n_samples = 200)
-boot_east  <- rds_bootstrap(hiv_east,  n_samples = 200)
+boot_west  <- hcg_bootstrap(hiv_west,  n_samples = 200)
+boot_north <- hcg_bootstrap(hiv_north, n_samples = 200)
+boot_east  <- hcg_bootstrap(hiv_east,  n_samples = 200)
 
 country <- rds_pool(west = boot_west, north = boot_north, east = boot_east)
 country
@@ -59,7 +59,7 @@ country
 
 The sites are disjoint strata of the country, so the pooled point estimate
 is the population-weighted average of the site estimates, and the interval
-comes from pooling their bootstrap replicates -- the sites are independent,
+comes from pooling their bootstrap replicates; the sites are independent,
 so replicate draws combine directly. The true country prevalence is 0.1391.
 
 Per-site detail stays on the object:
@@ -68,20 +68,20 @@ Per-site detail stays on the object:
 country$sites
 ```
 
-`share` is the weight each site carries. Note that east contributes 8.6% of
-the estimate despite having the highest prevalence and the largest sampling
-fraction -- correctly, because a country prevalence is about people, and
-east has few of them.
+`share` is the weight each site carries. Note that east contributes 8.6%
+of the estimate despite having the highest prevalence and the largest
+sampling fraction. That is as it should be, because a country prevalence
+is about people, and east has few of them.
 
 The population sizes default to the ones the estimates were fitted with.
-When the sites were estimated with the small-fraction estimators -- which
-never use an `N` -- the estimates carry no population size, but pooling
+When the sites were estimated with the small-fraction estimators (which
+never use an `N`) the estimates carry no population size, but pooling
 still needs one. Supply them directly:
 
 ```{r}
-sf_west  <- rds_bootstrap(rds_estimate(hiv, data = rdswest),  n_samples = 200)
-sf_north <- rds_bootstrap(rds_estimate(hiv, data = rdsnorth), n_samples = 200)
-sf_east  <- rds_bootstrap(rds_estimate(hiv, data = rdseast),  n_samples = 200)
+sf_west  <- hcg_bootstrap(rds_estimate(hiv, data = rdswest),  n_samples = 200)
+sf_north <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth), n_samples = 200)
+sf_east  <- hcg_bootstrap(rds_estimate(hiv, data = rdseast),  n_samples = 200)
 
 rds_pool(west = sf_west, north = sf_north, east = sf_east,
          population_size = c(west = 12000, north = 4000, east = 1500))
@@ -89,8 +89,8 @@ rds_pool(west = sf_west, north = sf_north, east = sf_east,
 
 Note that even when the estimate is fitted with a population size, you may wish
 to provide a different one for pooling. The population size for RDS estimation
-is the population in the catchment area of the study. the population size for
-pooling is the population in the area you want that study to represent (assuming
+is the population in the catchment area of the study. The population size
+for pooling is the population in the area you want that study to represent (assuming
 that they are similar to those in the catchment area). So an analyst might
 perform an RDS in a city with 4,000 eligible population members, but use the
 county population size when pooling (e.g. 20,000).
@@ -103,8 +103,8 @@ living with HIV is a statement about the HIV-positive, and a site's
 contribution to the country figure is its **HIV-positive** population.
 
 This is also where the difference between missing data and subsetting stops
-being cosmetic. `diagnosed` is `NA` for every HIV-negative subject -- not
-because they refused, but because the question does not apply. You can
+being cosmetic. `diagnosed` is `NA` for every HIV-negative subject because the question
+does not apply to them. You can
 estimate it either by leaving those `NA`s alone:
 
 ```{r}
@@ -171,12 +171,12 @@ epidemic is concentrated. West's 94% diagnosis rate covers about 960
 people, east's 63% covers about 645, and the country figure has to weight
 them that way round.
 
-The rule: **if the estimand is conditional, say so with `subset`, even when
-the `NA` pattern would give the same point estimate.** The proportion does
-not care; the pooling weight does.
+The rule: **if the estimand is conditional, say so with `subset`, even
+when the `NA` pattern would give the same point estimate.** The point
+estimate is unaffected, and the pooling weight is what changes.
 
-One requirement either way -- categorical outcomes must share their levels
-across sites. A level missing from one site is read as prevalence zero
+One requirement applies either way: categorical outcomes must share their
+levels across sites. A level missing from one site is read as prevalence zero
 there, which is right only if it genuinely is, and not if the question was
 simply never asked.
 
@@ -216,9 +216,9 @@ des <- svrepdesign(data = country_data, weights = stacked$weights,
 svymean(~ hiv, des)
 ```
 
-The same country estimate as `rds_pool()`, by a different route -- and the
-route matters, because `svymean` is now the least of what the design object
-can do.
+The same country estimate as `rds_pool()`, by a different route. The route
+matters, because `svymean` is now the least of what the design object can
+do.
 
 # A country-wide regression
 
@@ -254,21 +254,21 @@ design; here the age-degree gradient is similar enough across the three
 sites that the correction largely cancels. Where it does not cancel, both
 the estimate and its interval move.
 
-Everything else in **survey** works the same way -- totals, ratios,
-subgroup estimates through `svyby()`, other regressions -- with every
-variance accounting for both the RDS design within sites and the
-stratification across them.
+Everything else in **survey** works the same way (totals, ratios, subgroup
+estimates through `svyby()`, other regressions), with every variance
+accounting for both the RDS design within sites and the stratification
+across them.
 
 Two more requirements. Sites must supply the same number of replicate
 columns; the shortest is not padded, because reusing columns would
 correlate what is meant to be independent. And replicate weights are exact
 for the estimand they were built from and approximate for everything else,
-so for a headline number prefer `rds_bootstrap()` on the estimate itself.
+so for a headline number prefer `hcg_bootstrap()` on the estimate itself.
 
 ## Where next
 
-- **`vignette("getting-started")`** -- the full walkthrough on one dataset.
-- **`vignette("estimators")`** -- HCG, successive sampling, Volz-Heckathorn,
+- **`vignette("getting-started")`**: the full walkthrough on one dataset.
+- **`vignette("estimators")`**: HCG, successive sampling, Volz-Heckathorn,
   and the bootstrap in detail.
-- **`vignette("diagnostics")`** -- cleaning the data and diagnosing the
+- **`vignette("diagnostics")`**: cleaning the data and diagnosing the
   sample.

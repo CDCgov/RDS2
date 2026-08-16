@@ -1,6 +1,6 @@
 # Guard against `$` partial matching answering a presence check.
 #
-# The bootstrap fields of an rds_estimate are absent until rds_bootstrap()
+# The bootstrap fields of an rds_estimate are absent until hcg_bootstrap()
 # runs, and several methods branch on whether they are there. See
 # setup-strict-matching.R for the incident that motivated this file.
 
@@ -77,7 +77,7 @@ test_that("after a real bootstrap the same surface reports it", {
   # path everywhere would fail here.
   est <- make_est("hcg")
   set.seed(2)
-  est <- rds_bootstrap(est, n_samples = 12)
+  est <- hcg_bootstrap(est, n_samples = 12)
   expect_false(is.null(est[["se"]]))
   out <- paste(capture.output(print(est)), collapse = "\n")
   expect_true(grepl("bootstrap replicates", out))

@@ -19,12 +19,12 @@ lb_est <- function(n = 300L, n_seed = 14L, seed = 9L, copy = 0.5,
                transition_combine_rare_groups = FALSE)
 }
 
-test_that("T-LB13 every field rds_bootstrap writes exists, same type and shape", {
+test_that("T-LB13 every field hcg_bootstrap writes exists, same type and shape", {
   est <- lb_est()
-  set.seed(2); a <- rds_bootstrap(est, n_samples = 30)
+  set.seed(2); a <- hcg_bootstrap(est, n_samples = 30)
   set.seed(2); b <- lb_bootstrap(est, n_samples = 30)
 
-  # No field rds_bootstrap produces may be missing. This is the assertion
+  # No field hcg_bootstrap produces may be missing. This is the assertion
   # that caught lb_replicates dropping the engine's retries and
   # reconstruction_fallbacks attributes.
   expect_equal(setdiff(names(a), names(b)), character(0))
@@ -53,16 +53,16 @@ test_that("T-LB13 the S3 methods work with no new registrations", {
   expect_s3_class(as.data.frame(b), "data.frame")
 
   # No method was registered FOR lb: the class vector is unchanged.
-  set.seed(3); a <- rds_bootstrap(est, n_samples = 30)
+  set.seed(3); a <- hcg_bootstrap(est, n_samples = 30)
   expect_identical(class(a), class(b))
 })
 
 test_that("T-LB13 the $lb diagnostics are not printed", {
   # The no-diagnostics ruling. print/summary output must have the same SHAPE
-  # as the rds_bootstrap path -- the numbers differ, since the SEs differ, so
+  # as the hcg_bootstrap path -- the numbers differ, since the SEs differ, so
   # the comparison is on structure and on the absence of any extra line.
   est <- lb_est()
-  set.seed(4); a <- rds_bootstrap(est, n_samples = 30)
+  set.seed(4); a <- hcg_bootstrap(est, n_samples = 30)
   set.seed(4); b <- lb_bootstrap(est, n_samples = 30)
 
   pa <- capture.output(print(a))
@@ -109,13 +109,13 @@ zero_in_column <- function() {
              outcome = oc, time = seq_len(n), stringsAsFactors = FALSE)
 }
 
-test_that("A-LB5 lb_bootstrap refuses exactly what rds_bootstrap refuses", {
+test_that("A-LB5 lb_bootstrap refuses exactly what hcg_bootstrap refuses", {
   d <- zero_in_column()
   est <- suppressWarnings(rds_estimate(
     outcome, id, recruiter_id, degree, time, data = d, method = "hcg",
     population_size = 1800, transition_combine_rare_groups = FALSE))
 
-  ea <- tryCatch(rds_bootstrap(est, n_samples = 5), error = function(e) e)
+  ea <- tryCatch(hcg_bootstrap(est, n_samples = 5), error = function(e) e)
   eb <- tryCatch(lb_bootstrap(est, n_samples = 5), error = function(e) e)
 
   # PRECONDITION: this fit really is refused by the standard bootstrap --
@@ -139,7 +139,7 @@ test_that("A-LB5 allow_unidentified overrides both identically", {
     population_size = 1800, transition_combine_rare_groups = FALSE))
 
   set.seed(6)
-  a <- tryCatch(rds_bootstrap(est, n_samples = 10, allow_unidentified = TRUE),
+  a <- tryCatch(hcg_bootstrap(est, n_samples = 10, allow_unidentified = TRUE),
                 error = function(e) e)
   set.seed(6)
   b <- tryCatch(lb_bootstrap(est, n_samples = 10, allow_unidentified = TRUE),
@@ -161,7 +161,7 @@ test_that("A-LB5 the internal coloured-world bypass does not leak", {
                "not identified")
 })
 
-test_that("lb_bootstrap validates its inputs like rds_bootstrap", {
+test_that("lb_bootstrap validates its inputs like hcg_bootstrap", {
   est <- lb_est()
   expect_error(lb_bootstrap(est, n_samples = 1), "at least 2")
   expect_error(lb_bootstrap(est, n_samples = NA), "at least 2")
@@ -172,7 +172,7 @@ test_that("an inert layer gives the standard bootstrap's replicates", {
   # copy = 0 leaves no lag-2 excess, so the layer nests and the two drivers
   # draw the same replicate world at a matched seed.
   est <- lb_est(copy = 0)
-  set.seed(8); a <- rds_bootstrap(est, n_samples = 25)
+  set.seed(8); a <- hcg_bootstrap(est, n_samples = 25)
   set.seed(8); b <- lb_bootstrap(est, n_samples = 25)
   skip_if_not(isTRUE(b$lb$all_zero), "layer was live; nesting not exercised")
   expect_equal(b$se, a$se)

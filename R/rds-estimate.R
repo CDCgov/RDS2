@@ -49,7 +49,7 @@
 #'   per subject, a positive weight at every seed and `NA` elsewhere.
 #'   Supplying them asserts the seeds are a probability sample from the
 #'   target population, so their randomness is carried into the estimate and
-#'   propagated by [rds_bootstrap()]. Resolved against `data` like the other
+#'   propagated by [hcg_bootstrap()]. Resolved against `data` like the other
 #'   columns. Available under both methods: the successive-sampling family
 #'   absorbs the seed design through the same joint solver, at a
 #'   non-degenerate seed channel.
@@ -67,7 +67,7 @@
 #'
 #'   `"convenience"` and `"fixed"` produce the same estimate -- neither
 #'   generates weights, so neither enters the estimator. They differ in what
-#'   [rds_bootstrap()] does: `"convenience"` resamples the observed seeds with
+#'   [hcg_bootstrap()] does: `"convenience"` resamples the observed seeds with
 #'   replacement, propagating the uncertainty about which seeds entered the
 #'   study, while `"fixed"` conditions on them.
 #'
@@ -164,7 +164,7 @@
 #' **`method = "ss"` never sorts.** The successive-sampling estimator reads
 #' per-degree tallies, not a sequence, so it needs no `time` and reports no
 #' recruitment order. The tree is still validated -- and used by
-#' [rds_bootstrap()], which generates replicates from an HCG fitted to this
+#' [hcg_bootstrap()], which generates replicates from an HCG fitted to this
 #' outcome, the SS estimator having no recruitment model of its own.
 #'
 #' **Row order.** The estimator requires recruitment order internally; this
@@ -448,7 +448,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
 #
 # rds_estimate() above is a resolution shell and nothing else. The split
 # exists because there are TWO callers: the user, through the shell; and
-# rds_bootstrap(), which must recompute this estimator on each replicate. A
+# hcg_bootstrap(), which must recompute this estimator on each replicate. A
 # bootstrap that reimplemented the estimator would be measuring the spread of
 # a different quantity from the one reported, and the divergence would be
 # invisible -- both numbers look plausible. Routing both through one function
@@ -617,7 +617,7 @@ rds_estimate <- function(outcome, id, recruiter_id, degree, time = NULL,
     fit = fit, order = prep$order,
     # Everything needed to recompute THIS estimator on a bootstrap replicate.
     # Carried on the object rather than left for the user to reassemble as a
-    # closure, so rds_bootstrap(est) needs no configuration and cannot be
+    # closure, so hcg_bootstrap(est) needs no configuration and cannot be
     # given a `fun` that silently computes something else.
     recipe = list(
       estimator = "hcg",

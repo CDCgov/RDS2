@@ -1,7 +1,7 @@
 # Surface `$` partial matching during the test run.
 #
 # WHY THIS IS ON. An rds_estimate is a list whose bootstrap fields (`se`,
-# `ci`, `deff`, `n_samples`, `replicates`) are ABSENT until rds_bootstrap()
+# `ci`, `deff`, `n_samples`, `replicates`) are ABSENT until hcg_bootstrap()
 # runs, and the print/summary/confint methods decide whether a bootstrap
 # happened by asking whether the field is there. `$` partial-matches, so any
 # new field whose name merely STARTS with an absent field's name silently

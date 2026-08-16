@@ -197,7 +197,7 @@ test_that("the subset line survives bootstrapping and summary", {
   e <- rds_estimate(suppressed, data = d, population_size = N,
                     subset = on_art == "Yes")
   set.seed(1)
-  b <- rds_bootstrap(e, n_samples = 10)
+  b <- hcg_bootstrap(e, n_samples = 10)
   expect_match(paste(capture.output(print(b)), collapse = "\n"),
                "subset = ")
   expect_match(paste(capture.output(print(summary(b))), collapse = "\n"),

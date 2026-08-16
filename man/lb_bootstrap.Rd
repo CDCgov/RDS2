@@ -25,18 +25,18 @@ lb_bootstrap(
 \item{ncores}{Number of processes when \code{parallel = TRUE}.}
 
 \item{hcg_params}{Named list of settings for the generating HCG fit; as
-\code{\link[=rds_bootstrap]{rds_bootstrap()}}, only has an effect where that fit is constructed.}
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, only has an effect where that fit is constructed.}
 
 \item{refit_nodes}{Quadrature nodes for the replicate refits.}
 
 \item{allow_unidentified}{Override the identification refusals, exactly as
-in \code{\link[=rds_bootstrap]{rds_bootstrap()}}.}
+in \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.}
 
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}.}
 }
 \value{
 The estimate object with \verb{$se}, \verb{$ci}, \verb{$deff}, \verb{$n_samples} and
-\verb{$replicates} added, exactly as \code{\link[=rds_bootstrap]{rds_bootstrap()}} returns them, plus
+\verb{$replicates} added, exactly as \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} returns them, plus
 \verb{$lb}: the fitted latent layer, a list of \code{a} (per-group amplitudes), \code{r}
 (the shared home persistence), \code{capped}, \code{all_zero} and \code{moments}.
 
@@ -54,18 +54,18 @@ correlations; the fitted one-step mixing is reproduced exactly, so the
 correction acts only at longer lags.
 }
 \details{
-\strong{When it reduces to \code{\link[=rds_bootstrap]{rds_bootstrap()}}.} Where the sample shows no lag-2
+\strong{When it reduces to \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.} Where the sample shows no lag-2
 correlation beyond what the fitted chain already implies, the latent layer
 is inert (\verb{$lb$all_zero}) and the replicate world is the standard one.
 A group with no excess of its own gets amplitude zero regardless of the
 others.
 
-\strong{Refusals match \code{\link[=rds_bootstrap]{rds_bootstrap()}} exactly.} A fit whose groups are not
+\strong{Refusals match \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} exactly.} A fit whose groups are not
 identified by the recruitment structure is refused here on the same
 conditions, with the same \code{allow_unidentified} override. The latent layer
 adds tail structure, never identification.
 }
 \seealso{
-\code{\link[=rds_bootstrap]{rds_bootstrap()}} for the standard bootstrap, \code{\link[=lb_replicates]{lb_replicates()}}
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}} for the standard bootstrap, \code{\link[=lb_replicates]{lb_replicates()}}
 for the generator layer.
 }

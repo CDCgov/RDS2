@@ -60,7 +60,7 @@ them in that order.
 ### Volz–Heckathorn: degrees only
 
 RDS reaches people through their network ties, so the chance of being
-reached grows with network size (AKA degree). Treating the sample as drawn with
+reached grows with network size (the degree). Treating the sample as drawn with
 probability proportional to degree, the correction is to weight each subject
 by `1/degree` and take the weighted (Hájek) mean. The weights are available
 directly as `vh_weights()`.
@@ -101,7 +101,7 @@ estimate <- rds_estimate(hiv, data=d, method="ss", population_size=N)
 identical(weights(estimate), weights(fit))
 ```
 
-And the VH limit can be checked directly — at an effectively infinite
+The VH limit can be checked directly. At an effectively infinite
 population the fitted weights collapse to `1/degree`:
 
 ```{r}
@@ -135,13 +135,13 @@ deterministic function of the data and that non-convergence is detectable.
 ## The homophily configuration graph (HCG) family
 
 Successive sampling reads only the degrees. It never uses *who recruited
-whom* — and that is where homophily shows up. When recruitment clusters by
+whom*, which is where homophily shows up. When recruitment clusters by
 group and the groups differ in degree, a degree-only correction misses part
 of the design. The HCG model uses the tree.
 
 This allows the HCG model to be robust in places the SS estimator cannot
-be. In particular, when the underlying social network exhibits homophily, the 
-tenancy for similar people to be more likely to be connected to each other,
+be. In particular, when the underlying social network exhibits homophily,
+the tendency of similar people to be connected to each other,
 the traits of the seeds propagate to future waves. As a result of this,
 the SS estimator is sensitive to any biases in the seeds. Many waves
 of recruitment may be necessary to "wash out" the seed bias and reach an
@@ -166,8 +166,8 @@ recruiter in group `j` recruits into group `k`.
 ### Reversibility
 
 `theta` is not free. In an undirected network, an edge between groups `j`
-and `k` is seen from both ends, so the population's edge flow between groups
-— `F[j, k]`, the number of `j`-to-`k` edge ends — is symmetric. HCG fits
+and `k` is seen from both ends, so the population's edge flow between
+groups (`F[j, k]`, the number of `j`-to-`k` edge ends) is symmetric. HCG fits
 `theta` as the transition matrix of such a flow, `theta = F / rowSums(F)`,
 by maximum likelihood over symmetric flows rather than over unconstrained
 transition matrices.
@@ -196,9 +196,9 @@ max(abs(y / sum(y) - f$y_hat))                   # prevalence falls out
 With no `population_size`, the model separates: the reversible flow is
 fitted from the observed transition counts at fixed mean degrees, and each
 group's mean degree is the harmonic mean over its recruits. This is not
-quite closed form — the reversible-flow maximum likelihood is itself solved
-by fixed-point iteration — but it is a single solve, with no population
-size and no alternation with a degree model.
+quite closed form, since the reversible-flow maximum likelihood is itself
+solved by fixed-point iteration, but it is a single solve, with no
+population size and no alternation with a degree model.
 
 With two groups, this limit is the Salganik–Heckathorn estimator: cross-group
 recruitment proportions weighted by harmonic mean degrees. That can be
@@ -232,7 +232,7 @@ formula.
 At a real sampling fraction, recruitment depletes each group's edge ends as
 the chain walks, and the likelihood accounts for it: the probability of each
 observed recruitment depends on how much of each group's connectivity has
-already been consumed. `hcg_exact()` alternates two blocks to convergence —
+already been consumed. `hcg_exact()` alternates two blocks to convergence:
 the reversible transition fit at the current mean degrees, and per-group
 degree fits at the current group sizes. The second block is
 `ss_fixed_point()` run within each group, so the successive-sampling
@@ -255,8 +255,8 @@ Both families share one preparation pipeline, so incomplete data means the
 same thing under either method.
 
 A subject with a missing outcome, or one held out by `subset =`, is not
-dropped -- dropping the row would orphan their recruits and truncate every
-chain through them. They stay in the tree as a member of a reserved
+dropped, because dropping the row would orphan their recruits and truncate
+every chain through them. They stay in the tree as a member of a reserved
 internal group, receive weight zero, and the reported estimate is
 renormalized over the observed groups. `subset =` is the same machinery,
 so restricting a denominator never breaks a recruitment chain:
@@ -271,8 +271,8 @@ The per-subject weights behind any estimate come back with `weights()`,
 aligned to the rows you passed in. Excluded subjects carry weight exactly
 zero, so nothing needs filtering before a weighted statistic, and the
 retained weights total the fitted size of the population the estimand
-conditions on -- here the estimated number of people on ART, not the whole
-5,000:
+conditions on. Here that is the estimated number of people on ART rather
+than the whole 5,000:
 
 ```{r}
 w <- weights(e_sup)
@@ -292,7 +292,7 @@ says so rather than returning `NULL`.)
 A continuous outcome is binned (by quantiles; `breaks`, default 2) to fit
 the recruitment model, but the estimate is not computed from the bins. The
 weights are calibrated so each bin carries its fitted population share, and
-the reported value is the weighted mean of the raw values -- there is no
+the reported value is the weighted mean of the raw values; there is no
 bin-midpoint approximation anywhere in the point estimate:
 
 ```{r}
@@ -309,17 +309,17 @@ Finally, a transition matrix estimated on a group with a handful of
 subjects is a large variance liability, so groups below
 `transition_rare_group_count_limit` (default 10) are pooled into one group
 *for the transition fit only*; every original group is still reported, and
-`transition_combine_rare_groups = FALSE` disables the pooling. Importantly,
-this pooling is only an internal simplification on how homophily is handled.
-These pooled groups are still free to have different outcome proportions.
+`transition_combine_rare_groups = FALSE` disables the pooling. The pooling
+affects only how the homophily structure is fitted; the pooled groups
+remain free to have different outcome proportions.
 
 ## Random, design-weighted seeds
 
 Both families normally *condition* on the seeds: they were chosen however
 they were chosen, so the estimator takes them as given rather than as draws
 from the population. Conditioning is not the same as ignoring them. A
-conditioned seed is a certainty unit — it was in the sample with
-probability one — so at a finite sampling fraction it represents exactly
+conditioned seed is a certainty unit, in the sample with probability one,
+so at a finite sampling fraction it represents exactly
 itself and carries weight one, while its degree still enters the population
 degree table and depletes the pool the recruits were drawn from. In the
 small-fraction limit, where one unit out of an unbounded population
@@ -334,15 +334,15 @@ indicator). Supplying it asserts the seeds are a probability sample from
 the target population, and replaces the certainty assumption with the
 design's own inclusion probabilities.
 
-Both cases are one construction. A subject can enter the sample through two
-routes — selected as a seed, or reached by recruitment — so
+Both cases are one construction. A subject can enter the sample through
+two routes, selection as a seed or arrival by recruitment, so
 
 `pi = pi_T + (1 - pi_T) * pi_R'`
 
 where `pi_T` is the seed channel and `pi_R'` is the recruitment channel
 evaluated on the pool *after the seeds are removed from it*: the recruits
 were drawn from what the seeds left behind, not from the whole population.
-Conditioning is the boundary case `pi_T` in `{0, 1}` of that same formula —
+Conditioning is the boundary case `pi_T` in `{0, 1}` of that same formula:
 one for the seeds, zero for everyone else.
 
 For the HCG family you can simply say how the seeds were drawn, and the
@@ -358,8 +358,8 @@ coef(rds_estimate(factor(disease), data = rdsmadrona, time = tt,
                   population_size = 1000, seed_design = "srs"))
 ```
 
-If the seeds' own inclusion probabilities are already known — from a clinic
-roster, or from a previous survey's weights — supply them instead with
+If the seeds' own inclusion probabilities are already known, from a clinic
+roster or from a previous survey's weights, supply them instead with
 `seed_weights` and they are used as given:
 
 ```{r}
@@ -373,8 +373,11 @@ coef(rds_estimate(factor(disease), data = rdsmadrona, time = tt,
 Equal weights are exactly what `"srs"` generates, so those two agree. Either
 way the seed groups become data, with their own factor in the transition
 likelihood; here it barely moves the unseeded estimate, as there are very
-few seeds. The default, `seed_design = "fixed"`, conditions on the seeds
-instead — and saying `"fixed"` while also supplying `seed_weights` is a
+few seeds. The default declaration, `seed_design = "convenience"`, asserts
+no design: estimation conditions on the seeds as given, and the bootstrap
+resamples the observed seed tuples so the variability of seed entry is
+still reflected. Declaring `"convenience"` (or the deprecated strictly
+conditional `"fixed"`) while also supplying `seed_weights` is a
 contradiction, so it is an error rather than a silent choice between them.
 
 The successive-sampling family takes the same two arguments, because it is
@@ -389,9 +392,9 @@ coef(rds_estimate(factor(disease), data = rdsmadrona, time = tt,
 ```
 
 Given a `population_size` this is `ss_fixed_point()` solving the combined
-inclusion and the degree table together — the weights determine the table,
-the table determines the weights — with the seeds depleted from the pool
-inside the loop. Omit `population_size` and you get the Volz–Heckathorn
+inclusion and the degree table together (the weights determine the table,
+and the table determines the weights), with the seeds depleted from the
+pool inside the loop. Omit `population_size` and you get the Volz–Heckathorn
 limit of that same system, where the cross term vanishes as second order.
 The limit is not a separate formula: with a seed channel present the mean
 degree is itself a fixed point, so the VH branch solves for it rather than
@@ -401,7 +404,7 @@ One subtlety only matters when the seeds are a large share of the sample.
 The seed channel is observed for the seeds but not for the recruits: a
 recruit was *not* selected as a seed, and what we need is the probability
 it could have been. That is imputed from the declared design, and
-`seed_design` names it — `"srs"` (the default assumption) spreads the seed
+`seed_design` names it: `"srs"` (the default assumption) spreads the seed
 channel flat, while `"ppd"` shapes it proportional to degree:
 
 ```{r}
@@ -421,16 +424,16 @@ the seeds were drawn proportional to degree.
 
 ## The bootstrap
 
-`rds_bootstrap()` attaches a standard error, an interval and a design effect
+`hcg_bootstrap()` attaches a standard error, an interval and a design effect
 to any `rds_estimate()`. The rows of an RDS sample are not exchangeable:
 the dependence along recruitment chains is where most of the variance comes
 from, and resampling rows would destroy it. Replicates are instead drawn
 from the fitted model, along the observed tree:
 
 1. **Take an HCG fit for this outcome.** An HCG estimate already carries
-   one. An SS estimate does not — successive sampling never models who
-   recruited whom — so one is fitted to its outcome and tree at the same
-   `N`.
+   one. An SS estimate does not, because successive sampling never models
+   who recruited whom, so one is fitted to its outcome and tree at the
+   same `N`.
 2. **Hold the observed tree fixed.** Same seeds (at their observed groups),
    same shape, same recruitment order. What varies is who sits at each
    node.
@@ -442,7 +445,7 @@ from the fitted model, along the observed tree:
    within fitted group and degree, rather than the model's internal
    recoding.
 4. **Refit the same estimator.** Each replicate is re-estimated with the
-   estimate's own recipe — same method, same regime, same options — so the
+   estimate's own recipe (same method, same regime, same options), so the
    spread measured is the spread of the quantity actually reported. The
    refits run a cheaper quadrature than the point fit (`refit_nodes`,
    default 64), which moves the standard error by well under `1e-6`.
@@ -453,8 +456,8 @@ from the fitted model, along the observed tree:
    with the finite-population correction when `N` is known.
 
 ```{r}
-hcg_boot <- rds_bootstrap(hcg_fp, n_samples = 150)
-ss_boot  <- rds_bootstrap(ss, n_samples = 150)
+hcg_boot <- hcg_bootstrap(hcg_fp, n_samples = 150)
+ss_boot  <- hcg_bootstrap(ss, n_samples = 150)
 
 rbind(hcg = c(estimate = hcg_boot$estimate[["Positive"]],
               se = hcg_boot$se[["Positive"]]),
@@ -467,11 +470,44 @@ Reproducibility requires only `set.seed()`. Each replicate draws from its
 own pre-assigned seed, so serial and parallel runs return identical
 replicates, and the session's random number generator is left untouched.
 
+### Dependence beyond one step: `lb_bootstrap()`
+
+The replicate walk above reproduces the fitted one-step mixing, so its
+replicates carry exactly the dependence a first-order chain can carry.
+Real recruitment sometimes correlates over longer ranges: chains linger in
+a latent pocket of the network, and outcomes at lag 2 and lag 3 along the
+tree stay more similar than any first-order chain allows. When that
+happens the standard bootstrap understates the standard error.
+
+`lb_bootstrap()` is a drop-in replacement for such samples. It fits a
+latent "home" layer to the tree's lag-2 and lag-3 pair correlations and
+draws replicates from the augmented model. The fitted one-step mixing is
+reproduced exactly, so the correction acts only at longer lags, and where
+the sample shows no excess correlation the latent layer is inert
+(`$lb$all_zero` reports this) and the replicate world is the standard one.
+
+```{r}
+lb_boot <- lb_bootstrap(hcg_fp, n_samples = 150)
+
+rbind(standard = hcg_boot$se, latent_bottleneck = lb_boot$se)
+lb_boot$lb$all_zero
+```
+
+The returned estimate carries the same `se`, `ci` and `deff` fields as
+`hcg_bootstrap()`, plus `$lb`, the fitted latent layer: per-group
+amplitudes `a`, the shared persistence `r`, and the tree moments they were
+fitted to. These are nuisance parameters of the replicate world, fitted by
+minimum distance to the observed pair correlations, and are reported as
+diagnostics; no standard errors are defined for them. An estimate whose
+groups are not identified by the recruitment structure is refused on the
+same conditions as `hcg_bootstrap()`, with the same `allow_unidentified`
+override.
+
 ## Where next
 
-- **`vignette("getting-started")`** — the full walkthrough on one dataset.
-- **`vignette("diagnostics")`** — is the sample trustworthy, and what the
+- **`vignette("getting-started")`**: the full walkthrough on one dataset.
+- **`vignette("diagnostics")`**: is the sample trustworthy, and what the
   package does with missing data, continuous outcomes, `subset`, and
   recruitment time.
-- **`vignette("aggregation")`** — a country estimate from several sites,
+- **`vignette("aggregation")`**: a country estimate from several sites,
   replicate weights, and survey-package regression.

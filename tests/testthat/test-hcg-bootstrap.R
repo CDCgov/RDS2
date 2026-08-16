@@ -1,4 +1,4 @@
-# The user-level bootstrap: rds_bootstrap() and its methods.
+# The user-level bootstrap: hcg_bootstrap() and its methods.
 #
 # The property that matters most here is not any single number but that the
 # bootstrap recomputes THE SAME estimator the point estimate used. A bootstrap
@@ -13,11 +13,11 @@ bs_est <- function(...) rds_estimate(factor(disease), data = rdsmadrona, time = 
 
 # One shared bootstrap; the individual tests are cheap, the fitting is not.
 set.seed(11)
-bs_e <- rds_bootstrap(bs_est(), n_samples = 30)
+bs_e <- hcg_bootstrap(bs_est(), n_samples = 30)
 
 # ---- shape -----------------------------------------------------------------
 
-test_that("rds_bootstrap returns the estimate with the interval attached", {
+test_that("hcg_bootstrap returns the estimate with the interval attached", {
   expect_s3_class(bs_e, "rds_estimate")
   expect_equal(bs_e$n_samples, 30L)
   expect_length(bs_e$se, length(bs_e$estimate))
@@ -103,7 +103,7 @@ test_that("at f = 0.5 the bootstrap se matches the SRSWOR se, not the SRSWR one"
 })
 
 test_that("deff rises as the sampling fraction falls", {
-  set.seed(12); small <- rds_bootstrap(
+  set.seed(12); small <- hcg_bootstrap(
     rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1e6),
     n_samples = 30)
   expect_gt(small$deff[["1"]], bs_e$deff[["1"]])
@@ -127,7 +127,7 @@ test_that("confint honours `level` and `parm`", {
 
 test_that("confint refuses before a bootstrap has been run", {
   expect_error(confint(bs_est()), "no standard error yet")
-  expect_error(confint(bs_est()), "rds_bootstrap")
+  expect_error(confint(bs_est()), "hcg_bootstrap")
 })
 
 test_that("summary reports deff and effective n", {
@@ -152,7 +152,7 @@ test_that("print on an un-bootstrapped estimate does not nag", {
   out <- paste(capture.output(print(bs_est())), collapse = " ")
   expect_true(grepl("Prevalence", out))
   expect_false(grepl("confidence interval", out))
-  expect_false(grepl("rds_bootstrap", out))
+  expect_false(grepl("hcg_bootstrap", out))
 })
 
 # ---- reproducibility (gap J) -----------------------------------------------
@@ -160,8 +160,8 @@ test_that("print on an un-bootstrapped estimate does not nag", {
 test_that("parallel and serial bootstraps agree bit-for-bit", {
   skip_on_os("windows")
   e <- bs_est()
-  set.seed(77); a <- rds_bootstrap(e, n_samples = 6)
-  set.seed(77); b <- rds_bootstrap(e, n_samples = 6, parallel = TRUE,
+  set.seed(77); a <- hcg_bootstrap(e, n_samples = 6)
+  set.seed(77); b <- hcg_bootstrap(e, n_samples = 6, parallel = TRUE,
                                    ncores = 2L)
   expect_identical(a$replicates, b$replicates)
   expect_identical(a$se, b$se)
@@ -169,8 +169,8 @@ test_that("parallel and serial bootstraps agree bit-for-bit", {
 
 test_that("a different seed gives different replicates", {
   e <- bs_est()
-  set.seed(77); a <- rds_bootstrap(e, n_samples = 6)
-  set.seed(78); b <- rds_bootstrap(e, n_samples = 6)
+  set.seed(77); a <- hcg_bootstrap(e, n_samples = 6)
+  set.seed(78); b <- hcg_bootstrap(e, n_samples = 6)
   expect_false(identical(a$replicates, b$replicates))
 })
 
@@ -183,9 +183,9 @@ test_that("there is no user-facing choice of generating model", {
   # getS3method(), not the bare name: the method is not exported, so the bare
   # name resolves only when the namespace happens to be attached.
   expect_false("generator" %in%
-                 names(formals(getS3method("rds_bootstrap", "rds_estimate"))))
+                 names(formals(getS3method("hcg_bootstrap", "rds_estimate"))))
   expect_false("generator" %in% names(formals(rds_replicate_weights)))
-  expect_error(rds_bootstrap(bs_est(), n_samples = 2, generator = bs_est()$fit),
+  expect_error(hcg_bootstrap(bs_est(), n_samples = 2, generator = bs_est()$fit),
                "unrecognized argument")
 })
 
@@ -227,23 +227,23 @@ test_that("hcg_params rejects unknown or unnamed entries", {
 
 # ---- input validation ------------------------------------------------------
 
-test_that("rds_bootstrap on a fit redirects to the right two functions", {
+test_that("hcg_bootstrap on a fit redirects to the right two functions", {
   f <- bs_est()$fit
-  expect_error(rds_bootstrap(f, n_samples = 2), "takes an ESTIMATE")
-  expect_error(rds_bootstrap(f, n_samples = 2), "hcg_replicates")
+  expect_error(hcg_bootstrap(f, n_samples = 2), "takes an ESTIMATE")
+  expect_error(hcg_bootstrap(f, n_samples = 2), "hcg_replicates")
 })
 
-test_that("rds_bootstrap on an unrelated object errors informatively", {
-  expect_error(rds_bootstrap(data.frame(x = 1), n_samples = 2),
+test_that("hcg_bootstrap on an unrelated object errors informatively", {
+  expect_error(hcg_bootstrap(data.frame(x = 1), n_samples = 2),
                "no method")
 })
 
 test_that("n_samples below 2 is refused", {
-  expect_error(rds_bootstrap(bs_est(), n_samples = 1), "at least 2")
+  expect_error(hcg_bootstrap(bs_est(), n_samples = 1), "at least 2")
 })
 
 test_that("misspelled pass-through options are still caught", {
-  expect_error(rds_bootstrap(bs_est(), n_samples = 2, engin = "r"),
+  expect_error(hcg_bootstrap(bs_est(), n_samples = 2, engin = "r"),
                "unrecognized argument")
 })
 
@@ -251,7 +251,7 @@ test_that("misspelled pass-through options are still caught", {
 
 test_that("a continuous outcome bootstraps to a scalar interval", {
   e <- rds_estimate(todiseased, data = rdsmadrona, time = seq_len(nrow(rdsmadrona)), population_size = 1000)
-  set.seed(31); e <- rds_bootstrap(e, n_samples = 20)
+  set.seed(31); e <- hcg_bootstrap(e, n_samples = 20)
   expect_equal(dim(e$replicates), c(20L, 1L))
   expect_length(e$se, 1L)
   expect_equal(rownames(e$ci), "mean")
@@ -268,7 +268,7 @@ test_that("excluded subjects stay excluded when the estimator is recomputed", {
   d$disease[sample.int(nrow(d), 50)] <- NA
   e <- rds_estimate(factor(disease), data = d, time = seq_len(nrow(d)), population_size = 1000)
   expect_equal(e$n_excluded, 50L)
-  set.seed(42); e <- rds_bootstrap(e, n_samples = 10)
+  set.seed(42); e <- hcg_bootstrap(e, n_samples = 10)
   # The reserved level must never reach the reported estimate, in the point
   # estimate or in any replicate.
   expect_false(RDS2:::.rds_excluded %in% colnames(e$replicates))
@@ -279,7 +279,7 @@ test_that("subset exclusions survive into the replicates too", {
   e <- rds_estimate(factor(disease), data = rdsmadrona, time = seq_len(nrow(rdsmadrona)),
                     population_size = 1000, subset = rdsmadrona$degree > 2)
   expect_gt(e$n_excluded, 0)
-  set.seed(43); e <- rds_bootstrap(e, n_samples = 10)
+  set.seed(43); e <- hcg_bootstrap(e, n_samples = 10)
   expect_false(RDS2:::.rds_excluded %in% colnames(e$replicates))
   expect_equal(unname(rowSums(e$replicates)), rep(1, 10), tolerance = 1e-8)
 })
@@ -526,19 +526,19 @@ test_that("refit_nodes is refused where there is no quadrature", {
   d <- rdscascade1000
   # Small-fraction closed form: no block B.
   sf <- suppressWarnings(rds_estimate(hiv, data = d))
-  expect_error(rds_bootstrap(sf, n_samples = 5, refit_nodes = 64),
+  expect_error(hcg_bootstrap(sf, n_samples = 5, refit_nodes = 64),
                "no quadrature")
   # Volz-Heckathorn: weights are 1/degree.
   vh <- suppressWarnings(rds_estimate(hiv, data = d, method = "ss"))
-  expect_error(rds_bootstrap(vh, n_samples = 5, refit_nodes = 64),
+  expect_error(hcg_bootstrap(vh, n_samples = 5, refit_nodes = 64),
                "nothing to integrate")
 })
 
-test_that("rds_bootstrap(refit_nodes = 64) reproduces the default exactly", {
+test_that("hcg_bootstrap(refit_nodes = 64) reproduces the default exactly", {
   d <- rdscascade1000
   est <- suppressWarnings(rds_estimate(hiv, data = d, population_size = 1000))
-  set.seed(31); a <- suppressWarnings(rds_bootstrap(est, n_samples = 20))
-  set.seed(31); b <- suppressWarnings(rds_bootstrap(est, n_samples = 20,
+  set.seed(31); a <- suppressWarnings(hcg_bootstrap(est, n_samples = 20))
+  set.seed(31); b <- suppressWarnings(hcg_bootstrap(est, n_samples = 20,
                                                     refit_nodes = 64))
   expect_identical(a$replicates, b$replicates)
 })
@@ -550,7 +550,7 @@ test_that("dropping refit weights leaves a continuous bootstrap se intact", {
   d <- rdscascade1000
   est <- suppressWarnings(rds_estimate(age, data = d, population_size = 1000))
   set.seed(9)
-  bs <- suppressWarnings(rds_bootstrap(est, n_samples = 30))
+  bs <- suppressWarnings(hcg_bootstrap(est, n_samples = 30))
   expect_true(is.finite(bs$se) && bs$se > 0)
   expect_equal(nrow(bs$replicates), 30)
 })
@@ -641,7 +641,7 @@ test_that("a seeded ss estimate bootstraps end to end", {
   # sb_d's seeds split 4/4, under the tilted resample's 5-per-group floor:
   # this run doubles as the recorded-fallback path, end to end.
   expect_message(
-    bs <- suppressWarnings(rds_bootstrap(est_seeded, n_samples = 20)),
+    bs <- suppressWarnings(hcg_bootstrap(est_seeded, n_samples = 20)),
     "falling back")
   expect_identical(bs$seed_redraw, "srs")
   expect_match(bs$seed_redraw_reason, "at least 5")

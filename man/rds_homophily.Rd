@@ -87,7 +87,7 @@ ignores unequal weighting, seed placement and tree structure -- each of which
 adds variance.
 
 It needs no replicates, so unlike a bootstrap design effect it is available
-while planning a sample. \code{\link[=rds_bootstrap]{rds_bootstrap()}} gives the authoritative number
+while planning a sample. \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} gives the authoritative number
 once there is a sample to resample.
 
 \strong{Which method.} \code{"observed"} describes \emph{this sample's chain}: it is

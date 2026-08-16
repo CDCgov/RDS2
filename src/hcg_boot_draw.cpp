@@ -5,8 +5,9 @@
 // driven by R's RNG (set.seed reproduces results), but it does NOT
 // replicate the R engine's draw-for-draw stream: draws are plain
 // cumulative-weight walks and binary searches over precomputed pool
-// cumsums instead of sample.int's sorted-probability algorithm. Use
-// engine="r" when bit-identity with RDS::HCG.bootstrap is required.
+// cumsums instead of sample.int's sorted-probability algorithm. The R
+// engine (engine="r") is the reference implementation this one is
+// cross-checked against.
 //
 // Rows must be in recruitment order (every recruiter precedes its
 // recruits); recruiter_index is 1-based with 0 marking seeds. Returns
@@ -50,7 +51,6 @@ static inline double draw_pool(const Rcpp::NumericVector& pool_value,
 
 // [[Rcpp::export]]
 SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta,
-                       const Rcpp::NumericVector& y_hat,
                        const Rcpp::NumericVector& edge_ends,
                        const Rcpp::NumericVector& table_value,
                        const Rcpp::NumericVector& table_count,
@@ -61,34 +61,20 @@ SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta,
                        const Rcpp::IntegerVector& recruiter_index,
                        const Rcpp::IntegerVector& seed_fixed_group,
                        const Rcpp::NumericVector& seed_fixed_degree,
-                       bool small_fraction,
-                       bool seed_depletion) {
+                       bool small_fraction) {
   const int n = recruiter_index.size();
-  const int m = y_hat.size();
+  const int m = theta.nrow();
   std::vector<double> running_count(table_count.begin(), table_count.end());
   std::vector<double> sampled_edge_ends(m, 0.0);
   std::vector<double> transition(m);
   Rcpp::IntegerVector group(n);
   Rcpp::NumericVector degree(n);
 
-  double y_total = 0.0;
-  for (int k = 0; k < m; ++k) {
-    y_total += y_hat[k];
-  }
-
   for (int i = 0; i < n; ++i) {
     if (recruiter_index[i] == 0) {
-      // Seed: group from y_hat, or held at its observed value when
-      // seed_fixed_group[i] > 0 (the conditional-on-seeds mode); degree
-      // size-biased from the group's observed pool either way. Seeds
-      // deplete nothing, as in the R engine.
-      // TODO(remove-rds-compat): the draw-from-y_hat branch
-      // (seed_fixed_group[i] == 0) and the seed_depletion flag below exist
-      // only to reproduce RDS::HCG.bootstrap; simplify to fixed observed
-      // groups with unconditional depletion when that contract is retired.
-      const int g = seed_fixed_group[i] > 0
-        ? seed_fixed_group[i] - 1
-        : draw_index(&y_hat[0], m, y_total);
+      // Seed: the group is always supplied by the caller (the observed
+      // group, or a redrawn one from the seed channel).
+      const int g = seed_fixed_group[i] - 1;
       group[i] = g + 1;
       // Design-weighted seed resampling (SEED_WEIGHTS.md section 6.2)
       // pins the seed's degree to the resampled tuple's value
@@ -98,14 +84,11 @@ SEXP hcg_boot_draw_cpp(const Rcpp::NumericMatrix& theta,
         ? seed_fixed_degree[i]
         : draw_pool(pool_value, pool_cumweight,
                     pool_offset[g], pool_offset[g + 1]);
-      if (seed_depletion && !small_fraction) {
-        // Optionally let seeds consume their group's edge-ends and table
-        // mass like any other sampled member (RDS's generator does not,
-        // which biases replicate composition toward the seeded groups
-        // when seeds are concentrated and the sampling fraction is
-        // large). The drawn degree is an observed value, so it appears
-        // in the group's table except when the empty-group global pool
-        // was used.
+      if (!small_fraction) {
+        // Seeds consume their group's edge-ends and table mass like any
+        // other sampled member. The drawn degree is an observed value, so
+        // it appears in the group's table except when the empty-group
+        // global pool was used.
         for (int j = table_offset[g]; j < table_offset[g + 1]; ++j) {
           if (table_value[j] == degree[i]) {
             running_count[j] = std::max(0.0, running_count[j] - 1.0);

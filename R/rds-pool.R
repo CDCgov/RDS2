@@ -288,7 +288,7 @@ print.rds_pool <- function(x, ...) {
   # Per-site detail is data, not display: `$sites` and `$site_estimates`
   # carry it for whoever wants it.
   if (all(is.na(x$se))) {
-    cat("\n(no confidence interval: run rds_bootstrap() on each site first)\n")
+    cat("\n(no confidence interval: run hcg_bootstrap() on each site first)\n")
   }
   invisible(x)
 }

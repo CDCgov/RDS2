@@ -78,19 +78,19 @@
 # Resolve a declaration to the scheme a replicate actually runs.
 #
 # THE HAND-BUILT-FIT RULE. `hcg_replicates` accepts fit-shaped lists from
-# anywhere -- it is the documented escape hatch, lb_replicates uses it
-# internally, and the RDS-compatibility contract is built on it. Such a fit
-# carries no `seed_design_declared`. An absent declaration therefore means
-# "fixed": seed rows untouched, no RNG consumed, behaviour byte-identical to
-# every release before the convenience channel existed.
+# anywhere -- it is the documented escape hatch, and lb_replicates uses it
+# internally. Such a fit carries no `seed_design_declared`. An absent
+# declaration therefore means "fixed": seed rows untouched, no RNG
+# consumed, behaviour byte-identical to every release before the
+# convenience channel existed.
 #
 # THIS DEFAULT IS LOAD-BEARING, NOT DEFENSIVE. Defaulting an absent
-# declaration to "convenience" would silently start resampling seeds for every
-# existing hand-built caller -- breaking the RDS::HCG.bootstrap bit-identity
-# contract, and making lb_replicates resample twice (once when it builds the
-# coloured fit, once inside the engine). That is the AI_LESSONS section 1
-# shape exactly: a default that changes an estimator's behaviour for callers
-# who never asked. Tests assert it as a precondition rather than trusting it.
+# declaration to "convenience" would silently start resampling seeds for
+# every existing hand-built caller, and would make lb_replicates resample
+# twice (once when it builds the coloured fit, once inside the engine).
+# That is the AI_LESSONS section 1 shape exactly: a default that changes an
+# estimator's behaviour for callers who never asked. Tests assert it as a
+# precondition rather than trusting it.
 .seed_scheme <- function(seed_design_declared, seed_parametric, seed_redraw) {
   if (seed_parametric) {
     # A declared probability design: the parametric redraw, whose sub-choice
