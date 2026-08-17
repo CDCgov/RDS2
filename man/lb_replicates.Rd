@@ -13,7 +13,11 @@ accepts).}
 \item{n_samples}{Number of replicates.}
 
 \item{fun}{Applied to each replicate data frame, which carries the ORIGINAL
-group levels -- the latent home is stripped before \code{fun} sees it.
+group levels -- the latent home is stripped before \code{fun} sees it. When
+the fit records a pre-recoding outcome (continuous values behind
+quantile bins, original labels behind a pooled rare group), replicates
+carry reconstructed original values in \code{outcome} with the fitted group
+in \code{outcome_group}, exactly as \code{\link[=hcg_replicates]{hcg_replicates()}} returns them.
 \code{NULL} returns the replicate frames themselves.}
 
 \item{lb}{A fitted latent layer. \code{NULL} (default) fits one from \code{fit}.}

@@ -70,19 +70,19 @@ every draw faces the same pool. That holds exactly only as `n/N -> 0`,
 which is why VH is the limit of the next estimator rather than a separate
 method.
 
-### Gile's successive sampling: a finite pool depletes
+### Successive sampling: a finite pool depletes
 
 At a real sampling fraction, high-degree people tend to be reached early,
 and once sampled they leave the pool. Later draws face a population already
 depleted of its highest-degree members, so a flat `1/degree` over-corrects.
-Gile's successive-sampling (SS) estimator models the design as sequential
+The fixed point successive-sampling (SS) estimator models the design as sequential
 sampling without replacement, probability proportional to degree, from a
 finite population whose degree composition is the unknown.
 
-`ss_fixed_point()` solves the successive-sampling as a fixed point:
+`ss_fixed_point()` solves the successive-sampling fixed point problem:
 
 ```{r}
-fit <- ss_fixed_point(degree, data = d, population_size = N)
+fit <- ss_fixed_point(degree, data = d, population_size = N, seeds = !(d$recruiter_id %in% d$id))
 c(mean_degree = fit$mean_degree, iterations = fit$iterations)
 fit$converged
 ```
