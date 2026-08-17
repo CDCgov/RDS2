@@ -312,3 +312,48 @@ test_that("n_draws is gone", {
                "are not estimates")
   expect_null(rds_pool(west = bw, north = bn)$n_draws)
 })
+
+# ---- continuous outcomes ---------------------------------------------------
+# The plan promises pooling "handles continuous outcomes unchanged"
+# (RDS2_USABILITY_PLAN.md, rds_pool_weights); until 2026-08-16 nothing
+# pinned it.
+
+test_that("pooling a continuous estimand is the N-weighted mean of means", {
+  bw <- hcg_bootstrap(rds_estimate(age, data = rdswest,
+                                   population_size = 12000,
+                                   small_fraction = TRUE), n_samples = 25)
+  bn <- hcg_bootstrap(rds_estimate(age, data = rdsnorth,
+                                   population_size = 4000,
+                                   small_fraction = TRUE), n_samples = 25)
+  p <- rds_pool(west = bw, north = bn)
+
+  Nw <- sum(weights(bw)); Nn <- sum(weights(bn))
+  by_hand <- (Nw * bw$estimate + Nn * bn$estimate) / (Nw + Nn)
+  expect_equal(unname(p$estimate), unname(by_hand))
+  expect_true(is.finite(p$se) && p$se > 0)
+  expect_true(p$ci[1] < p$estimate && p$estimate < p$ci[2])
+})
+
+test_that("stacked replicate weights carry a continuous estimand", {
+  set.seed(707)
+  rw <- rds_replicate_weights(
+    rds_estimate(age, data = rdswest, population_size = 12000,
+                 small_fraction = TRUE), n_samples = 8)
+  rn <- rds_replicate_weights(
+    rds_estimate(age, data = rdsnorth, population_size = 4000,
+                 small_fraction = TRUE), n_samples = 8)
+  s <- rds_pool_weights(west = rw, north = rn)
+
+  expect_equal(dim(s), c(nrow(rdswest) + nrow(rdsnorth), 9L))
+  expect_false(anyNA(s))
+  # Each site's block is scaled to its own population, so every column
+  # totals the combined population.
+  expect_equal(unname(colSums(s)), rep(12000 + 4000, 9L), tolerance = 1e-6)
+  # And the stacked sample-weight column reproduces the pooled mean.
+  ages <- c(rdswest$age, rdsnorth$age)
+  expect_equal(sum(s$weights * ages) / sum(s$weights),
+               unname((12000 * sum(rw$weights * rdswest$age) / sum(rw$weights) +
+                        4000 * sum(rn$weights * rdsnorth$age) / sum(rn$weights)) /
+                       16000),
+               tolerance = 1e-8)
+})

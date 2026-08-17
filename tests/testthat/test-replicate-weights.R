@@ -203,3 +203,32 @@ test_that(".recon_draw falls back to the group marginal for an unseen cell", {
   expect_equal(drawn$n_fallback, 1L)
   expect_true(drawn$value %in% c(1L, 2L))     # an "a" row, just not degree 99
 })
+
+# ---- continuous outcomes ---------------------------------------------------
+# The attribution identity extends to a continuous estimand: replicate units
+# carry reconstructed raw values, attribution matches within (group, degree),
+# and each column's Hajek MEAN is identically that replicate's own estimate.
+# Verified exact to ~1e-13 at scoping (2026-08-16); this pins it.
+
+test_that("continuous replicate weights reproduce each replicate's mean", {
+  data(rdscascade10000)
+  d <- rdscascade10000
+  est <- rds_estimate(age, data = d, population_size = 10000,
+                      small_fraction = TRUE)
+
+  set.seed(606)
+  rw <- rds_replicate_weights(est, n_samples = 12)
+  expect_equal(dim(rw), c(nrow(d), 13L))
+  expect_false(anyNA(rw))
+  expect_equal(rw$weights, unname(weights(est)))
+
+  # Same seed => the same replicate set as the bootstrap, so the column
+  # means and the replicate estimates are one multiset, and the
+  # column-variance route reproduces the bootstrap standard error.
+  col_means <- vapply(rw[-1], function(w) sum(w * d$age) / sum(w), numeric(1))
+  set.seed(606)
+  hb <- hcg_bootstrap(est, n_samples = 12)
+  reps <- vapply(hb$replicates, function(r) unname(r), numeric(1))
+  expect_equal(sort(unname(col_means)), sort(reps), tolerance = 1e-8)
+  expect_equal(stats::sd(col_means), unname(hb$se), tolerance = 1e-8)
+})
