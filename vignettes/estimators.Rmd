@@ -297,8 +297,9 @@ bin-midpoint approximation anywhere in the point estimate:
 
 ```{r}
 e_age <- rds_estimate(age, data = d, population_size = 5000)
+e_age2 <- rds_estimate(age, data = d, population_size = 5000, breaks = 3)
 w <- weights(e_age)
-c(reported = e_age$estimate, by_hand = sum(w * d$age) / sum(w))
+c(reported = e_age$estimate, e_age2$estimate)
 ```
 
 The estimand follows the declared type of the outcome: a numeric always
@@ -376,8 +377,7 @@ likelihood; here it barely moves the unseeded estimate, as there are very
 few seeds. The default declaration, `seed_design = "convenience"`, asserts
 no design: estimation conditions on the seeds as given, and the bootstrap
 resamples the observed seed tuples so the variability of seed entry is
-still reflected. Declaring `"convenience"` (or the deprecated strictly
-conditional `"fixed"`) while also supplying `seed_weights` is a
+still reflected. Declaring `"convenience"` while also supplying `seed_weights` is a
 contradiction, so it is an error rather than a silent choice between them.
 
 The successive-sampling family takes the same two arguments, because it is
@@ -479,7 +479,8 @@ a latent pocket of the network, and outcomes at lag 2 and lag 3 along the
 tree stay more similar than any first-order chain allows. When that
 happens the standard bootstrap understates the standard error.
 
-`lb_bootstrap()` is a drop-in replacement for such samples. It fits a
+`lb_bootstrap()` is a drop-in replacement for such samples and is the recommended
+default bootstrap to use. It fits a
 latent "home" layer to the tree's lag-2 and lag-3 pair correlations and
 draws replicates from the augmented model. The fitted one-step mixing is
 reproduced exactly, so the correction acts only at longer lags, and where

@@ -400,3 +400,30 @@ test_that(".vh_fit has the shape everything downstream expects of a fit", {
   expect_equal(f$mean_degree,
                nrow(rdsmadrona) / sum(1 / rdsmadrona$degree))
 })
+
+test_that("rds_estimate(method = \"ss\") and ss_fixed_point are one solver, every seed regime", {
+  # Both front ends generate design weights through the same
+  # .seed_weights_from_design() and run the same engine, so the weights must
+  # be BIT-identical, not merely close. The conditioned (default) case is
+  # also the identity the estimators vignette displays.
+  data(rdscascade5000)
+  d <- rdscascade5000
+  s <- !(d$recruiter_id %in% d$id)
+
+  for (regime in list(list(args = list()),                    # conditioned
+                      list(args = list(seed_design = "srs")),
+                      list(args = list(seed_design = "ppd")))) {
+    est <- do.call(rds_estimate,
+                   c(list(quote(hiv), data = quote(d), method = "ss",
+                          population_size = 5000), regime$args))
+    fit <- do.call(ss_fixed_point,
+                   c(list(quote(degree), data = quote(d),
+                          population_size = 5000, seeds = s), regime$args))
+    expect_identical(weights(est), weights(fit))
+  }
+  # A weighted declaration without `seeds` is meaningless and must refuse,
+  # never fall back to the unconditioned historical equation.
+  expect_error(ss_fixed_point(degree, data = d, population_size = 5000,
+                              seed_design = "ppd"),
+               "no seeds were found|declares how the seeds were")
+})

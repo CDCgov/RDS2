@@ -92,6 +92,67 @@
   )
 }
 
+# (x, y) for every subject: each seed at the centre of a starburst.
+#
+# A subject's polar coordinates come from the tidy layout of its chain: the
+# angle is its tidy x rescaled to the full circle, the radius is its wave.
+# The wedges inherit the tidy layout's guarantee that same-depth nodes never
+# share an x, so no two subjects coincide (polar coordinates are unique off
+# the origin, and only the seed sits at radius 0). The largest angle is
+# 2*pi*(span - 1)/span rather than 2*pi, which leaves one leaf slot of
+# angular clearance between the first and last chain at the wrap.
+#
+# Packing decisions, made 2026-08-25 (both reversible):
+#   * Subtrees are packed IN SEED ORDER, like the tidy layout, not sorted for
+#     shelf density. Radial boxes are near-squares of similar size, so the
+#     density gain from sorting is small, and order lets a reader find seed k.
+#   * `gap` is absolute in layout units, as in the tidy layout; here a unit
+#     is one wave of radius.
+# The greedy shelf loop mirrors the one in .tree_layout above -- a change to
+# either packer should be considered for both.
+.radial_layout <- function(id, recruiter_id, gap = 2) {
+  lay <- .tree_layout(id, recruiter_id)
+  n <- nrow(lay)
+  x <- numeric(n)
+  y <- numeric(n)
+  ntree <- max(lay$subtree)
+  w <- h <- numeric(ntree)
+  for (s in seq_len(ntree)) {
+    sel <- which(lay$subtree == s)
+    tx <- lay$x[sel]
+    span <- diff(range(tx)) + 1
+    theta <- 2 * pi * (tx - min(tx)) / span
+    x[sel] <- lay$depth[sel] * cos(theta)
+    y[sel] <- lay$depth[sel] * sin(theta)
+    x[sel] <- x[sel] - min(x[sel])
+    y[sel] <- y[sel] - max(y[sel])          # top edge at 0, extends downward
+    w[s] <- diff(range(x[sel])) + 1
+    h[s] <- diff(range(y[sel])) + 1
+  }
+  target <- max(w, sqrt(sum(w * h)))
+  row_of <- integer(ntree)
+  x_off <- numeric(ntree)
+  cur <- 0; row <- 1L
+  for (s in seq_len(ntree)) {
+    if (cur > 0 && cur + w[s] > target) { row <- row + 1L; cur <- 0 }
+    row_of[s] <- row
+    x_off[s] <- cur
+    cur <- cur + w[s] + gap
+  }
+  row_height <- vapply(seq_len(max(row_of)), function(r)
+    max(h[row_of == r]), numeric(1))
+  y_off <- c(0, cumsum(row_height[-length(row_height)] + gap))
+
+  data.frame(
+    x = x + x_off[lay$subtree],
+    y = y - y_off[row_of[lay$subtree]],
+    depth = lay$depth,
+    subtree = lay$subtree,
+    parent = lay$parent,
+    stringsAsFactors = FALSE
+  )
+}
+
 #' Plot the recruitment tree
 #'
 #' Draws each seed's recruitment chain as a tree, packed into rows. The single
@@ -105,15 +166,21 @@
 #' @param size Optional variable to size nodes by -- `degree` is the usual
 #'   choice.
 #' @param data Optional data frame the variables are resolved against.
+#' @param layout `"tree"` draws each seed's chain as a tidy tree with wave
+#'   increasing down the page. `"radial"` places each seed at the centre of
+#'   its chain, with each recruit at a radius equal to its wave and at the
+#'   angular position its chain holds in the tidy layout.
 #' @param point_size Node size, or the range `c(min, max)` when `size` is
 #'   given.
 #' @param edge_color,edge_width Edge appearance.
 #' @return A `ggplot`.
 #' @details
-#' Nodes are laid out with leaves left to right in depth-first order and
-#' internal nodes centred over their children; seeds are packed into rows to
-#' keep the figure roughly square. Depth is recruitment wave, so the vertical
-#' axis reads as time.
+#' Under `layout = "tree"`, nodes are laid out with leaves left to right in
+#' depth-first order and internal nodes centred over their children; depth is
+#' recruitment wave, so the vertical axis reads as time. Under
+#' `layout = "radial"`, wave is instead the distance from the seed. Both
+#' layouts are deterministic, and both pack the seeds' chains into rows to
+#' keep the figure roughly square.
 #' @examples
 #' data(rdscascade5000)
 #' rds_tree_plot(id, recruiter_id, data = rdscascade5000)
@@ -121,10 +188,16 @@
 #' # Colour by cascade state and size by network size.
 #' rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
 #'               data = rdscascade5000)
+#'
+#' # Each seed at the centre of a starburst.
+#' rds_tree_plot(id, recruiter_id, color = cascade, data = rdscascade5000,
+#'               layout = "radial")
 #' @export
 rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
-                          data = NULL, point_size = c(1, 4),
-                          edge_color = "grey70", edge_width = 0.3) {
+                          data = NULL, layout = c("tree", "radial"),
+                          point_size = c(.25, 1),
+                          edge_color = "grey70", edge_width = .5) {
+  layout <- match.arg(layout)
   .m <- c(id = missing(id), recruiter_id = missing(recruiter_id))
   id <- .getvar(if (.m[["id"]]) NULL else enquo(id), data, "id")
   recruiter_id <- .getvar(if (.m[["recruiter_id"]]) NULL else
@@ -139,7 +212,10 @@ rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
   size_lab <- .arg_label(q_size)
 
   .validate_tree(id, recruiter_id)
-  lay <- .tree_layout(id, recruiter_id)
+  lay <- switch(layout,
+                tree = .tree_layout(id, recruiter_id),
+                radial = .radial_layout(id, recruiter_id),
+                stop("unknown layout: ", layout))
 
   # Edges as segments from parent to child. Seeds have no incoming edge.
   has_parent <- !is.na(lay$parent)

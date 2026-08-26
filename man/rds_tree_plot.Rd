@@ -10,6 +10,7 @@ rds_tree_plot(
   color = NULL,
   size = NULL,
   data = NULL,
+  layout = c("tree", "radial"),
   point_size = c(1, 4),
   edge_color = "grey70",
   edge_width = 0.3
@@ -26,6 +27,11 @@ choice.}
 
 \item{data}{Optional data frame the variables are resolved against.}
 
+\item{layout}{\code{"tree"} draws each seed's chain as a tidy tree with wave
+increasing down the page. \code{"radial"} places each seed at the centre of
+its chain, with each recruit at a radius equal to its wave and at the
+angular position its chain holds in the tidy layout.}
+
 \item{point_size}{Node size, or the range \code{c(min, max)} when \code{size} is
 given.}
 
@@ -41,10 +47,12 @@ branching, which seeds did the work, and how a trait travels along the
 chains.
 }
 \details{
-Nodes are laid out with leaves left to right in depth-first order and
-internal nodes centred over their children; seeds are packed into rows to
-keep the figure roughly square. Depth is recruitment wave, so the vertical
-axis reads as time.
+Under \code{layout = "tree"}, nodes are laid out with leaves left to right in
+depth-first order and internal nodes centred over their children; depth is
+recruitment wave, so the vertical axis reads as time. Under
+\code{layout = "radial"}, wave is instead the distance from the seed. Both
+layouts are deterministic, and both pack the seeds' chains into rows to
+keep the figure roughly square.
 }
 \examples{
 data(rdscascade5000)
@@ -53,4 +61,8 @@ rds_tree_plot(id, recruiter_id, data = rdscascade5000)
 # Colour by cascade state and size by network size.
 rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
               data = rdscascade5000)
+
+# Each seed at the centre of a starburst.
+rds_tree_plot(id, recruiter_id, color = cascade, data = rdscascade5000,
+              layout = "radial")
 }

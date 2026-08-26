@@ -67,6 +67,54 @@ test_that("a single chain lays out as a column", {
   expect_equal(length(unique(lay$x)), 1L)
 })
 
+# ---- the radial layout -----------------------------------------------------
+
+test_that("the radial layout puts every subject at radius equal to its wave", {
+  lay <- RDS2:::.radial_layout(rdscascade5000$id, rdscascade5000$recruiter_id)
+  expect_equal(nrow(lay), nrow(rdscascade5000))
+  seeds <- which(is.na(lay$parent))
+  sx <- lay$x[seeds][order(lay$subtree[seeds])]
+  sy <- lay$y[seeds][order(lay$subtree[seeds])]
+  r <- sqrt((lay$x - sx[lay$subtree])^2 + (lay$y - sy[lay$subtree])^2)
+  expect_equal(r, as.numeric(lay$depth))
+})
+
+test_that("the radial layout places every subject exactly once", {
+  lay <- RDS2:::.radial_layout(rdscascade5000$id, rdscascade5000$recruiter_id)
+  expect_false(anyNA(lay$x) || anyNA(lay$y))
+  expect_equal(sum(duplicated(lay[, c("x", "y")])), 0L)
+})
+
+test_that("the radial layout does not touch the RNG", {
+  # The layout is deterministic by construction; this pins that no RNG draw
+  # sneaks in, so it also cannot perturb a caller's seeded stream.
+  set.seed(20260825)
+  before <- .Random.seed
+  invisible(RDS2:::.radial_layout(rdscascade5000$id,
+                                  rdscascade5000$recruiter_id))
+  expect_identical(.Random.seed, before)
+})
+
+test_that("radial subtrees do not collide", {
+  id <- as.character(1:6)
+  rid <- c("seed", "1", "1", "seed", "4", "4")
+  lay <- RDS2:::.radial_layout(id, rid)
+  expect_equal(length(unique(lay$subtree)), 2L)
+  bb <- function(k) c(range(lay$x[lay$subtree == k]),
+                      range(lay$y[lay$subtree == k]))
+  a <- bb(1); b <- bb(2)
+  disjoint_x <- a[2] < b[1] || b[2] < a[1]
+  disjoint_y <- a[4] < b[3] || b[4] < a[3]
+  expect_true(disjoint_x || disjoint_y)
+})
+
+test_that("a single chain radiates as a ray from its seed", {
+  lay <- RDS2:::.radial_layout(as.character(1:5),
+                               c("seed", as.character(1:4)))
+  expect_equal(length(unique(lay$y)), 1L)
+  expect_equal(sort(lay$x - min(lay$x)), as.numeric(0:4))
+})
+
 # ---- rds_tree_plot ---------------------------------------------------------
 
 test_that("the tree plot renders, bare and with aesthetics", {
@@ -79,6 +127,19 @@ test_that("the tree plot renders, bare and with aesthetics", {
 
 test_that("the tree plot works on raw vectors with no data", {
   renders(rds_tree_plot(rdscascade1000$id, rdscascade1000$recruiter_id))
+})
+
+test_that("the tree plot renders with the radial layout", {
+  renders(rds_tree_plot(id, recruiter_id, data = rdscascade5000,
+                        layout = "radial"))
+  renders(rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
+                        data = rdscascade5000, layout = "radial"))
+})
+
+test_that("an unknown layout is rejected", {
+  expect_error(rds_tree_plot(id, recruiter_id, data = rdscascade5000,
+                             layout = "spiral"),
+               "'arg' should be one of")
 })
 
 test_that("the tree plot validates the tree", {
