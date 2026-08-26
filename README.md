@@ -32,17 +32,21 @@ data(rdscascade10000)
 fit <- rds_estimate(hiv, data = rdscascade10000, population_size = 10000)
 fit
 
-fit <- rds_bootstrap(fit)
-confint(fit)
+boot <- lb_bootstrap(fit)
+confint(boot)
 ```
 
 `rds_estimate()` resolves `id`, `recruiter_id`, `degree`, and `time` from
 same-named columns of `data`, validates the recruitment tree before
 estimating, and returns an estimate carrying per-subject sample weights.
-`rds_bootstrap()` adds standard errors, confidence intervals, and design
+`lb_bootstrap()` adds standard errors, confidence intervals, and design
 effects from a parametric bootstrap that holds the observed recruitment tree
-fixed. The getting-started vignette walks this path in full on the same
-dataset.
+fixed. It is the latent bottleneck bootstrap: replicates are drawn from the
+fitted model augmented with a latent layer matched to the tree's longer-lag
+pair correlations, which corrects the tendency of the standard HCG bootstrap
+to understate uncertainty when recruitment carries correlation beyond one
+step. `hcg_bootstrap()` runs that standard bootstrap directly. The
+getting-started vignette walks this path in full on the same dataset.
 
 ## The estimators
 
@@ -63,7 +67,7 @@ How the seeds were drawn is declared rather than assumed: `seed_design`
 takes `"convenience"` (the default), `"srs"`, or `"ppd"` (proportional to
 degree), and `seed_weights` carries design weights when the seeds are a
 probability sample. The declaration flows through to the estimate and to how
-`rds_bootstrap()` propagates seed uncertainty.
+`lb_bootstrap()` propagates seed uncertainty.
 
 ## What else is in the package
 
@@ -86,10 +90,14 @@ summaries (`wtd_mean()`, `wtd_var()`, `wtd_sd()`, `wtd_median()`,
 `wtd_quantile()`) are included for quick work without `survey`.
 
 **Diagnostics.** `rds_convergence_plot()`, `rds_recruitment_plot()`, and
-`rds_tree_plot()` visualize how the estimate and the sample developed;
-`rds_bottleneck_plot()` runs the convergence sweep within each seed's
-recruitment chain, exposing chains that settled on different values. `rds_homophily()`
-and `rds_differential_activity()` quantify the two structural features that
+`rds_tree_plot()` visualize how the estimate and the sample developed.
+`rds_tree_plot()` draws each seed's recruitment chain either as a starburst
+with the seed at the centre and each recruit at a radius equal to its wave
+(`layout = "radial"`, the default) or as a tidy tree with wave increasing
+down the page (`layout = "tree"`). `rds_bottleneck_plot()` runs the
+convergence sweep within each seed's recruitment chain, exposing chains that
+settled on different values. `rds_homophily()` and
+`rds_differential_activity()` quantify the two structural features that
 drive RDS bias.
 
 **Pooling.** `rds_pool()` combines estimates from disjoint samples, with
@@ -102,8 +110,8 @@ drive RDS bias.
 **Building blocks.** The estimator internals are exported for programmatic
 use: `hcg()`, `hcg_exact()`, `hcg_small_fraction()`, `hcg_transition()`, and
 `hcg_replicates()` for the HCG family; `ss_fixed_point()` for the
-successive-sampling degree fit; `lb_bootstrap()` and `lb_replicates()` for
-the latent bottleneck bootstrap.
+successive-sampling degree fit; `lb_replicates()` for the latent
+bottleneck generator layer.
 
 ## Vignettes
 
