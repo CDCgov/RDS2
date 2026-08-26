@@ -10,10 +10,10 @@ rds_tree_plot(
   color = NULL,
   size = NULL,
   data = NULL,
-  layout = c("tree", "radial"),
-  point_size = c(1, 4),
+  layout = c("radial", "tree"),
+  point_size = c(0.25, 1),
   edge_color = "grey70",
-  edge_width = 0.3
+  edge_width = 0.5
 )
 }
 \arguments{
@@ -62,7 +62,7 @@ rds_tree_plot(id, recruiter_id, data = rdscascade5000)
 rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
               data = rdscascade5000)
 
-# Each seed at the centre of a starburst.
+# Each seed is the start of a vertical tree.
 rds_tree_plot(id, recruiter_id, color = cascade, data = rdscascade5000,
-              layout = "radial")
+              layout = "tree")
 }

@@ -19,6 +19,30 @@
 # Iterative, not recursive, for the same reason the rest of R/tree.R is: RDS
 # chains can be long and R's expression-nesting limit is not.
 
+# Greedy shelf packing of k boxes into rows: boxes are placed left to right
+# in the order given, wrapping when the next box would cross `target`. Row
+# height is the tallest box in the row. Returns per-box offsets, each box's
+# row, and the realised bounding box. Shared by .tree_layout and
+# .radial_layout, which differ only in how they choose `target`.
+.shelf_pack <- function(w, h, gap, target) {
+  k <- length(w)
+  row_of <- integer(k)
+  x_off <- numeric(k)
+  cur <- 0; row <- 1L
+  for (s in seq_len(k)) {
+    if (cur > 0 && cur + w[s] > target) { row <- row + 1L; cur <- 0 }
+    row_of[s] <- row
+    x_off[s] <- cur
+    cur <- cur + w[s] + gap
+  }
+  row_height <- vapply(seq_len(max(row_of)), function(r)
+    max(h[row_of == r]), numeric(1))
+  y_off <- c(0, cumsum(row_height[-length(row_height)] + gap))
+  list(row_of = row_of, x_off = x_off, y_off = y_off,
+       width = max(x_off + w),
+       height = sum(row_height) + gap * (length(row_height) - 1))
+}
+
 # (x, y) for every subject, plus the seed subtree each belongs to.
 #
 # Leaves are placed left to right in depth-first order and internal nodes are
@@ -65,26 +89,17 @@
   }
 
   # Pack subtrees into rows, aiming for a roughly square figure rather than a
-  # strip. Greedy left-to-right with a wrap at `target`.
+  # strip. The analytic target is kept even though .radial_layout below now
+  # chooses its wrap width by search -- switching this layout over would
+  # change every existing tree figure, a call for the author, not a refactor.
   height <- vapply(seq_along(roots), function(s)
     max(depth[subtree == s]) + 1, numeric(1))
   target <- max(max(width), sqrt(sum(width) * max(height)))
-  row_of <- integer(length(roots))
-  x_off <- numeric(length(roots))
-  cur <- 0; row <- 1L
-  for (s in seq_along(roots)) {
-    if (cur > 0 && cur + width[s] > target) { row <- row + 1L; cur <- 0 }
-    row_of[s] <- row
-    x_off[s] <- cur
-    cur <- cur + width[s] + gap
-  }
-  row_height <- vapply(seq_len(max(row_of)), function(r)
-    max(height[row_of == r]), numeric(1))
-  y_off <- c(0, cumsum(row_height[-length(row_height)] + gap))
+  pk <- .shelf_pack(width, height, gap, target)
 
   data.frame(
-    x = x + x_off[subtree],
-    y = -(depth + y_off[row_of[subtree]]),
+    x = x + pk$x_off[subtree],
+    y = -(depth + pk$y_off[pk$row_of[subtree]]),
     depth = depth,
     subtree = subtree,
     parent = parent,
@@ -108,8 +123,14 @@
 #     density gain from sorting is small, and order lets a reader find seed k.
 #   * `gap` is absolute in layout units, as in the tidy layout; here a unit
 #     is one wave of radius.
-# The greedy shelf loop mirrors the one in .tree_layout above -- a change to
-# either packer should be considered for both.
+#   * The wrap width is chosen by SEARCH, not by formula. The tidy layout's
+#     sqrt(area) target undershoots here because shelf packing is lossy --
+#     each row is as tall as its tallest box and the greedy wrap strands
+#     width -- which produced 2.4:1 tall figures on rdscascade10000
+#     (measured 2026-08-25: boxes 9-20 wide, target 39.2, figure 31 x 76).
+#     Every achievable wrap width is the width of some contiguous run of
+#     subtrees, so all k(k+1)/2 of them are tried and the packing whose
+#     bounding box is closest to square wins, ties broken toward less area.
 .radial_layout <- function(id, recruiter_id, gap = 2) {
   lay <- .tree_layout(id, recruiter_id)
   n <- nrow(lay)
@@ -129,23 +150,29 @@
     w[s] <- diff(range(x[sel])) + 1
     h[s] <- diff(range(y[sel])) + 1
   }
-  target <- max(w, sqrt(sum(w * h)))
-  row_of <- integer(ntree)
-  x_off <- numeric(ntree)
-  cur <- 0; row <- 1L
-  for (s in seq_len(ntree)) {
-    if (cur > 0 && cur + w[s] > target) { row <- row + 1L; cur <- 0 }
-    row_of[s] <- row
-    x_off[s] <- cur
-    cur <- cur + w[s] + gap
+  candidates <- numeric(0)
+  for (i in seq_len(ntree)) {
+    run <- -gap
+    for (j in i:ntree) {
+      run <- run + w[j] + gap
+      candidates <- c(candidates, run)
+    }
   }
-  row_height <- vapply(seq_len(max(row_of)), function(r)
-    max(h[row_of == r]), numeric(1))
-  y_off <- c(0, cumsum(row_height[-length(row_height)] + gap))
+  best <- NULL
+  for (target in unique(candidates)) {
+    pk <- .shelf_pack(w, h, gap, target)
+    score <- max(pk$width, pk$height) / min(pk$width, pk$height)
+    area <- pk$width * pk$height
+    if (is.null(best) || score < best$score - 1e-9 ||
+        (score < best$score + 1e-9 && area < best$area)) {
+      best <- list(pk = pk, score = score, area = area)
+    }
+  }
+  pk <- best$pk
 
   data.frame(
-    x = x + x_off[lay$subtree],
-    y = y - y_off[row_of[lay$subtree]],
+    x = x + pk$x_off[lay$subtree],
+    y = y - pk$y_off[pk$row_of[lay$subtree]],
     depth = lay$depth,
     subtree = lay$subtree,
     parent = lay$parent,
@@ -189,12 +216,12 @@
 #' rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
 #'               data = rdscascade5000)
 #'
-#' # Each seed at the centre of a starburst.
+#' # Each seed is the start of a vertical tree.
 #' rds_tree_plot(id, recruiter_id, color = cascade, data = rdscascade5000,
-#'               layout = "radial")
+#'               layout = "tree")
 #' @export
 rds_tree_plot <- function(id, recruiter_id, color = NULL, size = NULL,
-                          data = NULL, layout = c("tree", "radial"),
+                          data = NULL, layout = c("radial", "tree"),
                           point_size = c(.25, 1),
                           edge_color = "grey70", edge_width = .5) {
   layout <- match.arg(layout)

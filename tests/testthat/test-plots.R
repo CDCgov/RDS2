@@ -4,6 +4,7 @@
 
 data(rdscascade5000, package = "RDS2")
 data(rdscascade1000, package = "RDS2")
+data(rdscascade10000, package = "RDS2")
 
 renders <- function(p) {
   expect_s3_class(p, "ggplot")
@@ -108,6 +109,18 @@ test_that("radial subtrees do not collide", {
   expect_true(disjoint_x || disjoint_y)
 })
 
+test_that("the radial packing comes out roughly square", {
+  # The wrap width is chosen by search; the analytic sqrt(area) target packed
+  # rdscascade10000 at 2.4:1 tall. Bound is loose: squareness is best effort,
+  # the contract is only that no dimension dominates.
+  for (d in list(rdscascade5000, rdscascade10000)) {
+    lay <- RDS2:::.radial_layout(d$id, d$recruiter_id)
+    W <- diff(range(lay$x))
+    H <- diff(range(lay$y))
+    expect_lt(max(W, H) / min(W, H), 2)
+  }
+})
+
 test_that("a single chain radiates as a ray from its seed", {
   lay <- RDS2:::.radial_layout(as.character(1:5),
                                c("seed", as.character(1:4)))
@@ -129,11 +142,13 @@ test_that("the tree plot works on raw vectors with no data", {
   renders(rds_tree_plot(rdscascade1000$id, rdscascade1000$recruiter_id))
 })
 
-test_that("the tree plot renders with the radial layout", {
-  renders(rds_tree_plot(id, recruiter_id, data = rdscascade5000,
-                        layout = "radial"))
+test_that("the tree plot renders under both explicit layouts", {
+  # The bare calls above already exercise the default; these pin each layout
+  # by name so a change of default cannot silently drop coverage of either.
   renders(rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
                         data = rdscascade5000, layout = "radial"))
+  renders(rds_tree_plot(id, recruiter_id, color = cascade, size = degree,
+                        data = rdscascade5000, layout = "tree"))
 })
 
 test_that("an unknown layout is rejected", {
