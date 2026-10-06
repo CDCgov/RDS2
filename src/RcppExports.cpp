@@ -69,6 +69,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// lb_collapse_cpp
+List lb_collapse_cpp(NumericMatrix ts, NumericVector mu, NumericVector a, double r, bool want_kernel);
+RcppExport SEXP _RDS2_lb_collapse_cpp(SEXP tsSEXP, SEXP muSEXP, SEXP aSEXP, SEXP rSEXP, SEXP want_kernelSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type ts(tsSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type a(aSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< bool >::type want_kernel(want_kernelSEXP);
+    rcpp_result_gen = Rcpp::wrap(lb_collapse_cpp(ts, mu, a, r, want_kernel));
+    return rcpp_result_gen;
+END_RCPP
+}
 // reversible_theta_mle_cpp
 Rcpp::List reversible_theta_mle_cpp(const Rcpp::NumericMatrix& counts, double tol, int max_iterations);
 RcppExport SEXP _RDS2_reversible_theta_mle_cpp(SEXP countsSEXP, SEXP tolSEXP, SEXP max_iterationsSEXP) {
@@ -149,6 +164,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_RDS2_flow_negative_loglik_cpp", (DL_FUNC) &_RDS2_flow_negative_loglik_cpp, 8},
     {"_RDS2_flow_loglik_gradient_cpp", (DL_FUNC) &_RDS2_flow_loglik_gradient_cpp, 9},
     {"_RDS2_hcg_boot_draw_cpp", (DL_FUNC) &_RDS2_hcg_boot_draw_cpp, 12},
+    {"_RDS2_lb_collapse_cpp", (DL_FUNC) &_RDS2_lb_collapse_cpp, 5},
     {"_RDS2_reversible_theta_mle_cpp", (DL_FUNC) &_RDS2_reversible_theta_mle_cpp, 3},
     {"_RDS2_reversible_theta_seeded_cpp", (DL_FUNC) &_RDS2_reversible_theta_seeded_cpp, 6},
     {"_RDS2_ss_inclusion_mc", (DL_FUNC) &_RDS2_ss_inclusion_mc, 4},

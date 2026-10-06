@@ -13,6 +13,10 @@ hcg_boot_draw_cpp <- function(theta, edge_ends, table_value, table_count, table_
     .Call(`_RDS2_hcg_boot_draw_cpp`, theta, edge_ends, table_value, table_count, table_offset, pool_value, pool_cumweight, pool_offset, recruiter_index, seed_fixed_group, seed_fixed_degree, small_fraction)
 }
 
+lb_collapse_cpp <- function(ts, mu, a, r, want_kernel = FALSE) {
+    .Call(`_RDS2_lb_collapse_cpp`, ts, mu, a, r, want_kernel)
+}
+
 reversible_theta_mle_cpp <- function(counts, tol, max_iterations) {
     .Call(`_RDS2_reversible_theta_mle_cpp`, counts, tol, max_iterations)
 }
