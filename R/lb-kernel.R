@@ -108,7 +108,15 @@
 #                sum_z' K[(g,z) -> (h,z')]   =!=   theta-hat[g,h]
 #
 # solved by the multiplicative iteration ts <- rownorm(ts * theta-hat / C(ts)),
-# started at theta-hat or a warm start, tol 1e-8, at most 300 iterations.
+# started at theta-hat or a warm start, tol 1e-8, at most 2000 iterations.
+#
+# THE BUDGET WAS 300 UNTIL 2026-10-07. A 12,816-probe synthetic sweep (canonical
+# doc M5) found 133 misses of 300 and no non-convergence: every miss converged,
+# the slowest in-box case at 2,026 passes, all with amplitudes at the 0.99
+# ceiling. The misses were being SKIPPED by .lb_fit's rate search (a null
+# candidate is dropped, only all-null is a failure), so the search was
+# silently losing candidate rates. 2000 clears every in-box miss seen; the
+# extra passes cost nothing except in the slow cases that need them.
 #
 # THIS IS WHERE LAG-1 EXACTNESS COMES FROM. Every world the amplitude search
 # visits satisfies (M4) to 1e-8, so the latent layer moves lags >= 2 and
@@ -165,7 +173,7 @@
   C
 }
 
-.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 300L,
+.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 2000L,
                            warm = NULL) {
   ts <- if (is.null(warm)) theta else warm
   for (it in seq_len(maxit)) {
