@@ -189,12 +189,34 @@ test_that("T-LB5 reductions: the pure-latent base reproduces the binary kernel",
   }
 })
 
-test_that("the stationary law is the frozen 150-step power iteration", {
-  # Guards the frozen constant: a change here silently moves every downstream
-  # quantity, and the count is part of the method's definition (section 9).
+test_that("the stationary law solves pi P = pi exactly, including at high persistence", {
+  # Replaced the frozen 150-step power iteration (2026-10-06): its error is
+  # r^150, which is 9e-5 at r = 0.95. The direct solve must be exact at every
+  # rate, for the m x m theta-hat chain and for the m^2 x m^2 color chain.
   set.seed(606)
   th <- rand_theta(4L)
   p <- RDS2:::.lb_stationary(th)
   expect_equal(sum(p), 1, tolerance = 1e-12)
-  expect_equal(as.numeric(p %*% th), p, tolerance = 1e-9)
+  expect_equal(as.numeric(p %*% th), p, tolerance = 1e-12)
+  mu <- p
+  for (r in c(0.5, 0.95)) {
+    a <- c(0.9, 0.3, 0.6, 0.8)
+    L <- r * diag(4) + (1 - r) * matrix(mu, 4, 4, byrow = TRUE)
+    K <- RDS2:::.lb_build_K(th, L, RDS2:::.lb_W(a, mu))
+    piK <- RDS2:::.lb_stationary(K)
+    expect_equal(sum(piK), 1, tolerance = 1e-12)
+    expect_equal(as.numeric(piK %*% K), piK, tolerance = 1e-12)
+  }
+})
+
+test_that("the C++ collapse matches the R reference implementation", {
+  set.seed(607)
+  for (m in 2:5) for (r in c(0.3, 0.6, 0.95)) {
+    th <- rand_theta(m); mu <- RDS2:::.lb_stationary(th); a <- runif(m, 0, 0.97)
+    expect_equal(RDS2:::.lb_collapse(th, mu, a, r), RDS2:::.lb_collapse_r(th, mu, a, r),
+                 tolerance = 1e-12)
+    ts <- matrix(runif(m * m), m); ts <- ts / rowSums(ts)
+    expect_equal(RDS2:::.lb_collapse(ts, mu, a, r), RDS2:::.lb_collapse_r(ts, mu, a, r),
+                 tolerance = 1e-12)
+  }
 })

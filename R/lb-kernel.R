@@ -16,24 +16,43 @@
 # hcg-replicates.R records. Refactor for clarity only with that gate green.
 #
 # Everything here is a pure function of small (m x m or m^2 x m^2) matrices.
-# Measured in milliseconds at m <= 6; C++ only if Stage 4 profiling asks.
+# The collapse map (.lb_collapse) is in C++ (src/lb_collapse.cpp) since
+# 2026-10-06: profiling showed it at 97% of .lb_fit's runtime. The R version
+# is kept as .lb_collapse_r, the test oracle, and is not called in production.
 #
 # Colors are indexed (g - 1) * m + z throughout: group-major, home-minor.
 # `gidx <- rep(1:m, each = m)` is the color -> group map and appears at every
 # site that collapses the color chain back to groups.
 
-# Stationary law by power iteration from uniform. 150 steps is the frozen
-# constant (canonical doc section 9); it is used for BOTH the m x m theta-hat
-# chain (giving mu-hat) and the m^2 x m^2 color chain (giving pi_K), so it
-# lives here rather than in either caller.
+# Stationary law of a finite irreducible chain, by a direct linear solve:
+# pi^T (I - P) = 0 with sum(pi) = 1 (last equation replaced by the
+# normalization). Used for BOTH the m x m theta-hat chain (giving mu-hat) and
+# the m^2 x m^2 color chain (giving pi_K), so it lives here rather than in
+# either caller.
 #
-# Power iteration rather than an eigen solve: the count is a frozen constant
-# of the method, and eigen() would make the answer depend on LAPACK's
-# convergence rather than on a stated number of steps.
-.lb_stationary <- function(P, iter = 150L) {
-  p <- rep(1 / nrow(P), nrow(P))
-  for (i in seq_len(iter)) p <- as.numeric(p %*% P)
-  p / sum(p)
+# Until 2026-10-06 this was 150 power-iteration steps, defended as a "frozen
+# constant". That rationale was wrong: a fixed step count is not a convergence
+# criterion. The color chain has eigenvalue r (the latent retention), so the
+# error after 150 steps is r^150: 1e-15 at r = 0.8, 3e-8 at r = 0.9, 9e-5 at
+# r = 0.95, and the 1e-8 fixed-point tolerance downstream was then enforced
+# against a target wrong in the fourth decimal exactly where the rate search
+# ends up on homophilous networks. The solve is exact (agreement with R's
+# solve() to 1e-16 at every rate) and 3x faster. Canonical doc section 9 and
+# M4/M6 were updated first; AI_LESSONS section 19 records the trap.
+#
+# A singular system means the chain is not irreducible, which the callers'
+# contracts exclude (the color chain is irreducible iff theta-hat is); that is
+# an error here, never a substituted answer.
+.lb_stationary <- function(P) {
+  n <- nrow(P)
+  A <- t(diag(n) - P)
+  A[n, ] <- 1
+  p <- tryCatch(solve(A, c(rep(0, n - 1), 1)), error = function(e) NULL)
+  if (is.null(p) || any(!is.finite(p))) {
+    stop(".lb_stationary: the chain has no unique stationary law (not irreducible)",
+         call. = FALSE)
+  }
+  as.numeric(p)
 }
 
 # (M2) the emission tilt. W[z, g] = sqrt(a_z) * delta_gz / mu_g + 1 - sqrt(a_z),
@@ -89,7 +108,15 @@
 #                sum_z' K[(g,z) -> (h,z')]   =!=   theta-hat[g,h]
 #
 # solved by the multiplicative iteration ts <- rownorm(ts * theta-hat / C(ts)),
-# started at theta-hat or a warm start, tol 1e-8, at most 300 iterations.
+# started at theta-hat or a warm start, tol 1e-8, at most 2000 iterations.
+#
+# THE BUDGET WAS 300 UNTIL 2026-10-07. A 12,816-probe synthetic sweep (canonical
+# doc M5) found 133 misses of 300 and no non-convergence: every miss converged,
+# the slowest in-box case at 2,026 passes, all with amplitudes at the 0.99
+# ceiling. The misses were being SKIPPED by .lb_fit's rate search (a null
+# candidate is dropped, only all-null is a failure), so the search was
+# silently losing candidate rates. 2000 clears every in-box miss seen; the
+# extra passes cost nothing except in the slow cases that need them.
 #
 # THIS IS WHERE LAG-1 EXACTNESS COMES FROM. Every world the amplitude search
 # visits satisfies (M4) to 1e-8, so the latent layer moves lags >= 2 and
@@ -114,8 +141,20 @@
 # stationary-collapsed one-step mixing. Extracted so the SOLVER and any
 # VERIFIER share one implementation -- a second copy of this equation would
 # drift the moment either is touched (AI_LESSONS section 4). Returns NULL on
-# a non-finite kernel, which the solver treats as failure.
+# a non-finite kernel or a non-irreducible chain, which the solver treats as
+# failure.
+#
+# Implemented in C++ (src/lb_collapse.cpp) with an exact stationary law; see
+# the header note. The R implementation below, .lb_collapse_r, is the test
+# oracle that the C++ is checked against (test-lb-kernel.R) and is the only
+# sanctioned second copy.
 .lb_collapse <- function(ts, mu, a, r) {
+  out <- lb_collapse_cpp(ts, mu, a, r, want_kernel = FALSE)
+  if (!isTRUE(out$ok) || any(!is.finite(out$C))) return(NULL)
+  out$C
+}
+
+.lb_collapse_r <- function(ts, mu, a, r) {
   m <- nrow(ts)
   L <- r * diag(m) + (1 - r) * matrix(mu, m, m, byrow = TRUE)   # (M1)
   W <- .lb_W(a, mu)
@@ -134,7 +173,7 @@
   C
 }
 
-.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 300L,
+.lb_theta_star <- function(theta, mu, a, r, tol = 1e-8, maxit = 2000L,
                            warm = NULL) {
   ts <- if (is.null(warm)) theta else warm
   for (it in seq_len(maxit)) {

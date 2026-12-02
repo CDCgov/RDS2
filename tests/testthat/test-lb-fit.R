@@ -195,7 +195,7 @@ test_that("amplitudes stay inside their domain and `capped` flags the edge", {
     expect_true(all(fit$a >= 0 & fit$a <= 0.99))
     expect_equal(fit$a[setdiff(seq_len(m), mom$live)],
                  rep(0, m - length(mom$live)))
-    expect_true(fit$r >= 0.05 && fit$r <= 0.95)
+    expect_true(fit$r >= 0.15 && fit$r <= 0.95)   # refinement floor is the grid minimum (2026-10-06)
     expect_equal(fit$capped, fit$r > 0.949)
   }
 })
@@ -212,4 +212,64 @@ test_that("a fit that cannot solve the fixed point anywhere is reported", {
   expect_false(isTRUE(fit$ok))
   expect_true(is.character(fit$reason))
   expect_match(fit$reason, "fixed point")
+})
+
+
+# ------------------------------------------------------------------------
+# 2026-10-06 revision of F2-F4: backtracking, coordinate sweeps, full-step
+# convergence, weighted lag-2 + lag-3 rate score, grid-floor refinement.
+# ------------------------------------------------------------------------
+
+test_that("the amplitude solve never increases the lag-2 misfit and reports how it ended", {
+  set.seed(2024)
+  n_checked <- 0L
+  for (trial in 1:12) {
+    m <- sample(2:4, 1)
+    th <- rand_theta(m); mu <- RDS2:::.lb_stationary(th)
+    a <- round(runif(m, 0.10, 0.90), 2); r <- round(runif(1, 0.30, 0.90), 2)
+    mom <- exact_moments(a, r, th, mu)
+    if (!length(mom$live)) next
+    # perturb the targets so the exact root need not exist: the solve must
+    # still end at a root, a coordinate-wise stationary point, or a budget
+    mom$e2[mom$live] <- mom$e2[mom$live] * runif(length(mom$live), 0.5, 2)
+    fit <- RDS2:::.lb_fit(mom, th, mu)
+    if (!isTRUE(fit$ok) || isTRUE(fit$all_zero)) next
+    n_checked <- n_checked + 1L
+    expect_true(fit$diag$loop_state %in% c("full_step", "sweep_converged", "pass_cap", "sweep_cap"))
+    expect_true(all(fit$a >= 0 & fit$a <= 0.99))
+    # the misfit at the returned point is no worse than at the initializer
+    a0 <- rep(0, m); a0[mom$live] <- pmin(0.99, pmax(1e-4, mom$e2[mom$live] / fit$r^2))
+    ca0 <- RDS2:::.lb_chain_acf(a0, fit$r, th, mu)
+    sse0 <- sum((mom$e2[mom$live] - (ca0$acf[1, ] - mom$chain2)[mom$live])^2)
+    expect_lte(fit$sse2, sse0 + 1e-12)
+    expect_equal(fit$score, fit$w2 * fit$sse2 + fit$w3 * fit$sse3, tolerance = 1e-12)
+    expect_true(fit$r >= 0.15 - 1e-12)
+  }
+  expect_gt(n_checked, 6L)
+})
+
+test_that("the rate score weights the two lags by their pair counts", {
+  set.seed(2025)
+  th <- rand_theta(3L); mu <- RDS2:::.lb_stationary(th)
+  mom <- exact_moments(c(0.4, 0.3, 0.5), 0.6, th, mu)
+  skip_if(length(mom$live) < 2L)
+  mom$n_pairs <- c(grandparent = 300, sibling = 100, ggp = 200, avuncular = 400)
+  fit <- RDS2:::.lb_fit(mom, th, mu)
+  expect_equal(fit$w2, 400 / 1000); expect_equal(fit$w3, 600 / 1000)
+  mom$n_pairs <- NULL                              # exact-moment inputs: equal weights
+  fit0 <- RDS2:::.lb_fit(mom, th, mu)
+  expect_equal(fit0$w2, 0.5)
+})
+
+test_that("a target above the model's ceiling ends at the cap and is reported, not forced", {
+  set.seed(2026)
+  th <- rand_theta(3L); mu <- RDS2:::.lb_stationary(th)
+  mom <- exact_moments(c(0.5, 0.5, 0.5), 0.5, th, mu)
+  skip_if(length(mom$live) < 1L)
+  mom$e2[mom$live] <- 0.9                          # unreachable lag-2 excess for every live group
+  fit <- RDS2:::.lb_fit(mom, th, mu)
+  expect_true(fit$ok)
+  expect_true(length(fit$diag$at_cap) >= 1L)
+  expect_true(all(fit$a[fit$diag$at_cap] >= 0.99 - 1e-9))
+  expect_gt(fit$diag$max_abs_resid2, 0.1)
 })
