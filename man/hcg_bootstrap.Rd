@@ -14,6 +14,7 @@ hcg_bootstrap(estimate, n_samples = 500, ...)
   ncores = parallel::detectCores(),
   hcg_params = list(),
   refit_nodes = NULL,
+  ci_type = c("normal", "percentile"),
   ...
 )
 }
@@ -21,7 +22,8 @@ hcg_bootstrap(estimate, n_samples = 500, ...)
 \item{estimate}{An estimate from \code{\link[=rds_estimate]{rds_estimate()}}, either method.}
 
 \item{n_samples}{Number of bootstrap replicates. A few hundred is enough
-for a standard error.}
+for a standard error; percentile limits are tail quantiles and want
+1000 or more.}
 
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}. \code{seed_redraw} (\code{"tilted"} /
 \code{"srs"}) selects how a seeded fit's replicate seeds are drawn -- the
@@ -45,11 +47,18 @@ from, so there is nothing here to configure. Names are checked against
 fit's 128. Pass \code{128} for refits configured identically to the point
 fit. Errors on estimators with no quadrature to configure (the
 small-fraction HCG, Volz-Heckathorn).}
+
+\item{ci_type}{How the confidence interval is formed from the replicates.
+\code{"normal"} (default) is \verb{estimate +/- 1.96 * se}, truncated to \verb{[0, 1]}
+for a categorical outcome. \code{"percentile"} takes the 2.5\% and 97.5\%
+quantiles of the replicates. See Details. Either type can be had later
+from the same object with \code{confint(x, type = )}, without re-running.}
 }
 \value{
-The estimate object, with \verb{$se}, \verb{$ci}, \verb{$deff}, \verb{$n_samples} and
-\verb{$replicates} added. \verb{$replicates} is the raw \code{n_samples} x k matrix of
-replicate estimates; it is returned but not printed.
+The estimate object, with \verb{$se}, \verb{$ci}, \verb{$ci_type}, \verb{$deff},
+\verb{$n_samples} and \verb{$replicates} added. \verb{$replicates} is the raw
+\code{n_samples} x k matrix of replicate estimates; it is returned but not
+printed.
 }
 \description{
 Draws \code{n_samples} replicate samples from a fitted recruitment model,
@@ -57,13 +66,31 @@ recomputes the estimate on each, and attaches a standard error, a
 confidence interval and a design effect to the estimate object.
 }
 \details{
-\strong{The interval is \verb{estimate +/- 1.96 * se}.}
+\strong{Two interval types.} \code{ci_type = "normal"} is \verb{estimate +/- 1.96 * se}.
+For a categorical outcome the limits are truncated to \verb{[0, 1]}, so an
+interval that reaches a boundary is no longer symmetric about the
+estimate: read the standard error from \verb{$se}, never back from the limits.
+A truncated limit is also a sign that the normal approximation is poor
+for that level. A continuous outcome is not truncated.
+
+\code{ci_type = "percentile"} takes the 2.5\% and 97.5\% quantiles of each
+column of \verb{$replicates} (R's default quantile definition), using every
+replicate the standard error uses. It stays inside \verb{[0, 1]} for a
+proportion without truncation and can be asymmetric.
+
+\verb{$se}, \verb{$deff} and \verb{$replicates} do not depend on \code{ci_type}; only \verb{$ci}
+does. Interval \emph{coverage} has not been established for either type: what
+the calibration studies measured is the standard error.
 
 \strong{\code{mean(x$replicates)} will not equal \code{x$estimate}, and that is correct.}
 Replicates are drawn from the \emph{fitted} population, so they centre on
 \verb{E[estimator | fitted population]} rather than on the point estimate. The
-interval is anchored on the point estimate and takes only the \emph{spread} from
-the bootstrap.
+normal interval is anchored on the point estimate and takes only the
+\emph{spread} from the bootstrap. The percentile interval is \strong{not} anchored:
+it sits wherever the replicates sit, so it inherits any offset between
+their centre and the estimate. When that offset is large enough to leave
+the estimate outside its own percentile interval, a warning names the
+levels.
 
 \strong{Where replicates come from.} Always an HCG fitted to this estimate's own
 outcome. An \code{method = "hcg"} estimate already carries one, so it is used

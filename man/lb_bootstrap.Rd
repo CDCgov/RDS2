@@ -12,6 +12,7 @@ lb_bootstrap(
   hcg_params = list(),
   refit_nodes = NULL,
   allow_unidentified = FALSE,
+  ci_type = c("normal", "percentile"),
   ...
 )
 }
@@ -32,11 +33,15 @@ lb_bootstrap(
 \item{allow_unidentified}{Override the identification refusals, exactly as
 in \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.}
 
+\item{ci_type}{\code{"normal"} (default) or \code{"percentile"}; exactly as in
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, including the truncation of the normal interval to
+\verb{[0, 1]} for a categorical outcome.}
+
 \item{...}{Passed to \code{\link[=hcg_replicates]{hcg_replicates()}}.}
 }
 \value{
-The estimate object with \verb{$se}, \verb{$ci}, \verb{$deff}, \verb{$n_samples} and
-\verb{$replicates} added, exactly as \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} returns them, plus
+The estimate object with \verb{$se}, \verb{$ci}, \verb{$ci_type}, \verb{$deff},
+\verb{$n_samples} and \verb{$replicates} added, exactly as \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} returns them, plus
 \verb{$lb}: the fitted latent layer, a list of \code{a} (per-group amplitudes), \code{r}
 (the shared home persistence), \code{capped}, \code{all_zero} and \code{moments}.
 

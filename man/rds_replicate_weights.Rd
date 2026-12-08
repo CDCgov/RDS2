@@ -88,5 +88,5 @@ if (requireNamespace("survey", quietly = TRUE)) {
 }
 }
 \seealso{
-\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, \code{\link[=rds_pool_weights]{rds_pool_weights()}}
+\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}, \code{\link[=rds_aggregate_weights]{rds_aggregate_weights()}}
 }

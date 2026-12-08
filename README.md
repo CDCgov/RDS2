@@ -100,8 +100,8 @@ settled on different values. `rds_homophily()` and
 `rds_differential_activity()` quantify the two structural features that
 drive RDS bias.
 
-**Pooling.** `rds_pool()` combines estimates from disjoint samples, with
-`rds_pool_weights()` returning the combined weights.
+**Aggregation.** `rds_aggregate()` combines estimates from disjoint samples, with
+`rds_aggregate_weights()` returning the combined weights.
 
 **Simulation.** `rds_population()` prepares a population graph,
 `generate_hcg()` draws a realized homophily configuration graph, and

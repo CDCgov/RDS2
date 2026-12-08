@@ -41,18 +41,18 @@ test_that("as.data.frame.summary.rds_estimate adds n_eff", {
   expect_identical(tab$n_eff, as.numeric(summary(e)$n_eff))
 })
 
-test_that("as.data.frame.rds_pool matches the pooled table", {
+test_that("as.data.frame.rds_aggregate matches the pooled table", {
   set.seed(3)
   a <- hcg_bootstrap(rds_estimate(hiv, data = d, population_size = 1000),
                      n_samples = 30)
   b <- hcg_bootstrap(rds_estimate(hiv, data = rdscascade2500,
                                   population_size = 2500), n_samples = 30)
-  p <- rds_pool(west = a, central = b)
+  p <- rds_aggregate(west = a, central = b)
   tab <- as.data.frame(p)
   expect_identical(names(tab), c("estimate", "se", "lower", "upper"))
   expect_identical(tab$estimate, as.numeric(p$estimate))
   # Without replicates the se columns are absent, matching the print.
-  p2 <- rds_pool(west = rds_estimate(hiv, data = d, population_size = 1000),
+  p2 <- rds_aggregate(west = rds_estimate(hiv, data = d, population_size = 1000),
                  central = rds_estimate(hiv, data = rdscascade2500,
                                         population_size = 2500))
   expect_identical(names(as.data.frame(p2)), "estimate")

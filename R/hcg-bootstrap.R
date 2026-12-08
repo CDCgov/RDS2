@@ -32,7 +32,8 @@
 #'
 #' @param estimate An estimate from [rds_estimate()], either method.
 #' @param n_samples Number of bootstrap replicates. A few hundred is enough
-#'   for a standard error.
+#'   for a standard error; percentile limits are tail quantiles and want
+#'   1000 or more.
 #' @param parallel Fork the replicates across processes.
 #' @param ncores Number of processes when `parallel = TRUE`.
 #' @param hcg_params Named list of settings for the generating HCG fit, e.g.
@@ -47,21 +48,45 @@
 #'   fit's 128. Pass `128` for refits configured identically to the point
 #'   fit. Errors on estimators with no quadrature to configure (the
 #'   small-fraction HCG, Volz-Heckathorn).
+#' @param ci_type How the confidence interval is formed from the replicates.
+#'   `"normal"` (default) is `estimate +/- 1.96 * se`, truncated to `[0, 1]`
+#'   for a categorical outcome. `"percentile"` takes the 2.5% and 97.5%
+#'   quantiles of the replicates. See Details. Either type can be had later
+#'   from the same object with `confint(x, type = )`, without re-running.
 #' @param ... Passed to [hcg_replicates()]. `seed_redraw` (`"tilted"` /
 #'   `"srs"`) selects how a seeded fit's replicate seeds are drawn -- the
 #'   scheme that actually ran lands on the result as `$seed_redraw`; the
 #'   rest are internal and testing options, validated against a known set.
-#' @return The estimate object, with `$se`, `$ci`, `$deff`, `$n_samples` and
-#'   `$replicates` added. `$replicates` is the raw `n_samples` x k matrix of
-#'   replicate estimates; it is returned but not printed.
+#' @return The estimate object, with `$se`, `$ci`, `$ci_type`, `$deff`,
+#'   `$n_samples` and `$replicates` added. `$replicates` is the raw
+#'   `n_samples` x k matrix of replicate estimates; it is returned but not
+#'   printed.
 #' @details
-#' **The interval is `estimate +/- 1.96 * se`.**
+#' **Two interval types.** `ci_type = "normal"` is `estimate +/- 1.96 * se`.
+#' For a categorical outcome the limits are truncated to `[0, 1]`, so an
+#' interval that reaches a boundary is no longer symmetric about the
+#' estimate: read the standard error from `$se`, never back from the limits.
+#' A truncated limit is also a sign that the normal approximation is poor
+#' for that level. A continuous outcome is not truncated.
+#'
+#' `ci_type = "percentile"` takes the 2.5% and 97.5% quantiles of each
+#' column of `$replicates` (R's default quantile definition), using every
+#' replicate the standard error uses. It stays inside `[0, 1]` for a
+#' proportion without truncation and can be asymmetric.
+#'
+#' `$se`, `$deff` and `$replicates` do not depend on `ci_type`; only `$ci`
+#' does. Interval *coverage* has not been established for either type: what
+#' the calibration studies measured is the standard error.
 #'
 #' **`mean(x$replicates)` will not equal `x$estimate`, and that is correct.**
 #' Replicates are drawn from the *fitted* population, so they centre on
 #' `E[estimator | fitted population]` rather than on the point estimate. The
-#' interval is anchored on the point estimate and takes only the *spread* from
-#' the bootstrap.
+#' normal interval is anchored on the point estimate and takes only the
+#' *spread* from the bootstrap. The percentile interval is **not** anchored:
+#' it sits wherever the replicates sit, so it inherits any offset between
+#' their centre and the estimate. When that offset is large enough to leave
+#' the estimate outside its own percentile interval, a warning names the
+#' levels.
 #'
 #' **Where replicates come from.** Always an HCG fitted to this estimate's own
 #' outcome. An `method = "hcg"` estimate already carries one, so it is used
@@ -116,13 +141,18 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
                                        parallel = FALSE,
                                        ncores = parallel::detectCores(),
                                        hcg_params = list(),
-                                       refit_nodes = NULL, ...) {
+                                       refit_nodes = NULL,
+                                       ci_type = c("normal", "percentile"),
+                                       ...) {
   if (!is.numeric(n_samples) || length(n_samples) != 1 || is.na(n_samples) ||
       n_samples < 2) {
     stop("`n_samples` must be a single number of at least 2; a standard error needs a spread to measure.",
          call. = FALSE)
   }
   n_samples <- as.integer(n_samples)
+  # Validated and announced before any replicate is paid for.
+  ci_type <- match.arg(ci_type)
+  .note_percentile_replicates(ci_type, n_samples)
   # Built before the generator on purpose: constructing the refit closure
   # validates `refit_nodes`, and that error should arrive before any
   # generation work is paid for -- R's lazy evaluation would otherwise defer
@@ -131,7 +161,7 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   gen <- .bootstrap_generator(estimate, hcg_params)
   reps <- hcg_replicates(gen, n_samples, fun = refit_fun,
                          parallel = parallel, ncores = ncores, ...)
-  .attach_bootstrap(estimate, reps, n_samples)
+  .attach_bootstrap(estimate, reps, n_samples, ci_type)
 }
 
 # --- the generating model ---------------------------------------------------
@@ -392,7 +422,86 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
 # --- assembling the interval ------------------------------------------------
 
-.attach_bootstrap <- function(estimate, reps, n_samples) {
+# THE interval, for every caller: `$ci` from both bootstraps, confint() on an
+# estimate, and rds_aggregate() with its confint(). One implementation so that the
+# stored interval and the recomputed one cannot disagree about what "normal"
+# or "percentile" means.
+#
+#   normal      est +/- z * se, truncated to [0, 1] when `categorical`
+#               (author ruling 2026-12-08). Truncation cannot lose coverage --
+#               a proportion is never outside [0, 1] -- but it does make the
+#               interval asymmetric, so the se must be read from `$se`.
+#   percentile  the (1-level)/2 and 1-(1-level)/2 quantiles of each column of
+#               `mat`, type 7. Uses every replicate the se uses. Needs no
+#               truncation: replicate proportions are already in [0, 1].
+#
+# `z` is an override for the STORED interval, which has always used the
+# literal 1.96 rather than qnorm(0.975); confint() leaves it NULL so `level`
+# works. The two differ in the fifth significant figure and the stored one is
+# kept as it was.
+#
+# Coverage is established for NEITHER type (the studies calibrated the se).
+# The percentile type is not anchored on the estimate: replicates centre on
+# E[estimator | fitted population], so an offset there moves the whole
+# interval. The warning below is the visible symptom, and it is deliberately
+# a warning and not a clamp -- pulling a limit to the estimate would hide the
+# one diagnostic that says the replicates are off-centre.
+.bootstrap_ci <- function(est, se, mat, type = "normal", level = 0.95,
+                          categorical = TRUE, z = NULL) {
+  nm <- names(est) %||% "mean"
+  a <- (1 - level) / 2
+  if (identical(type, "percentile")) {
+    if (is.null(mat)) {
+      stop("a percentile interval needs the bootstrap replicates, and this object does not carry them. Re-run the bootstrap, or use the normal interval.",
+           call. = FALSE)
+    }
+    ci <- t(apply(mat, 2L, stats::quantile, probs = c(a, 1 - a),
+                  names = FALSE, type = 7))
+    outside <- which(est < ci[, 1L] | est > ci[, 2L])
+    if (length(outside)) {
+      warning(sprintf("the estimate lies outside its own percentile interval for %s. The bootstrap replicates are not centred on the estimate there, so the percentile interval is not a reliable summary; the normal interval is anchored on the estimate and is not affected.",
+                      paste0("`", nm[outside], "`", collapse = ", ")),
+              call. = FALSE)
+    }
+  } else {
+    if (is.null(z)) z <- stats::qnorm(1 - a)
+    lower <- est - z * se
+    upper <- est + z * se
+    if (categorical) {
+      lower <- pmax(lower, 0)
+      upper <- pmin(upper, 1)
+    }
+    ci <- cbind(lower, upper)
+  }
+  dimnames(ci) <- list(nm, c("lower", "upper"))
+  ci
+}
+
+# Tail quantiles are noisier than a standard deviation at the same number of
+# replicates. A message, not a warning and not a changed default: it informs
+# whoever asked for percentile limits without lengthening anyone else's run.
+.note_percentile_replicates <- function(ci_type, n) {
+  if (identical(ci_type, "percentile") && n < 1000) {
+    message(sprintf("percentile limits from %d replicates are noisy; 1000 or more is suggested.",
+                    n))
+  }
+  invisible(NULL)
+}
+
+.is_categorical <- function(x) !identical(x$outcome_type, "continuous")
+
+# One line saying which interval the lower/upper columns are.
+.ci_footer <- function(ci_type, categorical) {
+  if (identical(ci_type, "percentile")) {
+    "lower/upper are the 2.5% and 97.5% percentiles of the bootstrap replicates."
+  } else if (categorical) {
+    "lower/upper are estimate +/- 1.96 se, truncated to [0, 1]."
+  } else {
+    "lower/upper are estimate +/- 1.96 se."
+  }
+}
+
+.attach_bootstrap <- function(estimate, reps, n_samples, ci_type = "normal") {
   est <- estimate$estimate
   nm <- names(est)
   k <- length(est)
@@ -431,8 +540,8 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
   }
 
   se <- apply(mat, 2L, stats::sd)
-  ci <- cbind(lower = est - 1.96 * se, upper = est + 1.96 * se)
-  rownames(ci) <- nm %||% "mean"
+  ci <- .bootstrap_ci(est, se, mat, type = ci_type, level = 0.95,
+                      categorical = .is_categorical(estimate), z = 1.96)
 
   # Design effect: bootstrap variance over the variance a simple random sample
   # of the same size would have had. `n` is the number of subjects actually
@@ -484,6 +593,7 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
   estimate$se <- stats::setNames(as.numeric(se), nm)
   estimate$ci <- ci
+  estimate$ci_type <- ci_type
   estimate$deff <- stats::setNames(as.numeric(deff), nm)
   estimate$n_samples <- n_samples
   estimate$replicates <- mat
@@ -500,19 +610,43 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
 # --- methods ----------------------------------------------------------------
 
+#' Confidence intervals for a bootstrapped RDS estimate
+#'
+#' @param object A bootstrapped estimate from [hcg_bootstrap()] or
+#'   [lb_bootstrap()], or an aggregated estimate from [rds_aggregate()].
+#' @param parm Levels to return; all of them when missing.
+#' @param level Confidence level.
+#' @param type `"normal"` or `"percentile"`, as `ci_type` in
+#'   [hcg_bootstrap()]. Defaults to the type the object was made with. The
+#'   replicates are stored on the object, so either type is available at any
+#'   `level` without re-running the bootstrap.
+#' @param ... Unused.
+#' @return A two-column matrix of lower and upper limits.
+#' @examples
+#' data(rdsmadrona)
+#' est <- rds_estimate(disease, data = rdsmadrona,
+#'                     time = seq_len(nrow(rdsmadrona)),
+#'                     population_size = 1000)
+#' set.seed(1)
+#' est <- hcg_bootstrap(est, n_samples = 50)
+#' confint(est)
+#' confint(est, type = "percentile", level = 0.9)
 #' @export
-confint.rds_estimate <- function(object, parm, level = 0.95, ...) {
+confint.rds_estimate <- function(object, parm, level = 0.95,
+                                 type = object$ci_type %||% "normal", ...) {
   if (is.null(object[["se"]])) {
     stop("this estimate has no standard error yet. Run hcg_bootstrap() on it first.",
          call. = FALSE)
   }
-  # Recomputed from `$se` rather than read off `$ci` so that `level` works.
-  # At the default 0.95 the two agree to the rounding in 1.96 vs qnorm(0.975).
-  z <- stats::qnorm(1 - (1 - level) / 2)
-  ci <- cbind(object$estimate - z * object$se, object$estimate + z * object$se)
+  type <- match.arg(type, c("normal", "percentile"))
+  # Recomputed rather than read off `$ci` so that `level` and `type` work.
+  # At the default 0.95 the normal one agrees with `$ci` to the rounding in
+  # 1.96 vs qnorm(0.975).
+  ci <- .bootstrap_ci(object$estimate, object$se, object$replicates,
+                      type = type, level = level,
+                      categorical = .is_categorical(object))
   a <- (1 - level) / 2
   colnames(ci) <- paste0(format(100 * c(a, 1 - a), trim = TRUE), " %")
-  rownames(ci) <- names(object$estimate) %||% "mean"
   if (!missing(parm)) ci <- ci[parm, , drop = FALSE]
   ci
 }
@@ -533,7 +667,8 @@ summary.rds_estimate <- function(object, ...) {
     # "se" (it returned `seed_design_declared` on 2026-08-05, making summary
     # and print report a bootstrap that never ran). Exact matching here and at
     # every other presence-sensitive `se` read in the package.
-    se = object[["se"]], ci = object$ci, deff = object$deff,
+    se = object[["se"]], ci = object$ci,
+    ci_type = object$ci_type %||% "normal", deff = object$deff,
     n_samples = object$n_samples,
     n_unconverged = object$n_unconverged,
     # Effective sample size: what an SRS would have needed to reach this
@@ -576,7 +711,9 @@ print.summary.rds_estimate <- function(x, ...) {
     cat(sprintf("  (%d did not converge)", x$n_unconverged))
   cat("\n\n")
   print(round(tab, 4))
-  cat("\ndeff is bootstrap variance over the SRS variance at the same n;",
+  cat("\n", .ci_footer(x$ci_type, !identical(x$outcome_type, "continuous")),
+      "\n", sep = "")
+  cat("deff is bootstrap variance over the SRS variance at the same n;",
       "\nn_eff is n / deff.\n")
   invisible(x)
 }

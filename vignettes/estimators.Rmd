@@ -451,7 +451,9 @@ from the fitted model, along the observed tree:
    default 64), which moves the standard error by well under `1e-6`.
 5. **Read off the interval.** `se` is the standard deviation of the
    replicate estimates and the interval is `estimate +/- 1.96 * se`,
-   anchored at the point estimate. The design effect compares the bootstrap
+   anchored at the point estimate and truncated to `[0, 1]` for a
+   proportion. With `ci_type = "percentile"` the limits are the 2.5% and
+   97.5% quantiles of the replicate estimates. The design effect compares the bootstrap
    variance to what a simple random sample of the same size would give,
    with the finite-population correction when `N` is known.
 

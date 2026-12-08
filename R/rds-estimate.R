@@ -732,6 +732,8 @@ print.rds_estimate <- function(x, ...) {
     cat(if (x$outcome_type == "continuous") "\nWeighted mean:\n" else
         "\nPrevalence:\n")
     print(round(tab, 4))
+    cat("\n", .ci_footer(x$ci_type %||% "normal",
+                         x$outcome_type != "continuous"), "\n", sep = "")
   }
   invisible(x)
 }

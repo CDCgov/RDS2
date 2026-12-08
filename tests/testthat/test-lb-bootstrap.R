@@ -178,3 +178,25 @@ test_that("an inert layer gives the standard bootstrap's replicates", {
   expect_equal(b$se, a$se)
   expect_equal(b$replicates, a$replicates)
 })
+
+# ---- ci_type ---------------------------------------------------------------
+
+test_that("lb_bootstrap takes ci_type exactly as hcg_bootstrap does", {
+  est <- lb_est()
+  set.seed(8); a <- lb_bootstrap(est, n_samples = 30)
+  set.seed(8)
+  expect_message(p <- lb_bootstrap(est, n_samples = 30,
+                                   ci_type = "percentile"), "1000 or more")
+  expect_identical(a$ci_type, "normal")
+  expect_identical(p$ci_type, "percentile")
+  expect_identical(p$replicates, a$replicates)
+  expect_identical(p$se, a$se)
+  expect_identical(p$deff, a$deff)
+  expect_equal(unname(p$ci),
+               unname(t(apply(p$replicates, 2, quantile,
+                              probs = c(0.025, 0.975)))))
+  expect_equal(unname(confint(a, type = "percentile")), unname(p$ci))
+  expect_true(all(a$ci >= 0 & a$ci <= 1))
+  expect_error(lb_bootstrap(est, n_samples = 30, ci_type = "bca"),
+               "should be one of")
+})

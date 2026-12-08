@@ -648,3 +648,148 @@ test_that("a seeded ss estimate bootstraps end to end", {
   expect_true(all(is.finite(bs$se)) && all(bs$se > 0))
   expect_equal(nrow(bs$replicates), 20)
 })
+
+# ---- ci_type: normal (truncated) and percentile ----------------------------
+#
+# RDS2_CI_TYPE_PLAN.md. Two things are pinned here. First, that the default is
+# what it was except for truncation to [0, 1] on a categorical outcome.
+# Second, that "percentile" is exactly the column quantiles of `$replicates`
+# and nothing else moves with it: not the se, not the design effect.
+
+# A bootstrap result built from replicates we choose, through the same
+# .attach_bootstrap() both bootstraps finish in.
+ci_fake <- function(est_obj, mat, ci_type = "normal") {
+  reps <- lapply(seq_len(nrow(mat)), function(b) {
+    list(est = if (is.null(colnames(mat))) mat[b, 1] else mat[b, ],
+         converged = TRUE)
+  })
+  RDS2:::.attach_bootstrap(est_obj, reps, nrow(mat), ci_type)
+}
+
+test_that("the default is the normal type and records it", {
+  expect_identical(bs_e$ci_type, "normal")
+  expect_identical(summary(bs_e)$ci_type, "normal")
+})
+
+test_that("percentile is the column quantiles of the replicates", {
+  set.seed(11)
+  expect_message(p <- hcg_bootstrap(bs_est(), n_samples = 30,
+                                    ci_type = "percentile"),
+                 "1000 or more")
+  expect_identical(p$ci_type, "percentile")
+  q <- t(apply(p$replicates, 2, quantile, probs = c(0.025, 0.975)))
+  expect_equal(unname(p$ci), unname(q))
+  # Same seed, same replicates: only the interval differs.
+  expect_identical(p$replicates, bs_e$replicates)
+  expect_identical(p$se, bs_e$se)
+  expect_identical(p$deff, bs_e$deff)
+  expect_false(isTRUE(all.equal(unname(p$ci), unname(bs_e$ci))))
+})
+
+test_that("confint gives either type from one object, at any level", {
+  set.seed(11)
+  p <- suppressMessages(hcg_bootstrap(bs_est(), n_samples = 30,
+                                      ci_type = "percentile"))
+  # normal object -> percentile limits, with no message and no re-run
+  expect_silent(cp <- confint(bs_e, type = "percentile"))
+  expect_equal(unname(cp), unname(p$ci))
+  # percentile object -> normal limits
+  expect_equal(unname(confint(p, type = "normal")), unname(confint(bs_e)))
+  # the default follows the object
+  expect_equal(unname(confint(p)), unname(p$ci))
+  q90 <- t(apply(bs_e$replicates, 2, quantile, probs = c(0.05, 0.95)))
+  expect_equal(unname(confint(bs_e, level = 0.9, type = "percentile")),
+               unname(q90))
+  expect_equal(colnames(confint(bs_e, level = 0.9, type = "percentile")),
+               c("5 %", "95 %"))
+  expect_error(confint(bs_e, type = "bca"), "should be one of")
+})
+
+test_that("an object saved before ci_type existed behaves as normal", {
+  old <- bs_e; old$ci_type <- NULL
+  expect_equal(confint(old), confint(bs_e))
+  expect_identical(summary(old)$ci_type, "normal")
+  expect_true(grepl("1.96 se",
+                    paste(capture.output(print(old)), collapse = " ")))
+})
+
+test_that("an invalid ci_type is refused before any replicate is drawn", {
+  expect_error(hcg_bootstrap(bs_est(), n_samples = 30, ci_type = "bca"),
+               "should be one of")
+})
+
+test_that("the normal interval is truncated to [0, 1] for a proportion", {
+  e <- bs_est()
+  e$estimate[] <- c(0.99, 0.01)
+  set.seed(5)
+  x <- pmin(pmax(rnorm(200, 0.01, 0.02), 0), 1)
+  mat <- cbind(1 - x, x); colnames(mat) <- names(e$estimate)
+  b <- ci_fake(e, mat)
+  # both levels cross a boundary untruncated
+  expect_lt(0.01 - 1.96 * b$se[[2]], 0)
+  expect_gt(0.99 + 1.96 * b$se[[1]], 1)
+  expect_identical(unname(b$ci[2, "lower"]), 0)
+  expect_identical(unname(b$ci[1, "upper"]), 1)
+  # the untruncated side, and the se, are exactly what they were
+  expect_equal(unname(b$ci[2, "upper"]), 0.01 + 1.96 * b$se[[2]])
+  expect_equal(unname(b$ci[1, "lower"]), 0.99 - 1.96 * b$se[[1]])
+  expect_equal(unname(b$se), unname(apply(mat, 2, sd)))
+  # confint truncates at another level too
+  w <- confint(b, level = 0.99)
+  expect_identical(unname(w[2, 1]), 0)
+  expect_identical(unname(w[1, 2]), 1)
+  expect_true(grepl("truncated to \\[0, 1\\]",
+                    paste(capture.output(print(b)), collapse = " ")))
+})
+
+test_that("an interval inside [0, 1] is untouched by the truncation", {
+  expect_equal(unname(bs_e$ci[, 1]), unname(bs_e$estimate - 1.96 * bs_e$se))
+  expect_equal(unname(bs_e$ci[, 2]), unname(bs_e$estimate + 1.96 * bs_e$se))
+  expect_true(all(bs_e$ci >= 0 & bs_e$ci <= 1))
+})
+
+test_that("a continuous outcome is not truncated, and takes percentiles", {
+  e <- rds_estimate(todiseased, data = rdsmadrona,
+                    time = seq_len(nrow(rdsmadrona)), population_size = 1000)
+  set.seed(6)
+  mat <- matrix(rnorm(200, e$estimate, 10 * abs(e$estimate) + 5), ncol = 1)
+  b <- ci_fake(e, mat)
+  expect_lt(b$ci[1, "lower"], 0)             # a negative limit survives
+  expect_equal(unname(b$ci[1, "lower"]), unname(e$estimate - 1.96 * b$se))
+  expect_false(grepl("truncated",
+                     paste(capture.output(print(b)), collapse = " ")))
+  p <- ci_fake(e, mat, "percentile")
+  expect_equal(unname(p$ci[1, ]),
+               unname(quantile(mat[, 1], c(0.025, 0.975))))
+  expect_equal(rownames(p$ci), "mean")
+})
+
+test_that("an estimate outside its percentile interval is warned about", {
+  e <- bs_est()
+  set.seed(7)
+  # replicates centred well away from the estimate
+  x <- pmin(pmax(rnorm(200, e$estimate[[2]] + 0.2, 0.01), 0), 1)
+  mat <- cbind(1 - x, x); colnames(mat) <- names(e$estimate)
+  expect_warning(p <- ci_fake(e, mat, "percentile"),
+                 "outside its own percentile interval")
+  # not clamped: the limits are still the quantiles
+  expect_equal(unname(p$ci[2, ]), unname(quantile(x, c(0.025, 0.975))))
+  # the normal interval is anchored on the estimate and says nothing
+  expect_silent(n <- ci_fake(e, mat))
+  expect_true(n$ci[2, 1] < e$estimate[[2]] && e$estimate[[2]] < n$ci[2, 2])
+})
+
+test_that("no message at 1000 replicates or for the normal type", {
+  expect_silent(RDS2:::.note_percentile_replicates("percentile", 1000L))
+  expect_silent(RDS2:::.note_percentile_replicates("normal", 30L))
+  expect_message(RDS2:::.note_percentile_replicates("percentile", 999L),
+                 "999 replicates")
+})
+
+test_that("ci_type does not disturb positional arguments", {
+  # `parallel` is still the third argument of the method.
+  expect_identical(names(formals(RDS2:::hcg_bootstrap.rds_estimate))[1:3],
+                   c("estimate", "n_samples", "parallel"))
+  expect_identical(names(formals(lb_bootstrap))[1:3],
+                   c("estimate", "n_samples", "parallel"))
+})

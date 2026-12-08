@@ -292,6 +292,29 @@ have given. Above 1 means the RDS design cost you precision relative to an SRS,
 which it usually does. `n_samples` controls the number of bootstrap replicate
 samples to calculate. We recommend at least 500 for publication.
 
+By default the interval is the estimate plus or minus 1.96 standard errors,
+with the limits truncated to lie between 0 and 1 for a proportion. A
+percentile interval takes its limits from the bootstrap replicates
+themselves, as their 2.5% and 97.5% quantiles. The replicates are stored on
+the estimate, so the percentile interval is available without running the
+bootstrap again:
+
+```{r}
+confint(est, type = "percentile")
+```
+
+To make it the interval that is stored and printed, request it when
+bootstrapping:
+
+```{r, eval = FALSE}
+est <- lb_bootstrap(est, n_samples = 1000, ci_type = "percentile")
+```
+
+Percentile limits are quantiles in the tails of the replicate distribution
+and need more replicates than a standard error does. We suggest 1000 or
+more. The 200 replicates used here keep this vignette quick to build and
+are for illustration only.
+
 The package has two bootstrap functions `lb_bootstrap` (shown above) and 
 `hcg_bootstrap`. `hcg_bootstrap` takes differential activity and homophily into
 account and is the parametric bootstrap for RDS over the homophily configuration

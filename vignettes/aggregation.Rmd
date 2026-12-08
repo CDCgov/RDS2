@@ -53,7 +53,7 @@ boot_west  <- hcg_bootstrap(hiv_west,  n_samples = 200)
 boot_north <- hcg_bootstrap(hiv_north, n_samples = 200)
 boot_east  <- hcg_bootstrap(hiv_east,  n_samples = 200)
 
-country <- rds_pool(west = boot_west, north = boot_north, east = boot_east)
+country <- rds_aggregate(west = boot_west, north = boot_north, east = boot_east)
 country
 ```
 
@@ -61,6 +61,8 @@ The sites are disjoint strata of the country, so the pooled point estimate
 is the population-weighted average of the site estimates, and the interval
 comes from pooling their bootstrap replicates; the sites are independent,
 so replicate draws combine directly. The true country prevalence is 0.1391.
+
+`rds_aggregate()` accepts the same `ci_type` argument as the bootstrap functions.
 
 Per-site detail stays on the object:
 
@@ -83,7 +85,7 @@ sf_west  <- hcg_bootstrap(rds_estimate(hiv, data = rdswest),  n_samples = 200)
 sf_north <- hcg_bootstrap(rds_estimate(hiv, data = rdsnorth), n_samples = 200)
 sf_east  <- hcg_bootstrap(rds_estimate(hiv, data = rdseast),  n_samples = 200)
 
-rds_pool(west = sf_west, north = sf_north, east = sf_east,
+rds_aggregate(west = sf_west, north = sf_north, east = sf_east,
          population_size = c(west = 12000, north = 4000, east = 1500))
 ```
 
@@ -156,8 +158,8 @@ not observed, so their mass is redistributed and the weights still total
 right pooling weight:
 
 ```{r}
-by_population <- rds_pool(west = na_west, north = na_north, east = na_east)
-by_hiv_pop    <- rds_pool(west = sub_west, north = sub_north, east = sub_east)
+by_population <- rds_aggregate(west = na_west, north = na_north, east = na_east)
+by_hiv_pop    <- rds_aggregate(west = sub_west, north = sub_north, east = sub_east)
 
 c(by_population = by_population$estimate[["Yes"]],
   by_hiv_pop    = by_hiv_pop$estimate[["Yes"]])
@@ -182,14 +184,14 @@ simply never asked.
 
 # The same estimate from replicate weights
 
-`rds_pool()` answers one question at a time. Replicate weights answer all
+`rds_aggregate()` answers one question at a time. Replicate weights answer all
 of them at once: an `n x B` matrix whose first column is the sample weights
 and whose remaining columns are each a full reweighting of the sample,
 computed on one bootstrap replicate. Any statistic's variance is the
 variance of that statistic across the columns, which is the contract
 `svrepdesign(type = "bootstrap")` expects.
 
-Compute them per site, then stack. `rds_pool_weights()` scales each site's
+Compute them per site, then stack. `rds_aggregate_weights()` scales each site's
 columns to its own population, so the stacked matrix is a valid weighting
 of the combined sample:
 
@@ -199,7 +201,7 @@ rw_west  <- rds_replicate_weights(hiv_west,  n_samples = 200)
 rw_north <- rds_replicate_weights(hiv_north, n_samples = 200)
 rw_east  <- rds_replicate_weights(hiv_east,  n_samples = 200)
 
-stacked <- rds_pool_weights(west = rw_west, north = rw_north, east = rw_east)
+stacked <- rds_aggregate_weights(west = rw_west, north = rw_north, east = rw_east)
 dim(stacked)
 ```
 
@@ -216,7 +218,7 @@ des <- svrepdesign(data = country_data, weights = stacked$weights,
 svymean(~ hiv, des)
 ```
 
-The same country estimate as `rds_pool()`, by a different route. The route
+The same country estimate as `rds_aggregate()`, by a different route. The route
 matters, because `svymean` is now the least of what the design object can
 do.
 

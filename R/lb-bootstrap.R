@@ -31,9 +31,12 @@
 #' @param refit_nodes Quadrature nodes for the replicate refits.
 #' @param allow_unidentified Override the identification refusals, exactly as
 #'   in [hcg_bootstrap()].
+#' @param ci_type `"normal"` (default) or `"percentile"`; exactly as in
+#'   [hcg_bootstrap()], including the truncation of the normal interval to
+#'   `[0, 1]` for a categorical outcome.
 #' @param ... Passed to [hcg_replicates()].
-#' @return The estimate object with `$se`, `$ci`, `$deff`, `$n_samples` and
-#'   `$replicates` added, exactly as [hcg_bootstrap()] returns them, plus
+#' @return The estimate object with `$se`, `$ci`, `$ci_type`, `$deff`,
+#'   `$n_samples` and `$replicates` added, exactly as [hcg_bootstrap()] returns them, plus
 #'   `$lb`: the fitted latent layer, a list of `a` (per-group amplitudes), `r`
 #'   (the shared home persistence), `capped`, `all_zero` and `moments`.
 #'
@@ -58,7 +61,8 @@
 lb_bootstrap <- function(estimate, n_samples = 500, parallel = FALSE,
                          ncores = parallel::detectCores(),
                          hcg_params = list(), refit_nodes = NULL,
-                         allow_unidentified = FALSE, ...) {
+                         allow_unidentified = FALSE,
+                         ci_type = c("normal", "percentile"), ...) {
   if (!inherits(estimate, "rds_estimate")) {
     stop("lb_bootstrap() takes an ESTIMATE from rds_estimate(); for replicate samples from a bare fit, the generator layer is lb_replicates().",
          call. = FALSE)
@@ -70,6 +74,8 @@ lb_bootstrap <- function(estimate, n_samples = 500, parallel = FALSE,
          call. = FALSE)
   }
   n_samples <- as.integer(n_samples)
+  ci_type <- match.arg(ci_type)
+  .note_percentile_replicates(ci_type, n_samples)
 
   # Built before the generator for the same reason hcg_bootstrap() does it:
   # constructing the refit closure validates `refit_nodes`, and that error
@@ -95,7 +101,7 @@ lb_bootstrap <- function(estimate, n_samples = 500, parallel = FALSE,
 
   reps <- lb_replicates(gen, n_samples, fun = refit_fun,
                         parallel = parallel, ncores = ncores, ...)
-  out <- .attach_bootstrap(estimate, reps, n_samples)
+  out <- .attach_bootstrap(estimate, reps, n_samples, ci_type)
 
   # The diagnostics ride alongside; they are deliberately NOT printed (see
   # LB_MIGRATION_PLAN.md decision 4), so print/summary output is identical to
