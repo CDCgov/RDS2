@@ -195,7 +195,7 @@ test_that("lb_bootstrap takes ci_type exactly as hcg_bootstrap does", {
   expect_equal(unname(p$ci),
                unname(t(apply(p$replicates, 2, quantile,
                               probs = c(0.025, 0.975)))))
-  expect_equal(unname(confint(a, type = "percentile")), unname(p$ci))
+  expect_equal(unname(confint(a, ci_type = "percentile")), unname(p$ci))
   expect_true(all(a$ci >= 0 & a$ci <= 1))
   expect_error(lb_bootstrap(est, n_samples = 30, ci_type = "bca"),
                "should be one of")

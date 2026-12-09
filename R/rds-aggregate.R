@@ -352,13 +352,15 @@ coef.rds_aggregate <- function(object, ...) object$estimate
 #' @rdname confint.rds_estimate
 #' @export
 confint.rds_aggregate <- function(object, parm, level = 0.95,
-                             type = object$ci_type %||% "normal", ...) {
-  type <- match.arg(type, c("normal", "percentile"))
+                                  ci_type = object$ci_type %||% "normal",
+                                  ...) {
+  .check_dots_empty("confint", ...)
+  ci_type <- match.arg(ci_type, c("normal", "percentile"))
   # No site bootstrapped: there is no interval of either type, and the answer
   # is NA limits as it always was, not an error.
-  if (all(is.na(object$se))) type <- "normal"
+  if (all(is.na(object$se))) ci_type <- "normal"
   ci <- .bootstrap_ci(object$estimate, object$se, object$replicates,
-                      type = type, level = level,
+                      type = ci_type, level = level,
                       categorical = !identical(object$outcome_type,
                                                "continuous"))
   a <- (1 - level) / 2

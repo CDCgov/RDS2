@@ -52,7 +52,7 @@ small-fraction HCG, Volz-Heckathorn).}
 \code{"normal"} (default) is \verb{estimate +/- 1.96 * se}, truncated to \verb{[0, 1]}
 for a categorical outcome. \code{"percentile"} takes the 2.5\% and 97.5\%
 quantiles of the replicates. See Details. Either type can be had later
-from the same object with \code{confint(x, type = )}, without re-running.}
+from the same object with \code{confint(x, ci_type = )}, without re-running.}
 }
 \value{
 The estimate object, with \verb{$se}, \verb{$ci}, \verb{$ci_type}, \verb{$deff},

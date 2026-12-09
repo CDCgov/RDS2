@@ -300,7 +300,7 @@ the estimate, so the percentile interval is available without running the
 bootstrap again:
 
 ```{r}
-confint(est, type = "percentile")
+confint(est, ci_type = "percentile")
 ```
 
 To make it the interval that is stored and printed, request it when

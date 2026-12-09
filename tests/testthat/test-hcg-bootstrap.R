@@ -691,18 +691,18 @@ test_that("confint gives either type from one object, at any level", {
   p <- suppressMessages(hcg_bootstrap(bs_est(), n_samples = 30,
                                       ci_type = "percentile"))
   # normal object -> percentile limits, with no message and no re-run
-  expect_silent(cp <- confint(bs_e, type = "percentile"))
+  expect_silent(cp <- confint(bs_e, ci_type = "percentile"))
   expect_equal(unname(cp), unname(p$ci))
   # percentile object -> normal limits
-  expect_equal(unname(confint(p, type = "normal")), unname(confint(bs_e)))
+  expect_equal(unname(confint(p, ci_type = "normal")), unname(confint(bs_e)))
   # the default follows the object
   expect_equal(unname(confint(p)), unname(p$ci))
   q90 <- t(apply(bs_e$replicates, 2, quantile, probs = c(0.05, 0.95)))
-  expect_equal(unname(confint(bs_e, level = 0.9, type = "percentile")),
+  expect_equal(unname(confint(bs_e, level = 0.9, ci_type = "percentile")),
                unname(q90))
-  expect_equal(colnames(confint(bs_e, level = 0.9, type = "percentile")),
+  expect_equal(colnames(confint(bs_e, level = 0.9, ci_type = "percentile")),
                c("5 %", "95 %"))
-  expect_error(confint(bs_e, type = "bca"), "should be one of")
+  expect_error(confint(bs_e, ci_type = "bca"), "should be one of")
 })
 
 test_that("an object saved before ci_type existed behaves as normal", {
@@ -792,4 +792,17 @@ test_that("ci_type does not disturb positional arguments", {
                    c("estimate", "n_samples", "parallel"))
   expect_identical(names(formals(lb_bootstrap))[1:3],
                    c("estimate", "n_samples", "parallel"))
+})
+
+test_that("confint refuses an argument it does not use", {
+  # The trap this closes: a misnamed argument fell into `...` and the normal
+  # interval came back as if it had been asked for.
+  expect_error(confint(bs_e, type = "percentile"), "ci_type")
+  expect_error(confint(bs_e, type = "percentile"), "does not use")
+  expect_error(confint(bs_e, levle = 0.9), "`levle`")
+  expect_error(confint(bs_e, "1", 0.95, "normal", 7), "unnamed value")
+  # the real arguments still work, by name and by position
+  expect_silent(confint(bs_e, ci_type = "percentile"))
+  expect_equal(confint(bs_e, "1", 0.9, "normal"),
+               confint(bs_e, parm = "1", level = 0.9))
 })

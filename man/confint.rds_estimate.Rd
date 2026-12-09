@@ -5,9 +5,21 @@
 \alias{confint.rds_aggregate}
 \title{Confidence intervals for a bootstrapped RDS estimate}
 \usage{
-\method{confint}{rds_estimate}(object, parm, level = 0.95, type = object$ci_type \%||\% "normal", ...)
+\method{confint}{rds_estimate}(
+  object,
+  parm,
+  level = 0.95,
+  ci_type = object$ci_type \%||\% "normal",
+  ...
+)
 
-\method{confint}{rds_aggregate}(object, parm, level = 0.95, type = object$ci_type \%||\% "normal", ...)
+\method{confint}{rds_aggregate}(
+  object,
+  parm,
+  level = 0.95,
+  ci_type = object$ci_type \%||\% "normal",
+  ...
+)
 }
 \arguments{
 \item{object}{A bootstrapped estimate from \code{\link[=hcg_bootstrap]{hcg_bootstrap()}} or
@@ -17,12 +29,14 @@
 
 \item{level}{Confidence level.}
 
-\item{type}{\code{"normal"} or \code{"percentile"}, as \code{ci_type} in
-\code{\link[=hcg_bootstrap]{hcg_bootstrap()}}. Defaults to the type the object was made with. The
-replicates are stored on the object, so either type is available at any
-\code{level} without re-running the bootstrap.}
+\item{ci_type}{\code{"normal"} or \code{"percentile"}, as in \code{\link[=hcg_bootstrap]{hcg_bootstrap()}}.
+Defaults to the type the object was made with. The replicates are stored
+on the object, so either type is available at any \code{level} without
+re-running the bootstrap.}
 
-\item{...}{Unused.}
+\item{...}{Must be empty. An argument that matches nothing is an error
+and is not silently ignored, because an ignored \code{ci_type} or \code{level}
+would return a different interval from the one asked for.}
 }
 \value{
 A two-column matrix of lower and upper limits.
@@ -38,5 +52,5 @@ est <- rds_estimate(disease, data = rdsmadrona,
 set.seed(1)
 est <- hcg_bootstrap(est, n_samples = 50)
 confint(est)
-confint(est, type = "percentile", level = 0.9)
+confint(est, ci_type = "percentile", level = 0.9)
 }

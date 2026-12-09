@@ -52,7 +52,7 @@
 #'   `"normal"` (default) is `estimate +/- 1.96 * se`, truncated to `[0, 1]`
 #'   for a categorical outcome. `"percentile"` takes the 2.5% and 97.5%
 #'   quantiles of the replicates. See Details. Either type can be had later
-#'   from the same object with `confint(x, type = )`, without re-running.
+#'   from the same object with `confint(x, ci_type = )`, without re-running.
 #' @param ... Passed to [hcg_replicates()]. `seed_redraw` (`"tilted"` /
 #'   `"srs"`) selects how a seeded fit's replicate seeds are drawn -- the
 #'   scheme that actually ran lands on the result as `$seed_redraw`; the
@@ -490,6 +490,23 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 
 .is_categorical <- function(x) !identical(x$outcome_type, "continuous")
 
+# A method must keep `...` to match its generic, but it need not swallow what
+# lands there. confint(est, ci_type = "percentile") once returned the NORMAL
+# interval without a word, because the argument was then called `type` and
+# the misnamed one fell into `...` (author, 2026-12-08). Where an ignored
+# argument changes the answer, it is an error instead. Not for print():
+# callers legitimately pass it things like `digits`.
+.check_dots_empty <- function(fn, ...) {
+  if (...length() == 0L) return(invisible(NULL))
+  nm <- names(list(...))
+  if (is.null(nm)) nm <- rep("", ...length())
+  shown <- ifelse(nzchar(nm), paste0("`", nm, "`"), "an unnamed value")
+  hint <- if ("type" %in% nm) " The interval type is `ci_type`." else ""
+  stop(sprintf("%s() was given %s, which it does not use.%s",
+               fn, paste(unique(shown), collapse = ", "), hint),
+       call. = FALSE)
+}
+
 # One line saying which interval the lower/upper columns are.
 .ci_footer <- function(ci_type, categorical) {
   if (identical(ci_type, "percentile")) {
@@ -616,11 +633,13 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 #'   [lb_bootstrap()], or an aggregated estimate from [rds_aggregate()].
 #' @param parm Levels to return; all of them when missing.
 #' @param level Confidence level.
-#' @param type `"normal"` or `"percentile"`, as `ci_type` in
-#'   [hcg_bootstrap()]. Defaults to the type the object was made with. The
-#'   replicates are stored on the object, so either type is available at any
-#'   `level` without re-running the bootstrap.
-#' @param ... Unused.
+#' @param ci_type `"normal"` or `"percentile"`, as in [hcg_bootstrap()].
+#'   Defaults to the type the object was made with. The replicates are stored
+#'   on the object, so either type is available at any `level` without
+#'   re-running the bootstrap.
+#' @param ... Must be empty. An argument that matches nothing is an error
+#'   and is not silently ignored, because an ignored `ci_type` or `level`
+#'   would return a different interval from the one asked for.
 #' @return A two-column matrix of lower and upper limits.
 #' @examples
 #' data(rdsmadrona)
@@ -630,20 +649,22 @@ hcg_bootstrap.rds_estimate <- function(estimate, n_samples = 500,
 #' set.seed(1)
 #' est <- hcg_bootstrap(est, n_samples = 50)
 #' confint(est)
-#' confint(est, type = "percentile", level = 0.9)
+#' confint(est, ci_type = "percentile", level = 0.9)
 #' @export
 confint.rds_estimate <- function(object, parm, level = 0.95,
-                                 type = object$ci_type %||% "normal", ...) {
+                                 ci_type = object$ci_type %||% "normal",
+                                 ...) {
+  .check_dots_empty("confint", ...)
   if (is.null(object[["se"]])) {
     stop("this estimate has no standard error yet. Run hcg_bootstrap() on it first.",
          call. = FALSE)
   }
-  type <- match.arg(type, c("normal", "percentile"))
-  # Recomputed rather than read off `$ci` so that `level` and `type` work.
+  ci_type <- match.arg(ci_type, c("normal", "percentile"))
+  # Recomputed rather than read off `$ci` so that `level` and `ci_type` work.
   # At the default 0.95 the normal one agrees with `$ci` to the rounding in
   # 1.96 vs qnorm(0.975).
   ci <- .bootstrap_ci(object$estimate, object$se, object$replicates,
-                      type = type, level = level,
+                      type = ci_type, level = level,
                       categorical = .is_categorical(object))
   a <- (1 - level) / 2
   colnames(ci) <- paste0(format(100 * c(a, 1 - a), trim = TRUE), " %")

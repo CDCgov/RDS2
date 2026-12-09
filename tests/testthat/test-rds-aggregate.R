@@ -395,7 +395,7 @@ test_that("pooled percentile limits are quantiles of the pooled replicates", {
 
 test_that("the sites' own ci_type does not matter to the pool", {
   a <- pool_ab; a$ci_type <- "percentile"
-  a$ci <- confint(pool_ab, type = "percentile")
+  a$ci <- confint(pool_ab, ci_type = "percentile")
   for (ty in c("normal", "percentile")) {
     x <- suppressMessages(rds_aggregate(north = a, south = pool_bb, ci_type = ty))
     y <- suppressMessages(rds_aggregate(north = pool_ab, south = pool_bb,
@@ -428,11 +428,11 @@ test_that("stripped replicates still pool normally but cannot give percentiles",
 test_that("confint on a pooled object honours type and level", {
   p <- rds_aggregate(north = pool_ab, south = pool_bb)
   q <- t(apply(p$replicates, 2, quantile, probs = c(0.05, 0.95)))
-  expect_equal(unname(confint(p, type = "percentile", level = 0.9)), unname(q))
+  expect_equal(unname(confint(p, ci_type = "percentile", level = 0.9)), unname(q))
   pp <- suppressMessages(rds_aggregate(north = pool_ab, south = pool_bb,
                                   ci_type = "percentile"))
   expect_equal(unname(confint(pp)), unname(pp$ci))
-  expect_equal(unname(confint(pp, type = "normal")), unname(confint(p)))
+  expect_equal(unname(confint(pp, ci_type = "normal")), unname(confint(p)))
 })
 
 test_that("the pooled normal interval is truncated to [0, 1]", {
@@ -463,4 +463,11 @@ test_that("a level absent at one site pools as it always has, under both types",
     rds_aggregate(north = a, south = b, ci_type = "percentile")))
   expect_identical(p$replicates, n$replicates)
   expect_identical(p$se, n$se)
+})
+
+test_that("confint on an aggregate refuses an argument it does not use", {
+  p <- rds_aggregate(north = pool_ab, south = pool_bb)
+  expect_error(confint(p, type = "percentile"), "ci_type")
+  expect_error(confint(p, levle = 0.9), "`levle`")
+  expect_silent(confint(p, ci_type = "percentile"))
 })
